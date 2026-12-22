@@ -1,123 +1,195 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# Kiteport
 
-<h1 align="center">T3 Code</h1>
+**Every thread gets its own machine in the cloud.**
 
-<p align="center">The open-source control plane for coding agents.</p>
+A Claude Code Cloud environment for [T3 Code](https://github.com/pingdotgg/t3code) — every thread
+gets its own cloud VM. `npx kiteport up`.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+[![npm](https://img.shields.io/npm/v/kiteport?label=npm&color=cb3837)](https://www.npmjs.com/package/kiteport)
+[![CI](https://github.com/kiteport/kiteport/actions/workflows/kiteport-ci.yml/badge.svg)](https://github.com/kiteport/kiteport/actions/workflows/kiteport-ci.yml)
+[![license: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![unofficial](https://img.shields.io/badge/unofficial-not%20affiliated%20with%20T3%20Tools%20or%20Anthropic-orange.svg)](#disclaimer--risks)
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+> [!WARNING]
+> **Unofficial project — not affiliated with T3 Tools, Inc. or Anthropic.** Kiteport talks to
+> Anthropic's internal, undocumented Claude APIs using your own account by emulating what the
+> official clients send. Those APIs can change at any time and may break Kiteport. Accessing them
+> this way may carry a small risk to your account (rate limits, temporary blocks, or in theory a
+> ban); it is meant for advanced users, ideally with a spare account. Use at your own risk; the
+> authors accept no responsibility for limited or banned accounts or lost data.
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+![Kiteport in the T3 Code app](docs/assets/hero.png)
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+*The Kiteport environment in T3 Code: Claude Code ready, threads running in Claude Code cloud VMs.*
 
-## What you get
+## Quickstart
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
-
-## Install
-
-### Desktop app
-
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
-
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+```sh
+npx kiteport up     # one-time: log in to claude.ai in the browser window if asked, pick a cloud
+                    # environment, install the background service
+npx kiteport pair   # print the pairing link / QR (also printed at the end of `up`)
 ```
 
-On Windows, in PowerShell:
+Then open the pairing link (or **T3 Code → Settings → Environments → Add environment**, paste the
+URL + code) → a **Kiteport** environment appears with **Claude Code** ready → start a thread → it
+runs in its own Claude Code cloud VM.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+On this machine Kiteport listens on **port 3774** and keeps everything in **`~/.kiteport`**, so it
+can run next to a real T3 Code server (`t3`). `t3` is *not* required.
+
+## How it works
+
+Kiteport is an independent **T3 Code environment**: it speaks the native T3 environment protocol
+(HTTP + WebSocket RPC, pairing, orchestration v2), so the T3 Code desktop, web and mobile apps treat
+it like any other environment. Inside, the built-in Claude Code provider is replaced by a **Claude
+Cloud driver**: each thread maps to a Claude Code cloud session on a fresh Anthropic VM, and a local
+mirror worktree pulls the cloud branch back so diffs, checkpoints and PRs work in T3 Code.
+
+```text
+┌───────────────┐   T3 environment protocol    ┌──────────────────────────┐   Claude Cloud API   ┌─────────────────────┐
+│ T3 Code app   │ ◄──────────────────────────► │ kiteport :3774           │ ◄──────────────────► │ Claude Code cloud   │
+│ (desktop/web/ │   pairing, RPC, streams      │ ClaudeCloudDriver        │   sessions, events   │ VM per thread       │
+│  mobile)      │                              │ local mirror worktree    │                      │ (Anthropic-managed) │
+└───────────────┘                              └──────────────────────────┘                      └─────────────────────┘
 ```
 
-To try it once without an install, run `npx t3@latest`.
+See [docs/architecture.md](docs/architecture.md) for the full picture.
 
-### Phone
+## Requirements
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+- **Node.js ≥ 22.16** (or the prebuilt binary — `npx kiteport` downloads the right one), macOS or
+  Linux (Windows best effort).
+- A **claude.ai account with Claude Code cloud sessions enabled** (Pro, Max, Ultra, Team or
+  Enterprise seat).
+- A **GitHub repository** the Claude GitHub App can reach — or a GitHub token connected with
+  `/web-setup` on claude.ai/code. Local repos without a GitHub remote can fall back to bundle upload.
+- The `t3` CLI is **not** required.
 
-### Sign in to an agent
+## Commands
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+| Command | What it does |
+| --- | --- |
+| `kiteport up` | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
+| `kiteport pair` | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR. `--json` for scripts. |
+| `kiteport serve` | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`. |
+| `kiteport login` / `kiteport logout` | Open the browser profile for claude.ai login / clear the stored login. |
+| `kiteport status` | Login/account, selected cloud environment, transport profile, port/service/version, request stats. `--json`, `--api-stats`. |
+| `kiteport doctor` | Checks login, browser/Cloudflare health, API reachability, service, port conflict with T3 Code (3773), state DB, and prints the disclaimer. |
+| `kiteport service install\|status\|restart\|uninstall` | Manage the background service (`dev.kiteport.server` on macOS, `kiteport.service` on Linux, `Kiteport` task on Windows). |
+| `kiteport update` | Update the Kiteport runtime to the latest published release and restart the service. |
+| `kiteport probe` | Protocol capture / smoke test: run one tiny cloud session and print the transcript and request counts. |
+| `kiteport cleanup` | Archive test sessions created by Kiteport. |
+| `kiteport uninstall` | Remove the service and (optionally) `~/.kiteport`. |
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+## What works / known limits
 
-## "Wait, what are you selling me?"
+Honest status for each T3 Code capability. This table is updated as features land.
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+| Capability | Status | Notes |
+| --- | --- | --- |
+| Add environment / pairing / QR | works | Pairing URL + code, `t3code://pair` deep link; localhost + LAN; optional T3 Connect |
+| Provider snapshot: Claude Code ready | works | `claudeAgent` driver kind; no local Claude Code install; no other providers |
+| New thread | works | Creates a fresh Claude Code cloud session (new VM) |
+| Streaming transcript | works | Polls session events with adaptive cadence; appended to a persisted event log |
+| Tool calls & results | works | Mapped from cloud `stream-json` events |
+| Subagents | partial | Shown inline; child threads where the cloud event stream identifies them |
+| Approvals / questions | partial | Depends on the cloud session control channel (researched in Phase 0) |
+| Stop | partial | Mapped to the cloud interrupt control when supported |
+| Steer / queued messages | works | Follow-ups are posted to the session event stream |
+| Models / effort / modes | partial | Model chosen at session start; mid-session switches depend on cloud controls |
+| Diffs / changed files | works | Cloud branch is mirrored into the thread's local worktree |
+| Checkpoints / restore | partial | Local git checkpoints; conversation rollback may be limited by the cloud session |
+| Pull request from T3 | works | Opened from the local mirror branch via T3's GitHub integration |
+| Terminal | partial | Runs on the host machine, not in the cloud VM |
+| Preview | partial | Host-local preview; cloud VM dev servers are not reachable |
+| Import existing cloud sessions | partial | Existing Claude Code cloud sessions can be attached as threads |
+| Usage limits | works | From cloud session metadata / usage endpoints |
+| Open in Claude | works | `https://claude.ai/code/session_<id>` link |
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+## Running next to a real T3 Code server
 
-## Documentation
+| | T3 Code (`t3`) | Kiteport |
+| --- | --- | --- |
+| Default port | 3773 | **3774** |
+| Home | `~/.t3` | **`~/.kiteport`** |
+| Service | `t3` service | `dev.kiteport.server` / `kiteport.service` / `Kiteport` |
+| Env vars | `T3CODE_*` | **`KITEPORT_*`** |
+| Environment label | machine name | **Kiteport** |
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
+Kiteport never reads or writes `~/.t3`, never shells out to `t3`, and ignores inherited `T3CODE_*`
+variables for its own defaults. Both servers appear in the T3 Code app as separate environments.
 
-[All docs](./docs/README.md) has the full list.
+## Configuration
 
-## Contributing
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KITEPORT_PORT` | `3774` | HTTP/WS port (also `--port`) |
+| `KITEPORT_HOME` | `~/.kiteport` | State, browser profile, logs, caches (also `--base-dir`) |
+| `KITEPORT_HOST` | `127.0.0.1` | Bind address |
+| `KITEPORT_LAN` | `0` | `1` listens on the LAN (`--lan`) |
+| `KITEPORT_LABEL` | `Kiteport` | Environment label shown in the app |
+| `KITEPORT_ENVIRONMENT_ID` | random, persisted | Cloud environment (`env_…`) used for new sessions |
+| `KITEPORT_TRANSPORT` | `auto` | `auto` (mobile-first), `ios`, `android`, `web`, `cli-oauth` |
+| `KITEPORT_POLL_PROFILE` | `polite` | `polite`, `balanced`, `fast` — latency vs. quietness |
+| `KITEPORT_SESSION_SCOPE` | `shared` | `shared` (default); `owned` optional policy |
+| `KITEPORT_CONNECT` | `0` | `1` enables T3 Connect relay |
+| `KITEPORT_BROWSER_CHANNEL` | auto | `chrome`, `chromium`, … for the login profile |
+| `KITEPORT_LOG_LEVEL` | `info` | Server log level |
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
+- **Browser profile:** `~/.kiteport/browser` (persistent; holds the claude.ai login and Cloudflare
+  clearance). Never committed, never logged.
+- **Cloud environment picker:** `kiteport up` lists your Claude cloud environments; change later
+  with `kiteport up --environment <env_id>` or `KITEPORT_ENVIRONMENT_ID`.
+- **Poll budget profiles:** see [docs/api-etiquette.md](docs/api-etiquette.md). Default is
+  `polite`: no T3 clients → ~0 requests, clients idle → ≤ 1–2 req/min, viewing an idle thread
+  ≤ ~12 req/min, viewing a running thread ≤ ~40 req/min.
+- **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
+  links the environment through T3's relay so all your devices see it automatically.
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+## Troubleshooting / FAQ
 
-## License
+**Not logged in / login expired.** Run `kiteport login`; a browser window opens on
+<https://claude.ai/code>. `kiteport status` and `kiteport doctor` show login state.
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+**A Cloudflare challenge appears.** Complete it in the window; the persistent profile keeps the
+clearance cookie. If it loops, delete `~/.kiteport/browser` and run `kiteport login` again.
 
-## Trademarks and forks
+**No cloud environments listed.** Make sure Claude Code cloud sessions are enabled for your
+account/seat on <https://claude.ai/code>, then rerun `kiteport up`.
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
+**My repository is not visible to cloud sessions.** Install the Claude GitHub App on the repo, or
+connect a GitHub token with `/web-setup` on claude.ai/code.
 
-If you fork, redistribute, or build on T3 Code's source code:
+**The VM was reclaimed.** Cloud VMs pause when idle and can be reclaimed; unpushed files are lost.
+Kiteport mirrors the cloud branch into the local worktree after each turn where possible.
 
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
+**429 / rate limited.** Kiteport backs off and honours `Retry-After`. Check `kiteport doctor` and
+`kiteport status --api-stats`; switch `KITEPORT_POLL_PROFILE=polite` if you changed it.
 
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
+**Update stuck.** Run `kiteport update` from a terminal, then `kiteport service restart`.
 
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+**Reset.** `kiteport logout` clears the login; delete `~/.kiteport/browser` to reset the browser
+profile; delete `~/.kiteport` to start completely fresh.
+
+**Logs.** `~/.kiteport/logs/` (`server.log`, `service.log`). Request stats: `kiteport status
+--api-stats`.
+
+## Disclaimer & risks
+
+Kiteport is **unofficial** and **not affiliated with T3 Tools, Inc. or Anthropic**. It talks to
+Anthropic's internal, undocumented Claude APIs using your own account by emulating what the official
+clients send. Those APIs can change at any time and may break Kiteport. Accessing them this way may
+carry a small risk to your account (rate limits, temporary blocks, or in theory a ban); it is meant
+for advanced users, ideally with a spare account. Use at your own risk; the authors accept no
+responsibility for limited or banned accounts or lost data. Never share your Claude credentials or
+session tokens with anyone, and do not run a hosted Kiteport that intermediates other people's
+credentials.
+
+## License & attribution
+
+- **Kiteport** is licensed under **GPL-3.0** (see [LICENSE](LICENSE)).
+- Based in part on **T3 Code** source code (MIT) — <https://github.com/pingdotgg/t3code>; the upstream
+  MIT notice is preserved in [LICENSE-t3code](LICENSE-t3code). Kiteport is an independent project,
+  not a T3 Tools product; "T3 Code" is used only to describe compatibility.
+- Claude and Anthropic are trademarks of Anthropic, PBC. Kiteport is not affiliated with, endorsed
+  by, or sponsored by Anthropic.
