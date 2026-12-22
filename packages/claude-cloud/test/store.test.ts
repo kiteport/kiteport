@@ -1,0 +1,97 @@
+// oxlint-disable t3code/no-wall-clock-in-tests, effecttsgo/global-date, effecttsgo/global-random -- small async unit test for node:sqlite store
+import { describe, expect, it } from "vite-plus/test";
+
+import { CloudStore } from "../src/store.ts";
+import type { CloudEventEnvelope } from "../src/types.ts";
+
+function event(
+  seq: number,
+  payload: Record<string, unknown> = { type: "assistant" },
+): CloudEventEnvelope {
+  return {
+    eventId: `event-${seq}`,
+    eventType: String(payload.type ?? "unknown"),
+    sequenceNum: String(seq),
+    source: "worker",
+    payload,
+    raw: {},
+  };
+}
+
+describe("CloudStore", () => {
+  it("keeps an append-only event log with gap-free cursor advancement", () => {
+    const store = new CloudStore({ path: ":memory:", now: () => 123 });
+    store.linkSession("native-1", "cse_abc", "thread-1");
+
+    // Events 1,2 arrive; cursor advances to 2.
+    const first = store.ingestEvents("cse_abc", [event(1), event(2)]);
+    expect(first.cursor).toBe(2);
+    expect(first.gap).toBe(false);
+    expect(first.added.map((e) => e.sequenceNum)).toEqual(["1", "2"]);
+
+    // Sequence 4 arrives without 3: stored, but the cursor stops at 2 and gap is reported.
+    const second = store.ingestEvents("cse_abc", [event(4)]);
+    expect(second.cursor).toBe(2);
+    expect(second.gap).toBe(true);
+    expect(second.added.map((e) => e.sequenceNum)).toEqual(["4"]);
+
+    // Re-ingesting a page is idempotent: nothing added, no duplicate rows.
+    const duplicate = store.ingestEvents("cse_abc", [event(2), event(4)]);
+    expect(duplicate.added).toEqual([]);
+    expect(store.eventCount("cse_abc")).toBe(3);
+
+    // The gap fills: cursor advances through the already-stored 4 as well.
+    const filled = store.ingestEvents("cse_abc", [event(3)]);
+    expect(filled.cursor).toBe(4);
+    expect(store.getSession("cse_abc")?.lastSeq).toBe(4);
+    expect(store.getEvents("cse_abc").map((e) => e.sequenceNum)).toEqual(["1", "2", "3", "4"]);
+    store.close();
+  });
+
+  it("stores session links and metadata", () => {
+    const store = new CloudStore({ path: ":memory:" });
+    store.linkSession("native-1", "cse_abc", "thread-1");
+    store.setKv("device-id", "dev");
+    expect(store.getSessionByNativeId("native-1")?.sessionId).toBe("cse_abc");
+    expect(store.getSessionByThreadId("thread-1")?.sessionId).toBe("cse_abc");
+    expect(store.getKv("device-id")).toBe("dev");
+    expect(store.getCursor("cse_abc")).toBe(0);
+    store.close();
+  });
+
+  it("upserts session metadata without losing links", () => {
+    const store = new CloudStore({ path: ":memory:" });
+    store.linkSession("native-1", "cse_abc", "thread-1");
+    store.upsertSession(
+      {
+        id: "cse_abc",
+        title: "Hello",
+        status: "active",
+        workerStatus: "idle",
+        config: { model: "claude-sonnet-5-5" },
+        raw: {},
+      },
+      {},
+    );
+    const stored = store.getSession("cse_abc");
+    expect(stored?.title).toBe("Hello");
+    expect(stored?.model).toBe("claude-sonnet-5-5");
+    expect(stored?.nativeSessionId).toBe("native-1");
+    expect(stored?.threadId).toBe("thread-1");
+    store.close();
+  });
+
+  it("persists to disk across opens", async () => {
+    const fs = await import("node:fs");
+    const dir = `${process.env.TMPDIR ?? "/tmp"}/kiteport-store-test-${Date.now()}-${Math.random()}`;
+    const path = `${dir}/state.sqlite`;
+    const first = new CloudStore({ path });
+    first.ingestEvents("cse_persist", [event(1), event(2)]);
+    first.close();
+    const second = new CloudStore({ path });
+    expect(second.getCursor("cse_persist")).toBe(2);
+    expect(second.getEvents("cse_persist").length).toBe(2);
+    second.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
