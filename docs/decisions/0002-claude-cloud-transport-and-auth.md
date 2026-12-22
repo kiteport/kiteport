@@ -9,7 +9,8 @@
   client version) and never mixes cookies from another profile.
 - Auth for API requests comes from the **Claude Code CLI OAuth login** (keychain
   `Claude Code-credentials` / `~/.claude/.credentials.json`, org UUID from `~/.claude.json`), read
-  per request and never logged. `KITEPORT_CLAUDE_ACCESS_TOKEN` is an optional CI override.
+  per request and never logged. `KITEPORT_CLAUDE_ACCESS_TOKEN` (+ optional
+  `KITEPORT_CLAUDE_ORG_UUID`) is an optional env override read before the keychain/file.
 - The persistent Playwright profile (`~/.kiteport/browser`) is the claude.ai login window/fallback
   used by `kiteport login`/`up`; today its cookie is not exchanged for an API bearer token.
 

@@ -22,7 +22,9 @@ as touched fails the check.
    list below. After a rebase, new upstream `"t3/..."` service tags are renamed the same way (`vp
    check` prints the expected `"kiteport/..."` key). Only `Context.Service` tags and the
    `apps/server/src/cli/config.ts` default env names were renamed; `Context.Reference` tags and other
-   `T3CODE_*` reads (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`) remain upstream.
+   `T3CODE_*` reads (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`) remain upstream. The policy regex
+   `contextKeyRenameLine` is broader than the prose: under the rename roots it accepts any changed
+   line containing `"t3/`, `"kiteport/`, `T3CODE_` or `KITEPORT_`, so keep rename-only lines clean.
 5. **Add any newly touched upstream file to `docs/upstream-sync.md` and
    `scripts/kiteport/upstream-policy.json` in the same change**, or Kiteport CI's diff check fails.
 6. `apps/server/src/provider/builtInDrivers.ts` keeps the upstream driver env-type union even though
