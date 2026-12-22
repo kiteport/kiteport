@@ -18,16 +18,27 @@ HARs. If one ever slips in, strip it from history, rewrite and `git push --force
 
 Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/mobile-apps/`:
 
-- decrypted iOS IPA (`Claude by Anthropic`, App Store id `6473753684`, ~173 MB)
-- Android split APKs (`com.anthropic.claude`)
-- decompiler output / extracted bundles / string dumps / raw HARs (kept on the NAS, not in git)
+- decrypted iOS IPA: `ios/1.261218.19/Claude-1.261218.19.ipa`
+  (`Claude by Anthropic`, App Store id `6473753684`, version `1.261218.19`, build `50433805564`,
+  68,518,418 bytes, SHA-256 `2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`,
+  downloaded 2026-12-22 from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`)
+- iOS analysis artifacts kept beside the IPA: `extracted/Payload/Claude.app/`, `strings-main.txt`,
+  `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256`
+- Android split APKs (`com.anthropic.claude`) — pending
+- other decompiler output / extracted bundles / string dumps / raw HARs (kept on the NAS, not in git)
 - probe-written metadata and any downloaded binaries
+
+NAS copy of the iOS analysis (2026-12-22):
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/`; local gitignored copy at
+`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`.
 
 The mobile probe (`scripts/kiteport/compat-probe.mjs --check-mobile`) writes refreshed artifacts to
 `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`) and never into the repo: the App
-Store lookup JSON, a `manifest.json`, an IPA when `KITEPORT_IOS_IPA_URL` is provided (or already
-present), and Android APKs via `apkeep` when `KITEPORT_DOWNLOAD_ANDROID_APK=1` and `apkeep` is
-installed. CI uploads that directory as the `kiteport-mobile-artifacts` workflow artifact.
+Store lookup JSON, a `manifest.json`, the decrypted IPA (downloaded by default from
+`https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`, override with
+`KITEPORT_IOS_IPA_URL`; bytes + SHA-256 recorded), and Android APKs via `apkeep` when
+`KITEPORT_DOWNLOAD_ANDROID_APK=1` and `apkeep` is installed. CI uploads that directory as the
+`kiteport-mobile-artifacts` workflow artifact.
 
 Fetch/store with rsync over SSH:
 

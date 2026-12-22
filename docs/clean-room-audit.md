@@ -48,7 +48,15 @@ removal was needed. The amended brief was still folded into the rewritten histor
    workflow accepts `KITEPORT_COMPAT_MODEL` / `KITEPORT_COMPAT_VARIANT` repo variable overrides
    (default `xiurouter/deepseek-v4.1-flash-1214-uncensored`, `high`).
 
-## Follow-up (when static analysis happens)
+## Addendum (2026-12-22, after iOS IPA analysis)
+
+The iOS IPA (`1.261218.19`) was downloaded and statically analyzed after the audit above. The IPA,
+extracted app bundle, strings dumps, disassembly (`claude-arm64.dis`, 420 MB) and analysis JSON were
+kept outside git (`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`, mirrored to the NAS). Only derived
+facts (header names/values, endpoint paths, app version/build, SHA-256) and the updated fixture were
+committed; `git diff --name-only v0.1.17..HEAD` still contains text files only.
+
+## Follow-up (Android static analysis)
 
 Download the IPA/APK with the probe or manually into `KITEPORT_MOBILE_ARTIFACT_DIR` / `tmp/`, copy
 to the NAS `data/kiteport/mobile-apps/`, keep dumps there, and commit only derived facts (headers,

@@ -14,9 +14,11 @@ export const TRANSPORT_SETTINGS: ReadonlyArray<TransportSetting> = [
   "cli-oauth",
 ];
 
-/** Verified against the App Store listing (2026-12-20) and used by the default `ios` profile. */
+/** From the decrypted Claude 1.261218.19 IPA (CFBundleShortVersionString / CFBundleVersion). */
 export const IOS_CLIENT_VERSION = "1.261218.19";
-export const IOS_CLIENT_BUILD = "1.261218.19";
+export const IOS_CLIENT_BUILD = "50433805564";
+/** Emulated device OS version reported in Anthropic-Client-OS-Version (matches the app's SDK era). */
+export const IOS_EMULATED_OS_VERSION = "26.2";
 export const ANDROID_CLIENT_VERSION = "1.261218.19";
 export const CLAUDE_MOBILE_APP_ID = "com.anthropic.claude";
 export const CLAUDE_DESKTOP_APP_ID = "com.anthropic.claudefordesktop";
@@ -34,6 +36,10 @@ export interface TransportProfile {
   headers(input: {
     readonly deviceId: string;
     readonly clientVersion?: string | undefined;
+    readonly clientBuild?: string | undefined;
+    readonly osVersion?: string | undefined;
+    readonly formFactor?: "phone" | "tablet" | "computer" | undefined;
+    readonly timeZone?: string | undefined;
   }): Record<string, string>;
   /** Browser cookies (web profile only; optional). */
   readonly cookieHeader?: string;
@@ -50,13 +56,30 @@ const iosProfile: TransportProfile = {
   authMode: "oauth",
   description:
     "Claude for iOS (anthropic-client-platform: ios) with the account's OAuth bearer (primary mobile-first transport)",
-  headers: ({ deviceId, clientVersion }) => {
+  headers: ({ deviceId, clientVersion, clientBuild, osVersion, formFactor, timeZone }) => {
     const version = clientVersion ?? IOS_CLIENT_VERSION;
+    // Derived from the Claude 1.261218.19 IPA (see docs/mobile-transport.md). The app also sends
+    // Anthropic-Client-{Capabilities,Content-Width,Analytics,Request-Reason} and
+    // anthropic-client-hour-cycle; their value formats were not decoded and are omitted rather than
+    // guessed.
+    const zone =
+      timeZone ??
+      (() => {
+        try {
+          return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        } catch {
+          return "UTC";
+        }
+      })();
     return {
       "anthropic-client-platform": "ios",
       "anthropic-client-app": CLAUDE_MOBILE_APP_ID,
       "anthropic-client-version": version,
+      "anthropic-client-build": clientBuild ?? IOS_CLIENT_BUILD,
+      "anthropic-client-os-version": osVersion ?? IOS_EMULATED_OS_VERSION,
+      "anthropic-client-form-factor": formFactor ?? "phone",
       "anthropic-device-id": deviceId,
+      "anthropic-client-timezone": zone,
       "user-agent": `Claude/${version} CFNetwork/3826.500.141 Darwin/25.1.0`,
       "accept-language": "en-US,en;q=0.9",
     };

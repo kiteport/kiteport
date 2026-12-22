@@ -16,9 +16,10 @@ and [decisions/](./decisions/).
 - [x] CLI OAuth probe: list/get cloud sessions, environments (`environments-2025-11-01`), ascending events cursor.
 - [x] **Headless create solved**: `POST /v1/sessions?beta=true` (`ccr-byoc-2025-07-29`) creates an `anthropic_cloud` session; send via `/v1/code/sessions/{id}/events`; `result` arrives.
 - [x] **Controls solved live**: AskUserQuestion `control_request` → `control_response` allow with `updatedInput.answers`; `interrupt` control request stops the turn (~1.5 s); `watch` SSE and `events/stream` open; archiving works.
-- [x] **Mobile-first verified live (iOS headers)**: full loop with `anthropic-client-platform: ios` + app/version/device-id headers; session origin `ios`; no attestation.
+- [x] **Mobile-first verified live (iOS headers)**: full loop (re-verified with the headers derived from the 1.261218.19 IPA); session origin `ios`; no attestation.
 - [x] GitHub source clone works (`sources: [{type:"git_repository", url, revision:"refs/heads/<branch>"}]`); VM push-back needs the Claude GitHub App (observed 403).
-- [ ] Browser-profile HAR of website endpoints (login-only today), Android live verification, iOS/Android static analysis (IPA/APK → NAS).
+- [x] **iOS IPA static analysis** (1.261218.19): derived client headers, endpoints, streaming, auth, attestation, deep links → `docs/mobile-transport.md`; artifacts on NAS/tmp; profile tightened.
+- [ ] Browser-profile HAR of website endpoints (login-only today), Android live verification + APK static analysis (→ NAS), iOS live traffic capture comparison.
 - [ ] RPC census with a WS logger + the real desktop app; optional `claude` CLI shim spike.
 
 ### Phase 1 — `claude-cloud` client library + `kiteport probe`
