@@ -32,7 +32,9 @@ removal was needed. The amended brief was still folded into the rewritten histor
 2. **History rewritten** for the Kiteport commits only (`v0.1.17..main`, upstream commits untouched)
    so the amended prompt appears from its introducing commit and the updated docs/scripts from
    theirs; force-pushed with `git push --force-with-lease` (old head `b54a232056`, new head
-   `c1220f37cb`). Upstream `v0.1.17` history is unchanged.
+   `c1220f37cb`). Upstream `v0.1.17` history is unchanged. Trap for any later rewrite: replacing a
+   file only in the commit that introduced it is not enough — every later commit's tree still holds
+   the old blob and reverts it; copy the final blobs into all later commits before rewriting.
 3. **`docs/mobile-transport.md`**: added clean-room rule, honest reverse-engineering status (no
    IPA/APK decompilation or HAR capture yet; iOS headers verified live, Android/web not), and an
    honest note that request emulation is consistent at the known header level but not yet diffed

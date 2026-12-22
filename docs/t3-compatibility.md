@@ -22,7 +22,27 @@ Driven against the Kiteport server from source (`node apps/server/src/bin.ts ser
 
 The full RPC census with a WS logger against the real desktop app was not completed in this build
 session (the desktop app is not installed on the agent host); the CLI/E2E above exercises the core
-thread path. `docs/plan.md` tracks the remaining census work.
+thread path. Remaining census and E2E work is tracked in GitHub issues.
+
+## Protocol-level E2E without the app
+
+Run the server from source against a scratch home **outside this git repo** (a home inside the repo
+logs `Threads without a project are off...`), then drive it with T3's own CLI (Node 26 runs the `.ts`
+entry directly; `vp i` must have been run once):
+
+```sh
+mkdir -p /tmp/kp-scratch/project && cd /tmp/kp-scratch/project && git init -q -b main && echo "# test" > README.md && git add . && git -c user.email=a@b.c -c user.name=t commit -qm init
+node ~/kiteport/apps/server/src/bin.ts serve --port 3774 --base-dir /tmp/kp-scratch/home --no-browser &   # capture this PID; do not kill by pattern
+node ~/kiteport/apps/server/src/bin.ts project add /tmp/kp-scratch/project --base-dir /tmp/kp-scratch/home
+node ~/kiteport/apps/server/src/bin.ts thread start /tmp/kp-scratch/project "Reply with exactly one word: pong" \
+  --provider claudeAgent --model claude-sonnet-5-5 --wait --json --base-dir /tmp/kp-scratch/home
+# -> {"threadId":"…","status":"completed","reply":"pong","error":null}
+node ~/kiteport/apps/server/src/bin.ts thread show <threadId> --base-dir /tmp/kp-scratch/home
+node ~/kiteport/apps/server/src/bin.ts cleanup --base-dir /tmp/kp-scratch/home   # archives Kiteport-created cloud sessions
+```
+
+`kiteport probe` (`node ~/kiteport/apps/server/src/bin.ts probe`) is the faster live API smoke. The
+environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
 
 ## Capability matrix
 

@@ -96,6 +96,9 @@ jobs:
     name: Claude web/mobile API probe
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      KITEPORT_CLAUDE_ACCESS_TOKEN: ${{ secrets.KITEPORT_CLAUDE_ACCESS_TOKEN }}
+      KITEPORT_CLAUDE_ORG_UUID: ${{ secrets.KITEPORT_CLAUDE_ORG_UUID }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -116,11 +119,9 @@ jobs:
           vp i
 
       - name: Check mobile app versions & API drift
-        if: ${{ secrets.KITEPORT_CLAUDE_ACCESS_TOKEN != '' }}
+        if: ${{ env.KITEPORT_CLAUDE_ACCESS_TOKEN != '' }}
         shell: bash
         env:
-          KITEPORT_CLAUDE_ACCESS_TOKEN: ${{ secrets.KITEPORT_CLAUDE_ACCESS_TOKEN }}
-          KITEPORT_CLAUDE_ORG_UUID: ${{ secrets.KITEPORT_CLAUDE_ORG_UUID }}
           KITEPORT_MOBILE_ARTIFACT_DIR: ${{ runner.temp }}/kiteport-mobile-apps
           KITEPORT_IOS_IPA_URL: ${{ vars.KITEPORT_IOS_IPA_URL }}
         run: |
