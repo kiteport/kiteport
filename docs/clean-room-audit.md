@@ -1,0 +1,55 @@
+# Clean-room audit — 2026-12-22
+
+Rule: the repo and its **entire git history** hold only Kiteport's own clean reimplementation, our
+own notes, redacted API-call fixtures and derived facts (endpoint paths, header names, app versions,
+request/response shapes). No proprietary artifacts or decompiled output: no IPA/APK/AAB binaries,
+jadx/smali/IDA/class-dump dumps, extracted bundles, large verbatim string extracts, raw HARs, or
+third-party icons/screenshots. Study artifacts go on the NAS `data/kiteport/mobile-apps/` (see
+`DATA.md`) or in gitignored `tmp/`.
+
+## What was audited
+
+- Full range `v0.1.17..main` (all six Kiteport commits, not just HEAD), including every blob
+  reachable from those commits (`git rev-list --objects v0.1.17..main`).
+- Added files across the range: only source, docs, workflows, scripts, JSON fixtures and the
+  illustrative `docs/assets/hero.svg` (our own SVG) — all UTF-8 text. No binary extensions
+  (`.ipa`, `.apk`, `.aab`, `.dex`, `.har`, `.zip`, images, dumps) were added; the largest added blob
+  is `pnpm-lock.yaml` (text, ~1.1 MB).
+- Mobile app facts committed are derived/redacted only: App Store id, bundle id, version string,
+  header names/values we send, and sanitized API response/event shapes.
+- Upstream T3 Code history naturally contains upstream's own files (including upstream binary
+  assets/tests); those are not mobile-app study artifacts.
+
+Result: **no proprietary artifacts or decompiled output were found in history**, so no artifact
+removal was needed. The amended brief was still folded into the rewritten history (below).
+
+## Changes made in this pass
+
+1. **Kickoff prompt amended** (scratch `PROMPT.md` + committed
+   `docs/research/2026-12-21-kickoff-prompt.md`, both marked "Amended 2026-12-22"): added §15
+   clean-room hygiene and clarified the compatibility-agent model as
+   `deepseek-v4.1-flash-1214-uncensored` (or a newer DeepSeek checkpoint) at high effort.
+2. **History rewritten** for the Kiteport commits only (`v0.1.17..main`, upstream commits untouched)
+   so the amended prompt appears from its introducing commit and the updated docs/scripts from
+   theirs; force-pushed with `git push --force-with-lease` (old head `b54a232056`, new head
+   `c1220f37cb`). Upstream `v0.1.17` history is unchanged.
+3. **`docs/mobile-transport.md`**: added clean-room rule, honest reverse-engineering status (no
+   IPA/APK decompilation or HAR capture yet; iOS headers verified live, Android/web not), and an
+   honest note that request emulation is consistent at the known header level but not yet diffed
+   against real-app captures.
+4. **Mobile probe stores artifacts outside the repo**: `scripts/kiteport/compat-probe.mjs
+   --check-mobile` writes App Store lookup JSON + `manifest.json` to
+   `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`), downloads an IPA when
+   `KITEPORT_IOS_IPA_URL` is set, downloads Android split APKs via `apkeep` when
+   `KITEPORT_DOWNLOAD_ANDROID_APK=1`, and never writes binaries into the checkout. CI uploads the
+   directory as the `kiteport-mobile-artifacts` workflow artifact.
+5. **Compatibility-agent model wording**: workflows, plan, agent prompt and session report now name
+   `deepseek-v4.1-flash-1214-uncensored` (or better) instead of a generic model name; the CI
+   workflow accepts `KITEPORT_COMPAT_MODEL` / `KITEPORT_COMPAT_VARIANT` repo variable overrides
+   (default `xiurouter/deepseek-v4.1-flash-1214-uncensored`, `high`).
+
+## Follow-up (when static analysis happens)
+
+Download the IPA/APK with the probe or manually into `KITEPORT_MOBILE_ARTIFACT_DIR` / `tmp/`, copy
+to the NAS `data/kiteport/mobile-apps/`, keep dumps there, and commit only derived facts (headers,
+version, endpoint/behavior notes) and redacted fixtures.
