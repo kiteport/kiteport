@@ -17,8 +17,12 @@
 
 See `docs/claude-cloud-protocol.md` and `docs/mobile-transport.md`: the iOS header set with the CLI
 OAuth bearer completed the full cloud-session loop live (list environments/sessions, create, send,
-poll to `result`, archive) and the created session reported `origin: ios`. No device attestation was
-requested on the routes used.
+poll to `result`, archive) and the created session reported `origin: ios`. The iOS identity headers
+were confirmed and extended by static analysis of the `1.261218.19` IPA
+(`docs/decisions/2026-12-22-ios-client-header-profile.md`). No device attestation was requested on
+the routes used. The binary also shows the app itself authenticates with a claude.ai `sessionKey`
+stored in the keychain plus a device-bound session proof, which is why browser-only logins still need
+the CLI login today.
 
 ## Consequences
 

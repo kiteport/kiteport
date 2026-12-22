@@ -19,23 +19,35 @@ as touched fails the check.
    `Context` deterministic keys must follow (`"t3/..."` → `"kiteport/..."`). That one-line rename is
    allowed across `apps/server/src/**` and `apps/server/testkit/**` by the policy
    (`contextKeyRenameRoots`); every other change to those files still needs the file in the touched
-   list below.
+   list below. After a rebase, new upstream `"t3/..."` tags are renamed the same way (`vp check`
+   prints the expected `"kiteport/..."` key). The same rename sweep covered the `T3CODE_*` →
+   `KITEPORT_*` env vars.
+5. **Add any newly touched upstream file to `docs/upstream-sync.md` and
+   `scripts/kiteport/upstream-policy.json` in the same change**, or Kiteport CI's diff check fails.
+6. `apps/server/src/provider/builtInDrivers.ts` keeps the upstream driver env-type union even though
+   only `ClaudeCloudDriver` is registered; narrowing it breaks the registry hydration and CLI test
+   types, and knip then flags the unregistered drivers' exports (see `knip.jsonc` ignores).
+7. The upstream repo has ~8.5k branches. Fetch tags/branches sparingly
+   (`git fetch upstream --no-tags tag <new-tag>`); a `--tags`/default fetch pulls ~2 GB. If the clone
+   is shallow (`.git/shallow`), pushing fails with `remote: fatal: did not receive expected object
+   …`; run `git fetch upstream --unshallow --no-tags` first.
 
 ## Owned files (ours; rebase keeps ours)
 
-| Path                               | Purpose                                                             |
-| ---------------------------------- | ------------------------------------------------------------------- |
-| `README.md`                        | Kiteport product README                                             |
-| `LICENSE`                          | GPL-3.0 (Kiteport)                                                  |
-| `LICENSE-t3code`                   | Upstream T3 Code MIT notice                                         |
-| `SECURITY.md`                      | Kiteport security policy (`security@kiteport.dev`)                  |
-| `docs/**`                          | Kiteport documentation, decisions, research, fixtures               |
-| `packages/claude-cloud/**`         | Claude Cloud protocol client, gateway, transport profiles, store    |
-| `apps/server/src/kiteport/**`      | Driver, query runner, runtime, browser login, CLI commands          |
-| `scripts/kiteport/**`              | CI helpers: upstream diff check, compat probe, agent prompt, policy |
-| `scripts/kiteport-launcher/**`     | npm launcher source and staging script                              |
-| `.github/workflows/kiteport-*.yml` | CI, release, compatibility sentinel workflows                       |
-| `.gitignore`                       | adds `tmp/`                                                         |
+| Path                               | Purpose                                                                         |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| `README.md`                        | Kiteport product README                                                         |
+| `AGENTS.md`, `CLAUDE.md`           | Kiteport agent rules (`CLAUDE.md` is `@AGENTS.md`); replaces upstream AGENTS.md |
+| `LICENSE`                          | GPL-3.0 (Kiteport)                                                              |
+| `LICENSE-t3code`                   | Upstream T3 Code MIT notice                                                     |
+| `SECURITY.md`                      | Kiteport security policy (`security@kiteport.dev`)                              |
+| `docs/**`                          | Kiteport documentation, decisions, research, fixtures                           |
+| `packages/claude-cloud/**`         | Claude Cloud protocol client, gateway, transport profiles, store                |
+| `apps/server/src/kiteport/**`      | Driver, query runner, runtime, browser login, CLI commands                      |
+| `scripts/kiteport/**`              | CI helpers: upstream diff check, compat probe, agent prompt, policy             |
+| `scripts/kiteport-launcher/**`     | npm launcher source and staging script                                          |
+| `.github/workflows/kiteport-*.yml` | CI, release, compatibility sentinel workflows                                   |
+| `.gitignore`                       | adds `tmp/`                                                                     |
 
 ## Touched upstream files (allowed; keep each patch minimal)
 

@@ -13,7 +13,7 @@
     "SECURITY.md",
     ".gitignore"
   ],
-  "ownedPaths": [],
+  "ownedPaths": ["AGENTS.md", "CLAUDE.md"],
   "touched": [
     "apps/server/package.json",
     "apps/server/scripts/cli.ts",

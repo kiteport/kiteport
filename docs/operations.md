@@ -111,6 +111,27 @@ the T3 Code app as separate environments.
   `~/.kiteport/runtime/versions/<version>/kiteport` (executable) plus `.install-complete` lets the
   launcher run from source.
 
+## GitHub Actions: Kiteport workflows, secrets and variables
+
+Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
+client tests on push/PR), `kiteport-release.yml` (tag `v*`: 5 platform archives, SHA256SUMS, GitHub
+Release, npm publish via trusted publishing) and `kiteport-compat.yml` (daily 05:17 UTC + manual:
+upstream watcher and Claude/mobile probe). Upstream T3 workflows are still present but target
+upstream's Blacksmith runners and `t3` package filters, so they queue or fail on this repo until
+triaged.
+
+| Kind     | Name                           | Used by                                           | Notes                                                                                                                        |
+| -------- | ------------------------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Secret   | `OPENCODE_API_KEY`             | `kiteport-compat.yml` agent step                  | Step is skipped when unset. Model/variant come from the vars below.                                                          |
+| Secret   | `KITEPORT_CLAUDE_ACCESS_TOKEN` | `kiteport-compat.yml` Claude probe + mobile check | Claude OAuth bearer for CI; optional env override read by `packages/claude-cloud/src/oauth.ts`. Probe steps skip when unset. |
+| Secret   | `KITEPORT_CLAUDE_ORG_UUID`     | same                                              | Organization UUID paired with the token.                                                                                     |
+| Variable | `KITEPORT_COMPAT_MODEL`        | compat agent                                      | Default `xiurouter/deepseek-v4.1-flash-1214-uncensored`; set to a newer `deepseek-*` checkpoint when available.              |
+| Variable | `KITEPORT_COMPAT_VARIANT`      | compat agent                                      | Default `high`.                                                                                                              |
+| Variable | `KITEPORT_IOS_IPA_URL`         | compat mobile check                               | Optional override; default is `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (probe code).          |
+
+The Claude probe writes refreshed iOS/Android artifacts to the runner temp dir and uploads them as the
+`kiteport-mobile-artifacts` workflow artifact; it never commits app binaries. See `docs/DATA.md`.
+
 ## Troubleshooting
 
 | Symptom                                               | Fix                                                                                                                                 |

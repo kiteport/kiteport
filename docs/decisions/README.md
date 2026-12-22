@@ -1,12 +1,15 @@
 # Decisions
 
-Short architecture decision records. Newest decisions are appended as `NNNN-title.md`.
+Short architecture decision records. Newest decisions are appended as `YYYY-MM-DD-slug.md`
+(`0001`–`0006` are earlier numbered records from the first build session).
 
-| #                                                 | Decision                                                                                              | Status                                |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| [0001](./0001-fork-and-standalone-repo.md)        | Fork upstream T3 Code at a stable tag; standalone repo history                                        | accepted                              |
-| [0002](./0002-claude-cloud-transport-and-auth.md) | Mobile-first transport (iOS default); CLI OAuth bearer for API calls                                  | accepted (browser-login auth pending) |
-| [0003](./0003-create-session-and-adapter.md)      | Headless session creation via `POST /v1/sessions`; reuse ClaudeAdapter through a cloud query runner   | accepted                              |
-| [0004](./0004-polling-event-store-and-budgets.md) | Ascending cursor polling + SQLite append-only log; polite budgets; shared scope only                  | accepted                              |
-| [0005](./0005-repo-source-and-mirror.md)          | GitHub branch as cloud source; push thread branch; local worktree mirror (push-back needs GitHub App) | accepted, mirror sync partial         |
-| [0006](./0006-packaging-updates-and-identity.md)  | npm `kiteport` launcher + GitHub Releases; own update surface; version scheme `<base>-kiteport.<n>`   | accepted                              |
+| Decision                                                                                                                                           | Status                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| [0001 — Fork upstream T3 Code at a stable tag; standalone repo](./0001-fork-and-standalone-repo.md)                                                | accepted                              |
+| [0002 — Mobile-first transport; CLI OAuth bearer for API calls](./0002-claude-cloud-transport-and-auth.md)                                         | accepted (browser-login auth pending) |
+| [0003 — Headless session creation via `POST /v1/sessions`; reuse ClaudeAdapter through a cloud query runner](./0003-create-session-and-adapter.md) | accepted                              |
+| [0004 — Ascending cursor polling + SQLite append-only log; polite budgets; shared scope only](./0004-polling-event-store-and-budgets.md)           | accepted                              |
+| [0005 — GitHub branch as cloud source; push thread branch; local worktree mirror](./0005-repo-source-and-mirror.md)                                | accepted, mirror sync partial         |
+| [0006 — npm `kiteport` launcher + GitHub Releases; own update surface; version scheme](./0006-packaging-updates-and-identity.md)                   | accepted                              |
+| [2026-12-22 — iOS client header profile from the 1.261218.19 IPA; undecoded headers omitted](./2026-12-22-ios-client-header-profile.md)            | accepted                              |
+| [2026-12-22 — Mobile app study artifacts outside git; only derived facts committed](./2026-12-22-clean-room-artifacts-outside-git.md)              | accepted (user constraint)            |
