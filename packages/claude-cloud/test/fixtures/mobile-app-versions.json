@@ -1,0 +1,19 @@
+{
+  "checkedAt": "2026-12-22",
+  "ios": {
+    "appStoreId": "6473753684",
+    "bundleId": "com.anthropic.claude",
+    "version": "1.261218.19",
+    "releasedAt": "2026-12-20",
+    "emulatedClientVersion": "1.261218.19",
+    "verifiedLive": true,
+    "note": "iOS profile headers (anthropic-client-platform: ios, anthropic-client-app, anthropic-client-version, anthropic-device-id) were verified live for list environments/sessions, create session, send, poll and archive on 2026-12-22."
+  },
+  "android": {
+    "packageId": "com.anthropic.claude",
+    "version": "1.261218.19",
+    "emulatedClientVersion": "1.261218.19",
+    "verifiedLive": false,
+    "note": "Header set is implemented from the same Claude mobile app conventions; Android APK static analysis is pending (Phase 0 follow-up)."
+  }
+}

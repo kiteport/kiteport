@@ -1,0 +1,41 @@
+{
+  "capturedAt": "2026-12-22",
+  "source": "live api.anthropic.com responses captured by the first Kiteport build session (redacted: no ids, titles, account data or tokens)",
+  "environments": [
+    "id",
+    "type",
+    "name",
+    "description",
+    "created_at",
+    "updated_at",
+    "archived_at",
+    "state",
+    "config",
+    "metadata",
+    "scope"
+  ],
+  "session": [
+    "config",
+    "connection_status",
+    "conversation_service_available",
+    "created_at",
+    "environment_id",
+    "environment_kind",
+    "external_metadata",
+    "id",
+    "last_event_at",
+    "status",
+    "status_bucket",
+    "tags",
+    "title",
+    "unread",
+    "updated_at",
+    "worker_status"
+  ],
+  "sessionDetailEnvelope": ["response_shape"],
+  "eventEnvelope": ["sequence_num", "event_id", "event_type", "source", "created_at", "payload"],
+  "essentialEventTypes": ["user", "system", "assistant", "result"],
+  "mobile": {
+    "iosVersion": "1.261218.19"
+  }
+}

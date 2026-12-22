@@ -6,48 +6,81 @@ Kiteport is built on [T3 Code](https://github.com/pingdotgg/t3code) (MIT). The p
 Nightlies are never merged automatically; each sync is a rebase onto the next stable tag, promoted
 only after real-client integration tests.
 
+`scripts/kiteport/check-upstream-diff.mjs` enforces this page via
+`scripts/kiteport/upstream-policy.json` on every CI run: an upstream file that is not owned or listed
+as touched fails the check.
+
 ## Rules
 
-1. **Owned files** are ours: rebases always keep our version. Changing them never creates conflicts.
-2. **Touched upstream files** are kept to a short, documented list. Each has a small, marked patch.
-3. **New code lives in new files/packages** (`packages/claude-cloud`, `apps/server/src/kiteport/`,
-   `apps/cli-kiteport/` …) so upstream edits stay minimal.
-4. CI (`scripts/kiteport/check-upstream-diff.ts`) fails when an upstream file outside the allowed
-   list differs from the pinned base tag.
+1. **Owned files** are ours: rebases always keep our version.
+2. **Touched upstream files** are kept to a documented list. Each has a small, marked patch.
+3. **New code lives in new files/packages** so upstream edits stay minimal.
+4. When the server package name (`apps/server/package.json`: `t3` → `kiteport`) changes, Effect
+   `Context` deterministic keys must follow (`"t3/..."` → `"kiteport/..."`). That one-line rename is
+   allowed across `apps/server/src/**` and `apps/server/testkit/**` by the policy
+   (`contextKeyRenameRoots`); every other change to those files still needs the file in the touched
+   list below.
 
 ## Owned files (ours; rebase keeps ours)
 
-| Path                                              | Purpose                                                   |
-| ------------------------------------------------- | --------------------------------------------------------- |
-| `README.md`                                       | Kiteport product README                                   |
-| `LICENSE`                                         | GPL-3.0 (kiteport)                                        |
-| `LICENSE-t3code`                                  | Upstream T3 Code MIT notice                               |
-| `SECURITY.md`                                     | Kiteport security policy (`security@kiteport.dev`)        |
-| `docs/**` (new docs, decisions, research, assets) | Kiteport documentation                                    |
-| `docs/upstream/*` (upstream docs we did not edit) | upstream docs, kept for reference                         |
-| `packages/claude-cloud/**`                        | Claude Cloud protocol client, gateway, transport profiles |
-| `apps/server/src/kiteport/**`                     | Driver, gateway wiring, update services                   |
-| `apps/cli-kiteport/**`                            | Kiteport CLI (`bin/kiteport.mjs` launcher, commands)      |
-| `scripts/kiteport/**`                             | CI helpers (upstream diff check, release scripts)         |
-| `.github/workflows/kiteport-*.yml`                | Kiteport CI, release, compatibility agents                |
-| `docs/upstream-sync.md`                           | this file                                                 |
+| Path                               | Purpose                                                             |
+| ---------------------------------- | ------------------------------------------------------------------- |
+| `README.md`                        | Kiteport product README                                             |
+| `LICENSE`                          | GPL-3.0 (Kiteport)                                                  |
+| `LICENSE-t3code`                   | Upstream T3 Code MIT notice                                         |
+| `SECURITY.md`                      | Kiteport security policy (`security@kiteport.dev`)                  |
+| `docs/**`                          | Kiteport documentation, decisions, research, fixtures               |
+| `packages/claude-cloud/**`         | Claude Cloud protocol client, gateway, transport profiles, store    |
+| `apps/server/src/kiteport/**`      | Driver, query runner, runtime, browser login, CLI commands          |
+| `scripts/kiteport/**`              | CI helpers: upstream diff check, compat probe, agent prompt, policy |
+| `scripts/kiteport-launcher/**`     | npm launcher source and staging script                              |
+| `.github/workflows/kiteport-*.yml` | CI, release, compatibility sentinel workflows                       |
+| `.gitignore`                       | adds `tmp/`                                                         |
 
-## Touched upstream files (allowed diff; keep minimal)
+## Touched upstream files (allowed; keep each patch minimal)
 
-| Path                                                            | Why                                                                              |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `package.json`                                                  | add `kiteport` workspace scripts, repo metadata                                  |
-| `pnpm-workspace.yaml`                                           | (only if a new workspace pattern is needed)                                      |
-| `apps/server/package.json`                                      | package name `kiteport`, bin, repository URL, depend on `@kiteport/claude-cloud` |
-| `apps/server/src/config.ts`                                     | default port 3774, home `~/.kiteport`, `KITEPORT_*` env vars                     |
-| `apps/server/src/provider/builtInDrivers.ts`                    | register `ClaudeCloudDriver` only                                                |
-| `apps/server/src/environment/…` (`EnvironmentDescriptor`/label) | default label `Kiteport`, capabilities overrides                                 |
-| `apps/server/src/cloud/npmRelease.ts`                           | look up npm `kiteport`                                                           |
-| `apps/server/src/cloud/selfUpdate.ts`                           | Kiteport updater (run via launcher / respawn)                                    |
-| `apps/server/src/serviceLauncher.ts` / service install          | service name `dev.kiteport.server`, `kiteport.service`                           |
-| `apps/server/src/bin.ts` / bootstrap                            | Kiteport env defaults, CLI entry                                                 |
-| `apps/web/...`                                                  | web-client branding ("Kiteport", unofficial notice) — TBD                        |
-| `apps/server/vite.config.ts`                                    | embed `packages/claude-cloud` if needed                                          |
+| Path                                                                                         | Why                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/package.json`                                                                   | name `kiteport`, bin `kiteport`, version `0.1.17-kiteport.0`, repository URL, GPL license, description, dep on `@kiteport/claude-cloud`                        |
+| `apps/server/vite.config.ts`                                                                 | SEA executable file name `kiteport`                                                                                                                            |
+| `apps/server/scripts/cli.ts`                                                                 | build-exe log message says `dist-exe/kiteport`                                                                                                                 |
+| `apps/server/src/config.ts`                                                                  | default port 3774                                                                                                                                              |
+| `apps/server/src/os-jank.ts`                                                                 | default home `~/.kiteport`                                                                                                                                     |
+| `apps/server/src/cli/config.ts`                                                              | env vars read `KITEPORT_*` instead of `T3CODE_*`                                                                                                               |
+| `apps/server/src/cli/up.ts`                                                                  | exports `readSetup`/`setUp` for `kiteport up`; KITEPORT_* service env                                                                                          |
+| `apps/server/src/cli/service.ts`                                                             | `KITEPORT_*` + `kiteport@version` output wording                                                                                                               |
+| `apps/server/src/cli/update.ts`                                                              | Kiteport repo/binary/shim names and copy                                                                                                                       |
+| `apps/server/src/cli/invocation.ts`                                                          | launcher detection for the `kiteport` npm package/binary                                                                                                       |
+| `apps/server/src/cli/browser.ts`, `cli/uninstall.ts`                                         | `KITEPORT_*` wording/env                                                                                                                                       |
+| `apps/server/src/bin.ts`                                                                     | process title `kiteport`                                                                                                                                       |
+| `apps/server/src/binCli.ts`                                                                  | command name `kiteport`; adds `/up/login/logout/status/doctor/probe/cleanup` from Kiteport; removes upstream `up/status/doctor` entries from the tree          |
+| `apps/server/src/cliVersion.ts`                                                              | `kiteport v…` + unofficial disclaimer                                                                                                                          |
+| `apps/server/src/cloud/bootService.ts`                                                       | service names: `kiteport.service`, `dev.kiteport.server`, `Kiteport` task dir, description, `KITEPORT_HOME` in units                                           |
+| `apps/server/src/cloud/npmRelease.ts`                                                        | registry lookups use npm package `kiteport`                                                                                                                    |
+| `apps/server/src/cloud/pinnedRuntime.ts`                                                     | runtime executable `kiteport(.exe)`, launcher names, `KITEPORT_INSTALL_BIN_DIR`                                                                                |
+| `apps/server/src/cloud/selfUpdate.ts`                                                        | log wording only                                                                                                                                               |
+| `apps/server/src/serviceLauncher.ts`                                                         | runtime executable name `kiteport(.exe)`                                                                                                                       |
+| `apps/server/src/environment/ServerEnvironmentLabel.ts`                                      | default label `Kiteport`; `KITEPORT_LABEL` (`hostname` opts into host label)                                                                                   |
+| `apps/server/src/environment/ServerEnvironmentMachine.ts`                                    | `KITEPORT_MACHINE_KIND` override env name                                                                                                                      |
+| `apps/server/src/provider/builtInDrivers.ts`                                                 | registers only `ClaudeCloudDriver`; keeps the upstream env union types                                                                                         |
+| `packages/shared/src/cliRelease.ts`                                                          | release repo `kiteport/kiteport`, `KITEPORT_RELEASE_BASE_URL`, archive name `kiteport-<version>-<platform>`, npm migration field `kiteport` (accepts `t3code`) |
+| `packages/shared/src/otelEnvironment.ts` (+ test)                                            | `KITEPORT_OTLP_*` env names                                                                                                                                    |
+| `packages/shared/src/devHome.ts`                                                             | comment mentions `KITEPORT_HOME`                                                                                                                               |
+| `scripts/build-cli-archive.ts`                                                               | archive stem/executable name `kiteport`                                                                                                                        |
+| `scripts/smoke-cli-archive.ts`                                                               | executable name `kiteport`                                                                                                                                     |
+| `apps/server/src/cli/up.test.ts`, `cli/uninstall.test.ts`                                    | follow the renamed env vars/service strings                                                                                                                    |
+| `apps/server/src/cli/**` (context keys only), `apps/server/src/**`, `apps/server/testkit/**` | Effect Context key rename `t3/...` → `kiteport/...` (allowed by policy; no other change)                                                                       |
+| `knip.jsonc`                                                                                 | knip ignore entries for driver packages no longer registered, `packages/claude-cloud` entry                                                                    |
+| `pnpm-lock.yaml`                                                                             | workspace dependency `@kiteport/claude-cloud`                                                                                                                  |
 
-> This list is updated whenever a new upstream file is touched (see `git diff --name-only v0.1.17..main`).
-> The CI check is intentionally exact: adding a touched file means adding it here in the same commit.
+## Rebase checklist (next stable tag)
+
+1. `git fetch upstream --no-tags tag <new-tag> && git rebase <new-tag>`
+2. Resolve conflicts in the touched files above; re-run the Context key rename if upstream adds new
+   `t3/...` keys (`node scripts/kiteport/check-upstream-diff.mjs v0.1.17` plus `vp check` point at
+   the expected `kiteport/...` keys).
+3. Update `baseTag` in `scripts/kiteport/upstream-policy.json`, this page, and the base version in
+   `apps/server/package.json` (`<new-base>-kiteport.0`).
+4. `vp i && vp check && vp run check:changed <new-tag>`, run `kiteport probe` and a real T3 thread
+   smoke test (see `docs/t3-compatibility.md`).
+5. Tag the release only after the real-client test passes.

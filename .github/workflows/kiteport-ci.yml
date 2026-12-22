@@ -1,0 +1,49 @@
+name: Kiteport CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Upstream policy & protocol tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.15.0"
+
+      - name: Install Vite+
+        shell: bash
+        run: curl -fsSL https://vite.plus | bash
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          vp i
+
+      - name: Upstream diff policy (owned vs touched files)
+        shell: bash
+        run: |
+          git remote add upstream https://github.com/pingdotgg/t3code 2>/dev/null || true
+          git fetch --depth=1 upstream tag v0.1.17 2>/dev/null || true
+          node scripts/kiteport/check-upstream-diff.mjs v0.1.17
+
+      - name: Claude Cloud client tests (gateway, store, transport, fixtures)
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          cd packages/claude-cloud
+          vp test run --config ../../vite.config.ts --dir .

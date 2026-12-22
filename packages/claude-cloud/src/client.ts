@@ -113,7 +113,7 @@ export interface CloudAccountStatus {
   readonly expired: boolean;
   readonly transport: string;
   readonly transportDescription: string;
-  readonly source: "keychain" | "file" | "none";
+  readonly source: "keychain" | "file" | "env" | "none";
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly organizationUuid: string | undefined;
