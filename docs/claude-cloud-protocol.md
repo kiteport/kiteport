@@ -29,6 +29,24 @@ sanitized fixtures in `packages/claude-cloud/test/fixtures/` and checked by
 | `web`                      | `web_claude_ai`             | —                                                                                                                    | Chrome UA                                                 | Header set accepted; browser endpoints still behind Cloudflare                       |
 | `cli-oauth`                | `web_claude_ai`             | —                                                                                                                    | `claude-cli/2.1.354 (external, cli)`                      | Yes                                                                                  |
 
+### iOS app-derived client identity (Claude 1.261218.19 IPA, 2026-12-22)
+
+Static analysis of the decrypted iOS app (see `docs/mobile-transport.md`) shows the header set the
+app attaches to Anthropic requests: `Anthropic-Client-Platform` (`ios`),
+`Anthropic-Client-App` (`com.anthropic.claude`), `Anthropic-Client-Version`
+(`CFBundleShortVersionString`), `Anthropic-Client-Build` (`CFBundleVersion` = `50433805564`),
+`Anthropic-Client-OS-Version`, `Anthropic-Client-Form-Factor` (`phone|tablet|computer`),
+`Anthropic-Device-ID`, and `anthropic-client-timezone` (`TimeZone.current.identifier`). Header
+names also present but with value formats not decoded: `Anthropic-Client-Capabilities`,
+`Anthropic-Client-Content-Width`, `Anthropic-Client-Analytics`, `Anthropic-Client-Request-Reason`,
+`anthropic-client-hour-cycle`, `X-Client-Request-Id`. Trusted-device headers
+(`X-Trusted-Device-Id|Timestamp|Signature|Token`) and `X-Ccr-Reads-Ahead-Of-Record` exist as well.
+
+The app authenticates with a claude.ai **`sessionKey`** (keychain service
+`com.anthropic.claude.SessionKeychain`) and a device-bound-session proof; it also knows
+`/cai/oauth/authorize`, `oauth/authorize|code|device`, `X-Authorization` / `Bearer`. API hosts are
+`https://api.anthropic.com` and `https://claude.ai/api`.
+
 Every request carries `Authorization: Bearer <token>`, `anthropic-version: 2023-06-01`, and
 `x-organization-uuid: <org>` when known. Never mix one profile's headers with another profile's
 cookie jar. The device id is random and persisted (0600) at `~/.kiteport/device-id`.
@@ -50,6 +68,29 @@ cookie jar. The device id is random and persisted (0600) at `~/.kiteport/device-
 | Per-session event stream            | `GET /v1/code/sessions/{id}/events/stream?from_sequence_num=N` (+ `Last-Event-ID`)                                                                                       | SSE: replays persisted events then follows live; frames `client_event`, `ephemeral_event`, `session_update`, `delivery_update`, comments `:keepalive` (~15 s). Verified connecting and receiving `session_update`/keepalives. Polling remains the known-reliable baseline.                                                                                                         |
 | Archive / unarchive / rename / tags | `POST /v1/code/sessions/{id}/archive`, `POST …/unarchive`, `PUT /v1/code/sessions/{id}` `{title}` or `{add_tags, remove_tags}`                                           | Archive verified; archiving may trigger a client `control_request {subtype:"end_session", reason:"archived"}` in the log.                                                                                                                                                                                                                                                          |
 | Presence                            | `POST /v1/code/sessions/{id}/client/presence` `{visible:true}`                                                                                                           | Returns `refresh_after_seconds` (~20). Heartbeat only while a thread is viewed.                                                                                                                                                                                                                                                                                                    |
+
+### Endpoints also seen in the iOS binary (derived facts)
+
+- Sessions: `GET/POST v1/code/sessions`, `v1/code/sessions/{id}`, `GET v1/code/sessions/watch`
+  (handles `missing_resume_token`, `resume_token_expired`, `closed_before_first_frame`; ignores
+  unknown event types), `v1/code/sessions:resolve`, `v1/code/session-preselect`.
+- Streaming: `GET /v1/code/sessions/{id}/events/stream` with `from_sequence_num` and
+  `at_sequence_num` query keys, `Accept: application/json, text/event-stream`; the app has SSE
+  decoders for `client_event` and other frame data. History reads carry
+  `X-Ccr-Reads-Ahead-Of-Record`.
+- More session subpaths: `/client/presence`, `/title`, `/share`, `/share/secret-scan`, `/files`,
+  `/files/prepare-upload`, `/files/uploads`, `/files:delete`, `/files:mkdir`, `/files:open`,
+  `/files:write`, `/preview`, `/preview-token`, `/preview-status`, `/pull_requests`, `/projects`,
+  `/projects_v2`, `/tool_approval`, `/permission_mode_policy`, `/composer_notices`,
+  `/model_selector_state/chat`, `/stop_response`, `/notice`, `/private_notices`.
+- Cloud environments: `v1/environment_providers/private/organizations/{org}/environments` (query
+  keys `include_personal_environments`, `include_fallback`, `include_repositories`,
+  `include_default_model`), `…/environments/cloud/create`, `…/environments/cloud/ensure_default`,
+  `v1/code/environments/{id}/directory_listing`, `v1/code/environment-repositories`.
+- App Attest / trusted devices (optional unless the org requires trusted devices):
+  `api/auth/app_attest/challenge`, `api/auth/app_attest/register`, `api/auth/trusted_devices`,
+  `api/auth/trusted_devices/{id}/rotate_reattest`; entitlement
+  `com.apple.developer.devicecheck.appattest-environment = production`.
 
 ### ID forms
 
@@ -97,9 +138,15 @@ Real examples are in `packages/claude-cloud/test/fixtures/session-events-sample.
 
 ## Known unknowns / follow-ups
 
-- Android header set has not been verified live yet (iOS is verified and is the default).
+- iOS binary analysis is done (1.261218.19); **Android** has not been downloaded/analyzed or
+  verified live. iOS header values for Capabilities/Content-Width/Analytics/Request-Reason/
+  hour-cycle/`X-Client-Request-Id` were not decoded and are omitted from requests.
+- The iOS app authenticates with a claude.ai `sessionKey` cookie / device-bound session proof;
+  Kiteport sends the CLI OAuth bearer instead. A pure browser-login token exchange remains open.
 - `events/stream` live frames (not just keepalive/`session_update`) have not been replayed through
-  the client yet; polling is the reliable baseline.
+  the client yet; polling is the reliable baseline (the iOS app itself uses `/events/stream`).
+- App Attest / trusted-device enrollment is not implemented; live probes succeeded without it, but
+  organizations that require trusted devices would need the app's attestation flow.
 - Whether the cloud worker accepts `apply_flag_settings` for effort on older cloud containers;
   accepted into the log, effect should be verified by model/effort output.
 - Web login alone (without the CLI OAuth login) does not yet issue API bearer tokens; the browser

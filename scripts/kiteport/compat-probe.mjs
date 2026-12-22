@@ -6,6 +6,7 @@
 // Usage: node scripts/kiteport/compat-probe.mjs [--json] [--check-mobile]
 // oxlint-disable t3code/namespace-node-imports -- CI helper script
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,37 +105,65 @@ async function checkMobileVersionsAndArtifacts() {
     }
     const iosDir = path.join(artifactDir, "ios", mobile.ios);
     fs.mkdirSync(iosDir, { recursive: true });
-    const ipaPath = path.join(iosDir, `Claude-${mobile.ios}.ipa`);
-    const artifact = {
+    let ipaPath = path.join(iosDir, `Claude-${mobile.ios}.ipa`);
+    const ipaSource =
+      process.env.KITEPORT_IOS_IPA_URL?.trim() ||
+      "https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us";
+    let artifact = {
       platform: "ios",
       version: mobile.ios,
       checkedAt,
       path: ipaPath,
-      source: "https://decrypt.day/app/id6473753684",
+      source: ipaSource,
       status: "pending-download",
     };
+    const describeIpa = (file, status, extra = {}) => {
+      const bytes = fs.statSync(file).size;
+      const sha256 = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+      return { ...artifact, status, path: file, bytes, sha256, ...extra };
+    };
     if (fs.existsSync(ipaPath)) {
-      artifact.status = "present";
-      artifact.bytes = fs.statSync(ipaPath).size;
-    } else if (process.env.KITEPORT_IOS_IPA_URL?.trim()) {
+      artifact = describeIpa(ipaPath, "present");
+    } else {
       try {
-        const download = await fetch(process.env.KITEPORT_IOS_IPA_URL.trim());
+        const download = await fetch(ipaSource, {
+          redirect: "follow",
+          headers: {
+            "user-agent":
+              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0 Safari/537.36",
+          },
+        });
         if (download.ok) {
           const buffer = Buffer.from(await download.arrayBuffer());
+          const disposition = download.headers.get("content-disposition") ?? "";
+          const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+          const filename = encoded ? decodeURIComponent(encoded) : "";
+          const mirrorVersion = /_(\d+\.\d+\.\d+)_/.exec(filename)?.[1];
+          const targetVersion = mirrorVersion ?? mobile.ios;
+          const targetDir = path.join(artifactDir, "ios", targetVersion);
+          fs.mkdirSync(targetDir, { recursive: true });
+          ipaPath = path.join(targetDir, `Claude-${targetVersion}.ipa`);
           fs.writeFileSync(ipaPath, buffer);
-          artifact.status = "downloaded";
-          artifact.source = process.env.KITEPORT_IOS_IPA_URL.trim();
-          artifact.bytes = buffer.byteLength;
+          artifact = {
+            ...artifact,
+            version: targetVersion,
+            mirrorVersion: targetVersion,
+            appStoreVersion: mobile.ios,
+          };
+          artifact = describeIpa(ipaPath, "downloaded", { downloadedBytes: buffer.byteLength });
         } else {
-          artifact.status = `download-failed-http-${download.status}`;
+          artifact = { ...artifact, status: `download-failed-http-${download.status}` };
         }
       } catch (error) {
-        artifact.status = `download-failed: ${error instanceof Error ? error.message : String(error)}`;
+        artifact = {
+          ...artifact,
+          status: `download-failed: ${error instanceof Error ? error.message : String(error)}`,
+        };
       }
     }
     manifest.artifacts = [
       ...(manifest.artifacts ?? []).filter(
-        (entry) => !(entry.platform === "ios" && entry.version === mobile.ios),
+        (entry) => !(entry.platform === "ios" && entry.version === artifact.version),
       ),
       artifact,
     ];
