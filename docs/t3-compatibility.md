@@ -22,7 +22,7 @@ Driven against the Kiteport server from source (`node apps/server/src/bin.ts ser
 
 The full RPC census with a WS logger against the real desktop app was not completed in this build
 session (the desktop app is not installed on the agent host); the CLI/E2E above exercises the core
-thread path. Remaining census and E2E work is tracked in GitHub issues.
+thread path. Remaining census and E2E work is tracked in issues #10 and #2.
 
 ## Protocol-level E2E without the app
 
@@ -70,7 +70,7 @@ environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
 | Import existing cloud sessions               | partial            | Any cloud session can be linked by mapping its id in SQLite; no UI importer yet                                                                                                                              |
 | Open in Claude                               | works              | Session URL `https://claude.ai/code/session_<id>` / returned `session_url` printed by `kiteport probe` and stored in session metadata                                                                        |
 | Usage limits                                 | partial            | `rate_limit_event` and session `rate_limit_info` reach events/metadata; provider usage-limits snapshot is not populated yet                                                                                  |
-| T3 Connect                                   | unverified         | Upstream cloud code kept; public relay identifiers from `.env.example`; `--connect` path reused but never exercised end-to-end                                                                               |
+| T3 Connect                                   | unverified         | Upstream cloud code kept; public relay identifiers from `.env.example`; `--connect` path reused but never exercised end-to-end (#18)                                                                         |
 | Self-update (app Update button)              | works in code path | Own npm `kiteport` lookup + upstream launcher self-update with Kiteport release repo/asset names; needs a published release to test end-to-end                                                               |
 
 ## Settings / persisted design
