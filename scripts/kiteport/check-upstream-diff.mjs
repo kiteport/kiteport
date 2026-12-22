@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// Fails when an upstream file outside the allowed lists in docs/upstream-sync.md differs from the
+// pinned upstream base tag. Context-key renames (Effect Context tags "t3/..." -> "kiteport/...")
+// are allowed across apps/server because renaming the server package changes their expected keys.
+// Usage: node scripts/kiteport/check-upstream-diff.mjs [base-ref]
+// oxlint-disable t3code/namespace-node-imports -- CI helper script
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const policy = JSON.parse(
+  fs.readFileSync(path.join(root, "scripts/kiteport/upstream-policy.json"), "utf8"),
+);
+const base = process.argv[2] ?? policy.baseTag;
+
+const git = (args) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+
+const changed = git(["diff", "--name-only", `${base}..HEAD`])
+  .split("\n")
+  .map((line) => line.trim())
+  .filter((line) => line.length > 0);
+
+const owned = (file) =>
+  policy.ownedPaths.includes(file) ||
+  policy.ownedPrefixes.some((prefix) => file.startsWith(prefix));
+const touched = new Set(policy.touched);
+
+function contextKeyOnly(file) {
+  if (!policy.contextKeyRenameRoots.some((prefix) => file.startsWith(prefix))) return false;
+  const diff = git(["diff", "--unified=0", `${base}..HEAD`, "--", file]);
+  const linePattern = new RegExp(policy.contextKeyRenameLine);
+  const changedLines = diff
+    .split("\n")
+    .filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---)/.test(line));
+  return changedLines.length > 0 && changedLines.every((line) => linePattern.test(line));
+}
+
+const violations = [];
+const allowed = [];
+for (const file of changed) {
+  if (file.startsWith("docs/research/")) continue;
+  if (touched.has(file) || owned(file) || contextKeyOnly(file)) {
+    allowed.push(file);
+    continue;
+  }
+  violations.push(file);
+}
+
+if (violations.length > 0) {
+  console.error(`Kiteport upstream diff check failed against ${base}.`);
+  console.error(
+    "These upstream files differ but are not in docs/upstream-sync.md / upstream-policy.json:",
+  );
+  for (const file of violations) console.error(`  - ${file}`);
+  console.error(
+    "Add each file to the touched list (and document why), or move the change into owned files.",
+  );
+  process.exit(1);
+}
+
+console.log(
+  `Kiteport upstream diff check passed against ${base}: ${allowed.length} changed upstream/owned file(s) within policy.`,
+);

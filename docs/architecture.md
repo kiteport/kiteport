@@ -1,0 +1,101 @@
+# Kiteport architecture
+
+Kiteport is an independent **T3 Code Environment** that hosts **Claude Code Cloud** sessions: every
+T3 thread maps to its own Claude Code cloud session on a fresh Anthropic-managed VM. It is built as
+a small Kiteport layer on top of a pinned upstream T3 Code stable tag (`v0.1.17`), so the T3 Code
+desktop, web and mobile apps see a normal environment (HTTP + WebSocket RPC, pairing, orchestration
+v2, checkpoints and PRs).
+
+```text
+┌───────────────┐   T3 environment protocol    ┌──────────────────────────┐   Claude Cloud API   ┌─────────────────────┐
+│ T3 Code app   │ ◄──────────────────────────► │ kiteport :3774           │ ◄──────────────────► │ Claude Code cloud   │
+│ (desktop/web/ │   pairing, RPC, streams      │ ClaudeCloudDriver        │   sessions, events   │ VM per thread       │
+│  mobile)      │                              │ CloudQueryRunner         │   watch/stream SSE   │ (Anthropic-managed) │
+└───────────────┘                              │ @kiteport/claude-cloud   │                      └─────────────────────┘
+                                               │ ~/.kiteport (SQLite)     │
+                                               └──────────────────────────┘
+```
+
+## Components
+
+### `packages/claude-cloud` (@kiteport/claude-cloud)
+
+Plain TypeScript (no Effect) protocol client reused by the server, the CLI and compatibility
+scripts.
+
+- **Transport profiles** (`transport.ts`): `ios` (default for `auto`), `android`, `web`, `cli-oauth`.
+  Each profile owns one consistent client identity (headers, user agent, emulated version). Never
+  mix cookies/headers between profiles.
+- **Gateway** (`gateway.ts`): the single owner of every Claude API request: at most 4 concurrent
+  requests, minimum spacing between request starts, single-flight for identical GETs, GET caches
+  with TTLs, `Retry-After`/exponential backoff with jitter, a pause gate, and a request-log ring
+  buffer + stats. An `onRequest` hook persists a bounded request log for `kiteport status --api-stats`.
+- **Store** (`store.ts`): SQLite (`node:sqlite`, `<home>/cloud/state.sqlite`) with an append-only
+  event log keyed by `(session_id, sequence_num)` plus per-session cursors, metadata cache and
+  native-session ↔ cloud-session links. Cursor advancement happens in the same transaction and only
+  across a gap-free prefix; gaps trigger reconciliation.
+- **Client** (`client.ts`): environments, sessions (create via `POST /v1/sessions?beta=true`),
+  events (ascending cursor), user messages, control requests/responses, interrupt, archive/rename,
+  presence, watch and per-session event SSE feeds, poll profiles (`polite` default) and account
+  status.
+
+### `apps/server/src/kiteport/` (server integration)
+
+- **`CloudRuntime.ts`**: one runtime per home: store at `<home>/cloud/state.sqlite`, gateway,
+  request log at `<home>/cloud/requests.log`, and cloud environment selection
+  (`KITEPORT_ENVIRONMENT_ID`, stored `default-environment-id`, or the first active environment).
+- **`CloudQueryRunner.ts`**: implements the `ClaudeAgentSdkQueryRunner` interface of upstream's
+  `ClaudeAdapter` with a cloud session instead of a local `claude` child process. On `open` it
+  resolves/creates the cloud session (persisted link), pushes the thread's GitHub branch when
+  needed, and starts an adaptive event poller. Cloud `stream-json` payloads are already SDK
+  messages, so the upstream 18k-line `ClaudeAdapter` mapping (messages, thinking, tools, subagents,
+  usage, results) is reused unchanged. Worker `control_request`s (`can_use_tool`, including
+  `AskUserQuestion`) are answered through `options.canUseTool` → `control_response`; `interrupt`,
+  `set_model`, `set_permission_mode`, `apply_flag_settings`, `stop_task` map to cloud control requests.
+- **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
+  snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog and an
+  honest message when not logged in. Capabilities: steering, interrupt, resume and queued messages
+  on; conversation rollback/fork limited.
+- **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
+  claude.ai/code (used by `kiteport login`/`up`).
+- **`cli.ts`**: `kiteport up | login | logout | status | doctor | probe | cleanup`; other commands
+  (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI commands with
+  Kiteport defaults and branding.
+
+### Upstream fork surface
+
+Kiteport changes as little upstream code as possible. Owned files vs touched upstream files are
+listed in [upstream-sync.md](./upstream-sync.md) and enforced by
+`scripts/kiteport/check-upstream-diff.mjs`.
+
+## Thread lifecycle
+
+1. The user sends a message in T3 Code. Orchestration opens the provider session → `ClaudeCloudDriver`'s
+   lazy adapter → `CloudQueryRunner.open()`.
+2. The native session UUID is looked up in the SQLite links; if missing, a cloud session is created
+   with `POST /v1/sessions` for the selected cloud environment and model, with the checkout's GitHub
+   branch as source when available (the branch is pushed first when it exists only locally).
+3. `offer()` posts the user message as a stream-json `user` event (`POST /v1/code/sessions/{id}/events`).
+4. The poller fetches ascending event pages after its cursor, appends them to the SQLite log and
+   emits SDK-message payloads into the adapter stream. Cadence adapts to state: running ~2 s,
+   requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile; `balanced`/`fast`
+   tighten these).
+5. A worker `control_request` is handed to `ClaudeAdapter`'s `canUseTool`; the UI shows a T3
+   approval or question card, and the answer is posted back as a `control_response`.
+6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
+7. On session close the poller stops; the cloud session remains on Anthropic's side and is reattached
+   by native id on the next turn or after a server restart.
+
+## Coexistence and data
+
+|                   | T3 Code (`t3`)                                  | Kiteport                                                        |
+| ----------------- | ----------------------------------------------- | --------------------------------------------------------------- |
+| Port              | 3773                                            | 3774 (`KITEPORT_PORT`)                                          |
+| Home              | `~/.t3`                                         | `~/.kiteport` (`KITEPORT_HOME`)                                 |
+| Service           | `com.t3tools.t3code.service` / `t3code.service` | `dev.kiteport.server` / `kiteport.service`                      |
+| Env vars          | `T3CODE_*`                                      | `KITEPORT_*`                                                    |
+| Environment label | machine name                                    | `Kiteport` (`KITEPORT_LABEL=hostname` opts into the host label) |
+
+Kiteport never reads or writes `~/.t3` and ignores `T3CODE_*` for its own defaults. T3 Connect
+keeps working through the upstream cloud code and public relay identifiers from `.env.example`
+(`t3code` relay) when `--connect` is passed.

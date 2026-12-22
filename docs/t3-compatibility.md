@@ -1,0 +1,68 @@
+# T3 Code compatibility
+
+Kiteport is a T3 Code Environment built on upstream `v0.1.17`. The T3 wire protocol (HTTP endpoints
+
+- WebSocket RPC with ~280 methods) is the upstream server's, so most capabilities come for free.
+  This page records what was verified, what Kiteport maps to Claude Code Cloud, and what is honestly
+  limited.
+
+## Observed T3 flows (RPC census, 2026-12-22)
+
+Driven against the Kiteport server from source (`node apps/server/src/bin.ts serve --port 3774
+--base-dir <scratch>`) using T3's own CLI and HTTP endpoints:
+
+| Flow                                        | Client calls observed                                                                                                                       | Result                                                                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment discovery                       | `GET /.well-known/t3/environment`                                                                                                           | `label: "Kiteport"`, `serverVersion: "0.1.17-kiteport.0"`, `orchestrationProtocolVersion: 2`, `databaseMigration: 164`, upstream capability set      |
+| Add project                                 | CLI `project add` → HTTP orchestration project mutate                                                                                       | Project registered                                                                                                                                   |
+| New thread + first turn                     | CLI `thread start … --wait --json` (WS RPC: provider snapshot → open provider session → send turn → subscribe stream → wait for settlement) | `{"status":"completed","reply":"pong","error":null}`; provider `claudeAgent/claude-sonnet-5-5`                                                       |
+| Transcript read                             | CLI `thread show`                                                                                                                           | `[user] Reply with exactly one word: pong` / `[assistant] pong`, status `completed`                                                                  |
+| Second thread with worktree + GitHub source | `thread start --worktree main --branch kiteport/e2e-test`                                                                                   | Branch pushed, cloud session cloned `kiteport/kiteport`, Bash tool ran, `hello.txt` committed in the VM (push back failed without Claude GitHub App) |
+| Cloud session events ingested               | SQLite store                                                                                                                                | 19 events for turn 1; 35 events for turn 2 (env_manager_log, system init, assistant tool_use, user tool_result, result)                              |
+
+The full RPC census with a WS logger against the real desktop app was not completed in this build
+session (the desktop app is not installed on the agent host); the CLI/E2E above exercises the core
+thread path. `docs/plan.md` tracks the remaining census work.
+
+## Capability matrix
+
+| Capability                                   | Status             | Notes                                                                                                                                                                                                        |
+| -------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Environment descriptor / protocol v2         | works              | Stable `environmentId` in `<home>/userdata/environment-id`, label `Kiteport`                                                                                                                                 |
+| Pairing URL + code + `t3code://pair` + QR    | works              | `kiteport pair`; localhost and LAN; T3 Connect via `--connect` (upstream cloud link)                                                                                                                         |
+| Provider snapshot: Claude Code ready         | works              | `claudeAgent` driver; authenticated e-mail/plan from the Claude login; only provider registered                                                                                                              |
+| Models                                       | works              | Bundled Claude model catalog (opus/sonnet/haiku/fable slugs) served to the picker; cloud sessions create with the selected model                                                                             |
+| New thread → cloud VM                        | works              | `POST /v1/sessions` per thread (or resumed mapping)                                                                                                                                                          |
+| Streaming transcript (text, thinking, tools) | works              | Cloud `stream-json` events → upstream `ClaudeAdapter`; no token-level deltas (events are message-complete)                                                                                                   |
+| Tool calls & results                         | works              | Verified Bash tool_use/tool_result                                                                                                                                                                           |
+| Approvals / AskUserQuestion                  | works              | Worker `control_request` → T3 runtime request → `control_response` (verified live at the API level; T3 wiring uses `canUseTool`/`onUserDialog`)                                                              |
+| Stop                                         | works              | `control_request interrupt` verified; adapter `interrupt` calls it                                                                                                                                           |
+| Steer / queued messages                      | works              | User events posted while running queue into the turn                                                                                                                                                         |
+| Model switch in session                      | partial            | `set_model` control request sent; effort via `apply_flag_settings` (best effort; cloud behavior may vary)                                                                                                    |
+| Permission / interaction modes               | partial            | New sessions get `set_permission_mode`; cloud auto-approval of ordinary tools means T3 "supervised" prompts mainly appear for `AskUserQuestion`                                                              |
+| Subagents                                    | partial            | Cloud events with `parent_tool_use_id`/`agent_id` flow through `ClaudeAdapter`; local transcript lookups return null                                                                                         |
+| Diffs / changed files / checkpoints          | partial            | Checkpoints are local git refs in the thread worktree. Local mirror sync after a turn (fast-forward from origin) is not yet implemented; cloud commits only reach GitHub when the Claude GitHub App can push |
+| Conversation rollback / fork                 | partial            | Declared limited: `canRollbackThread: false`, provider rollback off; fork opens a fresh cloud session                                                                                                        |
+| Pull request from T3                         | partial            | Works from the local mirror branch when local git has the commits; depends on cloud→local sync above                                                                                                         |
+| Terminal                                     | partial            | Upstream terminal runs on the host machine, not in the cloud VM                                                                                                                                              |
+| Preview / browser                            | partial            | Host-local preview; cloud VM dev servers are not reachable                                                                                                                                                   |
+| Import existing cloud sessions               | partial            | Any cloud session can be linked by mapping its id in SQLite; no UI importer yet                                                                                                                              |
+| Open in Claude                               | works              | Session URL `https://claude.ai/code/session_<id>` / returned `session_url` printed by `kiteport probe` and stored in session metadata                                                                        |
+| Usage limits                                 | partial            | `rate_limit_event` and session `rate_limit_info` reach events/metadata; provider usage-limits snapshot is not populated yet                                                                                  |
+| T3 Connect                                   | works              | Upstream cloud code kept; public relay identifiers from `.env.example`; `--connect` path reused                                                                                                              |
+| Self-update (app Update button)              | works in code path | Own npm `kiteport` lookup + upstream launcher self-update with Kiteport release repo/asset names; needs a published release to test end-to-end                                                               |
+
+## Settings / persisted design
+
+- `KITEPORT_*` env vars only; inherited `T3CODE_*` values no longer affect defaults (renamed across
+  `apps/server/src`).
+- Provider config uses the upstream `ClaudeSettings` schema (existing settings stay valid).
+- Service unit names: `dev.kiteport.server` (launchd), `kiteport.service` (systemd), `Kiteport`
+  task family (Windows), with `KITEPORT_HOME` and `KITEPORT_*` in `service.env`.
+
+## Not supported / declared off
+
+- Local Claude Code CLI, Codex and other upstream providers (catalog entries exist in code but only
+  `ClaudeCloudDriver` is registered; the provider picker shows Claude only).
+- Cloud-session conversation rollback/fork from the provider side.
+- Reading/writing `~/.t3` or requiring the `t3` CLI/package.

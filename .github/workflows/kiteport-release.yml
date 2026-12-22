@@ -1,0 +1,172 @@
+name: Kiteport Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Read tag version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Releasing kiteport ${version}"
+
+  build:
+    name: Build ${{ matrix.key }}
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: darwin-arm64
+            platform: mac
+            arch: arm64
+            runner: macos-latest
+            target: darwin-arm64
+          - key: linux-x64
+            platform: linux
+            arch: x64
+            runner: ubuntu-latest
+            target: ""
+          - key: linux-arm64
+            platform: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            target: ""
+          - key: win32-x64
+            platform: win
+            arch: x64
+            runner: windows-latest
+            target: ""
+          - key: win32-arm64
+            platform: win
+            arch: arm64
+            runner: windows-latest
+            target: win32-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.15.0"
+
+      - name: Install Vite+
+        shell: bash
+        run: curl -fsSL https://vite.plus | bash
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          vp i
+
+      - name: Build web client
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          vp run --filter @t3tools/web build
+
+      - name: Build server executable
+        shell: bash
+        working-directory: apps/server
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          if [ -n "${{ matrix.target }}" ]; then
+            node scripts/cli.ts build-exe --target "${{ matrix.target }}"
+          else
+            node scripts/cli.ts build-exe
+          fi
+
+      - name: Package CLI archive
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          node scripts/build-cli-archive.ts \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.preflight.outputs.version }}" \
+            --output-dir release-cli
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.key }}
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: GitHub Release & npm publish
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.15.0"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: cli-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum * | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ needs.preflight.outputs.version }}"
+          if gh release view "v${version}" >/dev/null 2>&1; then
+            gh release upload "v${version}" release-assets/* --clobber
+          else
+            gh release create "v${version}" release-assets/* \
+              --title "Kiteport v${version}" \
+              --generate-notes
+          fi
+
+      - name: Stage npm launcher
+        shell: bash
+        run: |
+          node scripts/kiteport-launcher/build.mjs \
+            --version "${{ needs.preflight.outputs.version }}" \
+            --output-dir dist-npm
+
+      - name: Publish npm package (trusted publishing)
+        shell: bash
+        working-directory: dist-npm/kiteport
+        run: |
+          npm install -g npm@latest
+          npm publish --provenance --access public

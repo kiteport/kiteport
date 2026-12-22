@@ -18,9 +18,9 @@ gets its own cloud VM. `npx kiteport up`.
 > ban); it is meant for advanced users, ideally with a spare account. Use at your own risk; the
 > authors accept no responsibility for limited or banned accounts or lost data.
 
-![Kiteport in the T3 Code app](docs/assets/hero.png)
+![Kiteport in the T3 Code app](docs/assets/hero.svg)
 
-_The Kiteport environment in T3 Code: Claude Code ready, threads running in Claude Code cloud VMs._
+_Illustrative banner: the Kiteport environment in T3 Code, Claude Code ready, threads running in Claude Code cloud VMs. (Placeholder until a real app screenshot is captured.)_
 
 ## Quickstart
 
@@ -36,6 +36,11 @@ runs in its own Claude Code cloud VM.
 
 On this machine Kiteport listens on **port 3774** and keeps everything in **`~/.kiteport`**, so it
 can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
+
+> **Project status (2026-12-22):** first build, version `0.1.17-kiteport.0`. The Claude Cloud
+> protocol client, the Claude Code driver inside the T3 server spine, `kiteport probe`, pairing and
+> the background service are working and verified at protocol level. The first public release
+> (GitHub Release + npm publish) and real desktop-app verification are the next steps.
 
 ## How it works
 
@@ -85,26 +90,29 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 
 Honest status for each T3 Code capability. This table is updated as features land.
 
-| Capability                           | Status  | Notes                                                                               |
-| ------------------------------------ | ------- | ----------------------------------------------------------------------------------- |
-| Add environment / pairing / QR       | works   | Pairing URL + code, `t3code://pair` deep link; localhost + LAN; optional T3 Connect |
-| Provider snapshot: Claude Code ready | works   | `claudeAgent` driver kind; no local Claude Code install; no other providers         |
-| New thread                           | works   | Creates a fresh Claude Code cloud session (new VM)                                  |
-| Streaming transcript                 | works   | Polls session events with adaptive cadence; appended to a persisted event log       |
-| Tool calls & results                 | works   | Mapped from cloud `stream-json` events                                              |
-| Subagents                            | partial | Shown inline; child threads where the cloud event stream identifies them            |
-| Approvals / questions                | partial | Depends on the cloud session control channel (researched in Phase 0)                |
-| Stop                                 | partial | Mapped to the cloud interrupt control when supported                                |
-| Steer / queued messages              | works   | Follow-ups are posted to the session event stream                                   |
-| Models / effort / modes              | partial | Model chosen at session start; mid-session switches depend on cloud controls        |
-| Diffs / changed files                | works   | Cloud branch is mirrored into the thread's local worktree                           |
-| Checkpoints / restore                | partial | Local git checkpoints; conversation rollback may be limited by the cloud session    |
-| Pull request from T3                 | works   | Opened from the local mirror branch via T3's GitHub integration                     |
-| Terminal                             | partial | Runs on the host machine, not in the cloud VM                                       |
-| Preview                              | partial | Host-local preview; cloud VM dev servers are not reachable                          |
-| Import existing cloud sessions       | partial | Existing Claude Code cloud sessions can be attached as threads                      |
-| Usage limits                         | works   | From cloud session metadata / usage endpoints                                       |
-| Open in Claude                       | works   | `https://claude.ai/code/session_<id>` link                                          |
+| Capability                                 | Status        | Notes                                                                                                                                            |
+| ------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; optional T3 Connect (`--connect`)                                            |
+| Environment descriptor / coexistence       | works         | Label `Kiteport`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                          |
+| Provider snapshot: Claude Code ready       | works         | `claudeAgent` driver is the only provider; shows login e-mail and plan; no local Claude Code install needed                                      |
+| New thread                                 | works         | Creates a fresh Claude Code cloud session (new VM) per thread                                                                                    |
+| Streaming transcript (text/thinking/tools) | works         | Cloud `stream-json` events mapped by T3's Claude adapter; adaptive cursor polling (2 s running, slower idle)                                     |
+| Tool calls & results                       | works         | Verified with Bash; tool calls and results appear in the transcript                                                                              |
+| Approvals / questions                      | works         | Worker `control_request` (incl. `AskUserQuestion`) → T3 card → `control_response` (verified live at API level)                                   |
+| Stop                                       | works         | Cloud `interrupt` control request (stops a running turn in ~1.5 s)                                                                               |
+| Steer / queued messages                    | works         | Messages sent while running queue into the turn                                                                                                  |
+| Models                                     | works         | Bundled Claude model list; model chosen at session start                                                                                         |
+| Effort / permission modes                  | partial       | Sent to the cloud session as control requests; effect depends on the cloud worker                                                                |
+| Diffs / changed files                      | partial       | Cloud commits only reach GitHub when the Claude GitHub App can push; local mirror fast-forward after a turn is not wired yet                     |
+| Checkpoints / restore                      | partial       | Local git checkpoints work; conversation rollback is declared off                                                                                |
+| Pull request from T3                       | partial       | Works once the local worktree has the cloud commits (same dependency as diffs)                                                                   |
+| Subagents                                  | partial       | Cloud subagent events flow through the adapter; local transcript lookups are stubs                                                               |
+| Terminal                                   | partial       | Runs on the host machine, not inside the cloud VM                                                                                                |
+| Preview                                    | partial       | Host-local preview; cloud VM dev servers are not reachable                                                                                       |
+| Import existing cloud sessions             | partial       | Sessions link by ID in the store; no picker UI yet                                                                                               |
+| Usage limits                               | partial       | Rate-limit events and context usage are captured; provider usage-limit snapshot not populated yet                                                |
+| Open in Claude                             | works         | Session URL (`https://claude.ai/code/session_<id>` / returned `session_url`)                                                                     |
+| T3-triggered self-update                   | works in code | `npmReleaseLookup` + launcher self-update rewired to npm `kiteport` / `kiteport/kiteport` releases; needs a published release to test end-to-end |
 
 ## Running next to a real T3 Code server
 
@@ -137,7 +145,8 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
 | `KITEPORT_LOG_LEVEL`       | `info`            | Server log level                                            |
 
 - **Browser profile:** `~/.kiteport/browser` (persistent; holds the claude.ai login and Cloudflare
-  clearance). Never committed, never logged.
+  clearance). Never committed, never logged. The Claude API transport currently authenticates with
+  the Claude Code CLI login (keychain on macOS / `~/.claude/.credentials.json`), reused automatically.
 - **Cloud environment picker:** `kiteport up` lists your Claude cloud environments; change later
   with `kiteport up --environment <env_id>` or `KITEPORT_ENVIRONMENT_ID`.
 - **Poll budget profiles:** see [docs/api-etiquette.md](docs/api-etiquette.md). Default is
@@ -149,7 +158,9 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
 ## Troubleshooting / FAQ
 
 **Not logged in / login expired.** Run `kiteport login`; a browser window opens on
-<https://claude.ai/code>. `kiteport status` and `kiteport doctor` show login state.
+<https://claude.ai/code>. Kiteport also reuses an existing Claude Code CLI login. If threads fail
+with 401, run `claude` once (or `claude auth login`). `kiteport status` and `kiteport doctor` show
+login state and expiry.
 
 **A Cloudflare challenge appears.** Complete it in the window; the persistent profile keeps the
 clearance cookie. If it loops, delete `~/.kiteport/browser` and run `kiteport login` again.

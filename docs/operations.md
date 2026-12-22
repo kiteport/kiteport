@@ -1,0 +1,124 @@
+# Operations
+
+## Install / first run
+
+```sh
+npx kiteport up          # interactive: login check, cloud environment picker, service install, pairing
+npx kiteport pair        # print pairing URL + t3code://pair link + QR at any time
+```
+
+What `kiteport up` does:
+
+1. **Login check** — reads the Claude Code CLI OAuth login (macOS keychain `Claude Code-credentials`
+   or `~/.claude/.credentials.json`) and the account record from `~/.claude.json`. If no login is
+   found and a browser is available, it opens claude.ai/code in the persistent profile
+   (`~/.kiteport/browser`). The Claude API transport currently authenticates with the CLI OAuth
+   bearer; run `claude` once (or `claude auth login`) if you only logged in through the browser.
+2. **Cloud environment** — lists `GET /v1/environments` (beta `environments-2025-11-01`) and picks
+   `--environment <id>`, the only active environment, or asks. The pick is stored in
+   `~/.kiteport/cloud/state.sqlite` (`default-environment-id`). `KITEPORT_ENVIRONMENT_ID` overrides it.
+3. **Service** — reuses T3's launcher-based installer with Kiteport identity
+   (`dev.kiteport.server` launchd label / `kiteport.service` systemd unit / `Kiteport` task). Extra
+   options: `--port 3774`, `--lan` / `--no-lan` (default LAN on), `--connect` / `--no-connect`
+   (T3 Connect, default off), `--yes`, `--no-browser`.
+4. **Pairing** — waits for `http://127.0.0.1:<port>/.well-known/t3/environment`, then prints the
+   pairing URL, app link and QR (same as `kiteport pair`).
+
+`npx kiteport pair --json` prints machine-readable pairing info. The pairing URL is LAN or loopback
+depending on the `--lan` setting and how the server was reached.
+
+## Commands
+
+| Command                                                                                                      | Purpose                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `kiteport up [--environment id] [--port n] [--lan/--no-lan] [--connect/--no-connect] [--yes] [--no-browser]` | First-time setup + service install + pairing                                                               |
+| `kiteport pair [--json] [--base-dir dir]`                                                                    | Mint a one-time pairing code on the running server                                                         |
+| `kiteport serve [--port n] [--base-dir dir] [--lan] [--no-browser]`                                          | Run the environment in the foreground                                                                      |
+| `kiteport login [--no-browser]` / `kiteport logout`                                                          | Browser profile login / clear Kiteport's stored login and environment pick                                 |
+| `kiteport status [--json] [--api-stats]`                                                                     | Login, cloud environment, transport, poll profile, server, service, access, request stats                  |
+| `kiteport doctor [--json]`                                                                                   | Checks: login, Claude API reachability, cloud environment, service, server port, real T3 on 3773, state DB |
+| `kiteport service install\|status\|restart\|uninstall\|update`                                               | Background service management                                                                              |
+| `kiteport update`                                                                                            | Download the newest Kiteport release and switch to it (launcher + service)                                 |
+| `kiteport probe [--keep] [--json] [--prompt …] [--model …]`                                                  | Create one tiny cloud session, stream it, archive it, print request counts                                 |
+| `kiteport cleanup [--dry-run]`                                                                               | Archive Kiteport-created cloud sessions recorded on this machine                                           |
+| `kiteport uninstall`                                                                                         | Remove the service and launcher (keeps `~/.kiteport` projects/threads unless asked)                        |
+| `kiteport connect …`                                                                                         | T3 Connect link commands (upstream)                                                                        |
+
+## Files and paths (`~/.kiteport` by default, override with `KITEPORT_HOME` / `--base-dir`)
+
+```
+~/.kiteport/
+  userdata/statev2.sqlite     T3 orchestration state (projects, threads, sessions)
+  userdata/environment-id     stable environment UUID shown to the app
+  userdata/logs/              server + boot-service logs
+  worktrees/                  per-thread git worktrees created by T3
+  cloud/state.sqlite          Kiteport store: cloud session links, event log, cursors, default environment
+  cloud/requests.log          bounded JSONL request log (status --api-stats)
+  device-id                   random UUID sent as anthropic-device-id (0600)
+  browser/                    persistent Playwright profile for claude.ai (0700)
+  runtime/versions/<v>/kiteport   downloaded runtime (launcher/service)
+  runtime/launcher/kiteport   service launcher copy
+  service.env                 service environment (e.g. KITEPORT_PORT, KITEPORT_LAN)
+```
+
+Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), provider events under
+`~/.kiteport/userdata/logs/provider/`, request log `~/.kiteport/cloud/requests.log`.
+
+## Environment variables
+
+| Variable                       | Default                                   | Meaning                                                   |
+| ------------------------------ | ----------------------------------------- | --------------------------------------------------------- |
+| `KITEPORT_PORT`                | `3774`                                    | HTTP/WS port                                              |
+| `KITEPORT_HOST`                | `127.0.0.1` (0.0.0.0 with `--lan`)        | Bind host                                                 |
+| `KITEPORT_HOME`                | `~/.kiteport`                             | Data home                                                 |
+| `KITEPORT_LAN`                 | service default `false`; `up` sets `true` | LAN/tailnet listeners                                     |
+| `KITEPORT_LABEL`               | `Kiteport`                                | Environment label (`hostname` restores the machine label) |
+| `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active                | Claude cloud environment for new sessions                 |
+| `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |
+| `KITEPORT_TRANSPORT`           | `auto` (→ `ios`)                          | `auto`, `ios`, `android`, `web`, `cli-oauth`              |
+| `KITEPORT_POLL_PROFILE`        | `polite`                                  | `polite`, `balanced`, `fast`                              |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `shared` (only mode in v1); `owned` reserved              |
+| `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                           | Playwright channel for the login profile                  |
+| `KITEPORT_CHROMIUM_PATH`       | —                                         | Explicit Chromium executable for the login profile        |
+| `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases                           | Override release download base                            |
+| `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                                         | CI/probe override for the Claude bearer (never logged)    |
+| `KITEPORT_CLAUDE_ORG_UUID`     | —                                         | Org UUID paired with the token override                   |
+
+Inherited `T3CODE_*` variables are ignored for Kiteport's own defaults. T3 Connect still reads the
+public relay identifiers baked in from `.env.example` (`T3CODE_CLERK_*`, `T3CODE_RELAY_URL`).
+
+## Running next to a real T3 Code server
+
+Real `t3` on 3773 + `~/.t3` and Kiteport on 3774 + `~/.kiteport` are independent: different port,
+home, service unit, runtime cache, environment id and label. Verified on 2026-12-22 with the real
+t3 0.1.17 server on 3773 still answering `GET /.well-known/t3/environment` while Kiteport ran on 3774. `kiteport doctor` reports whether a real T3 server is running on 3773. Both can be added to
+the T3 Code app as separate environments.
+
+## Updating
+
+- `kiteport update` uses the upstream pinned-runtime flow: resolves the newest stable release via
+  the GitHub releases of `kiteport/kiteport` (assets `kiteport-<version>-<platform>.tar.gz` /
+  `.zip` and `SHA256SUMS`), installs it under `runtime/versions/<version>/kiteport`, preflights and
+  switches the launcher/service. `KITEPORT_RELEASE_BASE_URL` overrides the download base (tests).
+- The T3 Code app's Update button: the server advertises `npmReleaseLookup` (and `serverSelfUpdate`
+  when launched by the Kiteport service launcher); `server.getNpmRelease` looks up the npm package
+  **`kiteport`**; `server.updateServer` stages the release and restarts via the launcher. Version
+  scheme: `<upstream-base>-kiteport.<build>` (e.g. `0.1.17-kiteport.0`); the app compares the core
+  semver (`0.1.17`) with its own version, so a Kiteport release on the same T3 base never shows a
+  version-mismatch banner.
+- **Requires a published release**: until the first GitHub Release `v0.1.17-kiteport.0` exists,
+  `service install` cannot download the runtime. For source checkouts, a wrapper at
+  `~/.kiteport/runtime/versions/<version>/kiteport` (executable) plus `.install-complete` lets the
+  launcher run from source.
+
+## Troubleshooting
+
+| Symptom                                               | Fix                                                                                                                                 |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `No Claude login found` / 401                         | Run `kiteport login`, or log in with `claude` (Claude Code CLI). `kiteport status` shows login source/expiry.                       |
+| No cloud environments                                 | Enable Claude Code cloud sessions on claude.ai/code, then `kiteport up --environment env_…`.                                        |
+| Pairing says no running server                        | `kiteport service status` / `kiteport service restart`; check `boot-service.log`.                                                   |
+| Service exits with "runtime is missing or incomplete" | The pinned runtime download failed; run `kiteport service install` again or `kiteport update`.                                      |
+| Cloud VM cannot push                                  | Install the Claude GitHub App on the repo or connect a GitHub token with `/web-setup` on claude.ai/code.                            |
+| 429 / slow API                                        | `kiteport status --api-stats`; keep `KITEPORT_POLL_PROFILE=polite`.                                                                 |
+| Reset                                                 | `kiteport logout` (browser profile + env pick), delete `~/.kiteport/browser` for a fresh login, delete `~/.kiteport` to start over. |

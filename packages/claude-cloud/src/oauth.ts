@@ -12,7 +12,7 @@ export interface CliOAuthCredentials {
   readonly subscriptionType?: string;
   readonly organizationUuid?: string;
   readonly accountUuid?: string;
-  readonly source: "keychain" | "file";
+  readonly source: "keychain" | "file" | "env";
 }
 
 export interface ClaudeCliAccount {
