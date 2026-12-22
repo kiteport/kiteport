@@ -527,7 +527,7 @@ export class CloudLink extends Context.Service<
       | HttpClientError.HttpClientError
     >;
   }
->()("t3/cloud/CloudLink") {}
+>()("kiteport/cloud/CloudLink") {}
 
 const make = Effect.fn("CloudLink.make")(function* (options?: {
   readonly requestAwarenessCatchUp?: () => Effect.Effect<void>;

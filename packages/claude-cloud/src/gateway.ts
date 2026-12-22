@@ -24,6 +24,8 @@ export interface GatewayOptions {
   readonly timeoutMs?: number;
   readonly logCapacity?: number;
   readonly random?: () => number;
+  /** Called for every logged request (including cache hits and failures). */
+  readonly onRequest?: (entry: RequestLogEntry) => void;
 }
 
 export interface GatewayRequest {
@@ -105,6 +107,7 @@ export class ClaudeCloudGateway {
   private readonly timeoutMs: number;
   private readonly logCapacity: number;
   private readonly clientVersion: string | undefined;
+  private readonly onRequest: ((entry: RequestLogEntry) => void) | undefined;
 
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inFlight = new Map<string, Promise<GatewayResponse<unknown>>>();
@@ -137,6 +140,7 @@ export class ClaudeCloudGateway {
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.logCapacity = options.logCapacity ?? 500;
     this.clientVersion = options.clientVersion;
+    this.onRequest = options.onRequest;
   }
 
   pause(): void {
@@ -396,6 +400,11 @@ export class ClaudeCloudGateway {
   private record(entry: RequestLogEntry): void {
     this.log.push(entry);
     if (this.log.length > this.logCapacity) this.log.splice(0, this.log.length - this.logCapacity);
+    try {
+      this.onRequest?.(entry);
+    } catch {
+      // Statistics must never break a request.
+    }
   }
 
   private async executeWithRetries<T>(request: GatewayRequest): Promise<GatewayResponse<T>> {

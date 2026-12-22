@@ -31,7 +31,7 @@ export class ThreadBrowser extends Context.Service<
       readonly url: string;
     }) => Effect.Effect<BrowserLinkTarget, PreviewError>;
   }
->()("t3/preview/ThreadBrowser") {}
+>()("kiteport/preview/ThreadBrowser") {}
 
 const make = Effect.gen(function* () {
   const previews = yield* PreviewManager.PreviewManager;

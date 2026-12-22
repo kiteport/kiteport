@@ -67,7 +67,7 @@ export class SourceControlRepositoryService extends Context.Service<
       input: SourceControlPublishHostInput,
     ) => Effect.Effect<SourceControlPublishHostResult, SourceControlRepositoryError>;
   }
->()("t3/sourceControl/SourceControlRepositoryService") {}
+>()("kiteport/sourceControl/SourceControlRepositoryService") {}
 
 export interface SourceControlPreparedClone {
   readonly destinationPath: string;

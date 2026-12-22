@@ -19,7 +19,6 @@ import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import type { mcpCommand } from "./cli/connect.ts";
-import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
@@ -37,7 +36,16 @@ import type { threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
-import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
+import type { connectCommand } from "./cli/up.ts";
+import type {
+  kiteportCleanupCommand,
+  kiteportDoctorCommand,
+  kiteportLoginCommand,
+  kiteportLogoutCommand,
+  kiteportProbeCommand,
+  kiteportStatusCommand,
+  kiteportUpCommand,
+} from "./kiteport/cli.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
@@ -67,7 +75,7 @@ const connectUnavailableCommand = Command.make("connect", {
   Command.withHandler(() =>
     Effect.fail(
       new CliError.ShowHelp({
-        commandPath: ["t3", "connect"],
+        commandPath: ["kiteport", "connect"],
         errors: [new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage })],
       }),
     ),
@@ -77,7 +85,7 @@ const connectUnavailableCommand = Command.make("connect", {
 const helpCommand = Command.make("help").pipe(
   Command.withDescription("Show command help."),
   Command.withHandler(() =>
-    Effect.fail(new CliError.ShowHelp({ commandPath: ["t3"], errors: [] })),
+    Effect.fail(new CliError.ShowHelp({ commandPath: ["kiteport"], errors: [] })),
   ),
 );
 
@@ -126,8 +134,13 @@ type LoadedCliSubcommand =
   | typeof threadCommand
   | typeof feedbackCommand
   | typeof workflowCommand
-  | typeof upCommand
-  | typeof statusCommand
+  | typeof kiteportUpCommand
+  | typeof kiteportStatusCommand
+  | typeof kiteportLoginCommand
+  | typeof kiteportLogoutCommand
+  | typeof kiteportDoctorCommand
+  | typeof kiteportProbeCommand
+  | typeof kiteportCleanupCommand
   | typeof serviceCommand
   | typeof updateCommand
   | typeof installCommand
@@ -139,7 +152,6 @@ type LoadedCliSubcommand =
   | typeof servicePreflightCommand
   | typeof themeCommand
   | typeof traceCommand
-  | typeof doctorCommand
   | typeof policyCommand
   | typeof triageCommand
   | typeof connectCommand
@@ -192,7 +204,8 @@ function makeSubcommandEntries(
     },
     {
       name: "pair",
-      description: "Mint a pairing token for a running T3 Code server and print it as a QR code.",
+      description:
+        "Mint a one-time pairing code for the running Kiteport environment and print the pairing URL, t3code://pair link and QR code.",
       load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
     },
     {
@@ -239,25 +252,54 @@ function makeSubcommandEntries(
     },
     {
       name: "up",
-      shortDescription: "Set up remote access and the T3 Code background service.",
+      shortDescription:
+        "Set up Kiteport: Claude login, cloud environment, background service, pairing.",
       description:
-        "Set up remote access and the T3 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
-      load: () => import("./cli/up.ts").then((m) => m.upCommand),
+        "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the Kiteport background service, and print the pairing link, t3code://pair app link and QR code.",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportUpCommand),
+    },
+    {
+      name: "login",
+      description: "Sign in to claude.ai (reuses the Claude Code CLI login when present).",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportLoginCommand),
+    },
+    {
+      name: "logout",
+      description: "Clear Kiteport's browser login and cloud environment selection.",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportLogoutCommand),
     },
     {
       name: "status",
-      description: "Show service setup and remote access settings.",
-      load: () => import("./cli/up.ts").then((m) => m.statusCommand),
+      description:
+        "Show Kiteport status: Claude login, cloud environment, transport, server, service and request stats.",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportStatusCommand),
+    },
+    {
+      name: "doctor",
+      description:
+        "Check Kiteport's Claude login, API reachability, cloud environment, service, port coexistence and state database.",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportDoctorCommand),
+    },
+    {
+      name: "probe",
+      description:
+        "Run one tiny Claude Code cloud session, stream it to stdout and print request counts.",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportProbeCommand),
+    },
+    {
+      name: "cleanup",
+      description: "Archive Kiteport-created Claude Code cloud sessions (probe and test sessions).",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportCleanupCommand),
     },
     {
       name: "service",
-      description: "Manage the T3 Code background service.",
+      description: "Manage the Kiteport background service.",
       load: () => import("./cli/service.ts").then((m) => m.serviceCommand),
     },
     {
       name: "update",
       description:
-        "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+        "Download the latest Kiteport release and switch this machine to it, including the background service when one is installed.",
       load: () => import("./cli/update.ts").then((m) => m.updateCommand),
     },
     {
@@ -301,12 +343,6 @@ function makeSubcommandEntries(
       name: "trace",
       description: "Inspect the local server trace file.",
       load: () => import("./cli/trace.ts").then((m) => m.traceCommand),
-    },
-    {
-      name: "doctor",
-      description:
-        "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
-      load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
     },
     {
       name: "policy",
@@ -369,9 +405,9 @@ async function buildCli({
     }),
   );
 
-  return Command.make("t3", { ...sharedServerCommandFlags }).pipe(
+  return Command.make("kiteport", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
+      "Kiteport: every thread gets its own machine in the cloud. An independent T3 Code environment for Claude Code Cloud; unofficial, not affiliated with T3 Tools, Inc. or Anthropic. Run `kiteport up` to get started.",
     ),
     Command.withHandler((flags) =>
       Effect.promise(() => import("./cli/serverCommand.ts")).pipe(

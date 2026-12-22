@@ -70,7 +70,7 @@ export class ProviderAuthService extends Context.Service<
       },
     ) => Effect.Effect<boolean, ProviderSetupError>;
   }
->()("t3/provider/ProviderAuthService") {}
+>()("kiteport/provider/ProviderAuthService") {}
 
 export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(function* (
   release: ProviderSessionManager.ProviderSessionManagerV2Shape["release"],

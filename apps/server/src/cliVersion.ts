@@ -12,6 +12,8 @@ export function printCliVersion(): void {
       process.stdout.isTTY === true);
   const { version } = packageJson;
   process.stdout.write(
-    color ? `\x1b[1mt3\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n` : `t3 v${version}\n`,
+    color
+      ? `\x1b[1mkiteport\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n\x1b[2mUnofficial; not affiliated with T3 Tools, Inc. or Anthropic.\x1b[0m\n`
+      : `kiteport v${version}\nUnofficial; not affiliated with T3 Tools, Inc. or Anthropic.\n`,
   );
 }

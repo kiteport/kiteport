@@ -1,14 +1,15 @@
 {
-  "name": "t3",
-  "version": "0.1.16",
-  "license": "MIT",
+  "name": "kiteport",
+  "version": "0.1.17-kiteport.0",
+  "description": "Kiteport: T3 Code environments for Claude Code Cloud — every thread runs in its own cloud VM. Unofficial; not affiliated with T3 Tools, Inc. or Anthropic.",
+  "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/kiteport/kiteport",
     "directory": "apps/server"
   },
   "bin": {
-    "t3": "./dist/bin.mjs"
+    "kiteport": "./dist/bin.mjs"
   },
   "files": [
     "dist"
@@ -40,6 +41,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
+    "@kiteport/claude-cloud": "workspace:*",
     "@muse-code/sdk": "1.4.6",
     "@t3tools/issue-tracker-jira": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",

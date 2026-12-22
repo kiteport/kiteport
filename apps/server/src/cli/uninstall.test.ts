@@ -266,7 +266,10 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       const cmdThroughAlias = path.join(root, "bin/t3-alias.cmd");
       const aliasExe = path.join(root, "alias/runtime/versions/1.0.0/t3");
       yield* fs.writeFileString(cmd, `@echo off\r\n"${exe}" %*`);
-      yield* fs.writeFileString(edited, `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${exe}" %*`);
+      yield* fs.writeFileString(
+        edited,
+        `@echo off\r\nset "KITEPORT_HOME=D:\\other"\r\n"${exe}" %*`,
+      );
       yield* fs.writeFileString(cmdThroughAlias, `@echo off\r\n"${aliasExe}" %*`);
       yield* fs.writeFileString(
         path.join(root, "runtime/launchers"),

@@ -1,0 +1,174 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- plain runtime module joins the event store path and summarizes request timestamps
+import * as NodePath from "node:path";
+import * as NodeFS from "node:fs";
+
+import {
+  ClaudeCloudClient,
+  CloudStore,
+  defaultKiteportHome,
+  parsePollProfile,
+  type PollProfileId,
+  type RequestLogEntry,
+  type TransportSetting,
+} from "@kiteport/claude-cloud";
+
+interface KiteportRuntimeConfig {
+  readonly homeDir: string;
+  readonly storePath: string;
+  readonly transport: TransportSetting | string;
+  readonly pollProfile: PollProfileId;
+  readonly environmentId: string | undefined;
+  readonly defaultModel: string;
+  readonly sessionScope: "shared" | "owned";
+}
+
+export interface CloudRuntime {
+  readonly config: KiteportRuntimeConfig;
+  readonly store: CloudStore;
+  readonly client: ClaudeCloudClient;
+  /** Resolve the cloud environment used for new sessions (env var, stored pick, or first active). */
+  resolveEnvironmentId(): Promise<string>;
+  close(): void;
+}
+
+export interface RequestLogSummary {
+  readonly entries: number;
+  readonly lastMinute: number;
+  readonly byLabel: Readonly<Record<string, number>>;
+  readonly lastMinuteByLabel: Readonly<Record<string, number>>;
+  readonly byStatus: Readonly<Record<string, number>>;
+  readonly recent: ReadonlyArray<RequestLogEntry>;
+}
+
+/** Read Kiteport's own runtime settings. Inherited T3CODE_* variables never change these. */
+function readKiteportRuntimeConfig(
+  baseDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): KiteportRuntimeConfig {
+  const homeDir = baseDir.length > 0 ? baseDir : defaultKiteportHome(env);
+  const environmentId = env.KITEPORT_ENVIRONMENT_ID?.trim();
+  const model = env.KITEPORT_MODEL?.trim();
+  return {
+    homeDir,
+    storePath: NodePath.join(homeDir, "cloud", "state.sqlite"),
+    transport: env.KITEPORT_TRANSPORT?.trim() || "auto",
+    pollProfile: parsePollProfile(env.KITEPORT_POLL_PROFILE),
+    environmentId: environmentId && environmentId.length > 0 ? environmentId : undefined,
+    defaultModel: model && model.length > 0 ? model : "claude-sonnet-5-5",
+    sessionScope: env.KITEPORT_SESSION_SCOPE?.trim() === "owned" ? "owned" : "shared",
+  };
+}
+
+function requestLogPath(homeDir: string): string {
+  return NodePath.join(homeDir, "cloud", "requests.log");
+}
+
+function appendRequestLog(homeDir: string, entry: RequestLogEntry): void {
+  const file = requestLogPath(homeDir);
+  try {
+    NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+    NodeFS.appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    // Keep the file bounded: trim to the last 1000 lines when it grows past ~200 KB.
+    const stat = NodeFS.statSync(file);
+    if (stat.size > 200_000) {
+      const lines = NodeFS.readFileSync(file, "utf8").trimEnd().split("\n");
+      NodeFS.writeFileSync(file, `${lines.slice(-1000).join("\n")}\n`, { mode: 0o600 });
+    }
+  } catch {
+    // Logging must never break a request.
+  }
+}
+
+/** Summarize the on-disk request log for `kiteport status --api-stats` and `doctor`. */
+export function summarizeRequestLog(homeDir: string, nowMs = Date.now()): RequestLogSummary {
+  let lines: Array<string> = [];
+  try {
+    lines = NodeFS.readFileSync(requestLogPath(homeDir), "utf8")
+      .trimEnd()
+      .split("\n")
+      .filter((line) => line.length > 0);
+  } catch {
+    lines = [];
+  }
+  const entries: RequestLogEntry[] = [];
+  for (const line of lines.slice(-5000)) {
+    try {
+      const parsed = JSON.parse(line) as RequestLogEntry;
+      if (typeof parsed.at === "number" && typeof parsed.path === "string") entries.push(parsed);
+    } catch {
+      // ignore malformed lines
+    }
+  }
+  const cutoff = nowMs - 60_000;
+  const byLabel: Record<string, number> = {};
+  const lastMinuteByLabel: Record<string, number> = {};
+  const byStatus: Record<string, number> = {};
+  let lastMinute = 0;
+  for (const entry of entries) {
+    byLabel[entry.label] = (byLabel[entry.label] ?? 0) + 1;
+    const statusKey = String(entry.status);
+    byStatus[statusKey] = (byStatus[statusKey] ?? 0) + 1;
+    if (entry.at >= cutoff) {
+      lastMinute += 1;
+      lastMinuteByLabel[entry.label] = (lastMinuteByLabel[entry.label] ?? 0) + 1;
+    }
+  }
+  return {
+    entries: entries.length,
+    lastMinute,
+    byLabel,
+    lastMinuteByLabel,
+    byStatus,
+    recent: entries.slice(-20),
+  };
+}
+
+function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.env): CloudRuntime {
+  const config = readKiteportRuntimeConfig(baseDir, env);
+  const store = new CloudStore({ path: config.storePath });
+  const client = new ClaudeCloudClient({
+    homeDir: config.homeDir,
+    transport: config.transport,
+    pollProfile: config.pollProfile,
+    store,
+    onRequest: (entry) => appendRequestLog(config.homeDir, entry),
+  });
+
+  const resolveEnvironmentId = async (): Promise<string> => {
+    if (config.environmentId !== undefined) return config.environmentId;
+    const stored = store.getKv("default-environment-id");
+    if (stored !== undefined && stored.trim().length > 0) return stored.trim();
+    const environments = await client.listEnvironments();
+    const active = environments.find((environment) => !environment.archived);
+    if (active === undefined) {
+      throw new Error(
+        "No Claude Code cloud environment found. Create one at https://claude.ai/code or run `kiteport up`.",
+      );
+    }
+    store.setKv("default-environment-id", active.id);
+    return active.id;
+  };
+
+  return {
+    config,
+    store,
+    client,
+    resolveEnvironmentId,
+    close: () => {
+      store.close();
+    },
+  };
+}
+
+const runtimes = new Map<string, CloudRuntime>();
+
+/** One runtime (gateway + store) per home directory in this process. */
+export function getCloudRuntime(baseDir: string): CloudRuntime {
+  const key = NodePath.resolve(baseDir);
+  let runtime = runtimes.get(key);
+  if (runtime === undefined) {
+    runtime = createCloudRuntime(baseDir);
+    runtimes.set(key, runtime);
+  }
+  return runtime;
+}

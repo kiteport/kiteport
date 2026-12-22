@@ -5,7 +5,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { ClaudeCloudError } from "./errors.ts";
-import { ClaudeCloudGateway, type GatewayAuth, type RequestStats } from "./gateway.ts";
+import {
+  ClaudeCloudGateway,
+  type GatewayAuth,
+  type RequestLogEntry,
+  type RequestStats,
+} from "./gateway.ts";
 import {
   readClaudeCliAccount,
   readCliOAuthCredentials,
@@ -100,6 +105,7 @@ export interface ClaudeCloudClientOptions {
   readonly maxConcurrent?: number;
   readonly minSpacingMs?: number;
   readonly maxRetries?: number;
+  readonly onRequest?: (entry: RequestLogEntry) => void;
 }
 
 export interface CloudAccountStatus {
@@ -179,6 +185,7 @@ export class ClaudeCloudClient {
       ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
       ...(options.minSpacingMs !== undefined ? { minSpacingMs: options.minSpacingMs } : {}),
       ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+      ...(options.onRequest !== undefined ? { onRequest: options.onRequest } : {}),
     });
     this.store =
       options.store ??
