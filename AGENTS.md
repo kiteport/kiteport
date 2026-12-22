@@ -34,7 +34,7 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 
 ## Working in parallel
 
-- One issue per agent, in its own git worktree (`vp i` first; unit tests need no dev server, ports or `~/.kiteport` state; if you run a server use a scratch `--base-dir` outside the repo and an unused port).
+- One issue per agent, in its own git worktree (`vp i` first; unit tests need no dev server, ports or `~/.kiteport` state; if you run a server or stateful CLI (`probe`, `cleanup`, `status`) pass a scratch `--base-dir` outside the repo so parallel agents do not share `~/.kiteport/cloud/state.sqlite`, and use an unused port).
 - Work is tracked in GitHub issues on `origin` (`kiteport/kiteport`); put `Closes #<number>` in the PR and update any doc the change made untrue.
 - Leave issues that are blocked or labelled `needs-decision` until that clears. New work you find becomes a new issue, not a side quest.
 - When you learn something that would save the next agent real time and the code does not show it, add it to the doc for that area in the same change.
