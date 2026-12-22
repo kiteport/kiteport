@@ -1,0 +1,318 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { ClaudeCloudClient, parsePollProfile, POLL_PROFILES } from "../src/client.ts";
+import { CloudStore } from "../src/store.ts";
+
+interface Recorded {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Headers;
+  readonly body: unknown;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function makeClient(
+  handler: (request: Recorded) => Response | Promise<Response>,
+  options: { readonly store?: CloudStore; readonly now?: () => number } = {},
+) {
+  const requests: Recorded[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const recorded: Recorded = {
+      method: init?.method ?? "GET",
+      url: String(input),
+      headers: new Headers(init?.headers),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    };
+    requests.push(recorded);
+    return handler(recorded);
+  }) as typeof fetch;
+  const client = new ClaudeCloudClient({
+    transport: "ios",
+    deviceId: "device-test",
+    tokenProvider: () => ({ token: "token-test", organizationUuid: "org-test" }),
+    fetch: fetchImpl,
+    minSpacingMs: 0,
+    sleep: async () => {},
+    ...(options.store !== undefined ? { store: options.store } : {}),
+    ...(options.now !== undefined ? { now: options.now } : {}),
+  });
+  return { client, requests };
+}
+
+describe("ClaudeCloudClient", () => {
+  it("creates a cloud session through the POST /v1/sessions path", async () => {
+    const { client, requests } = makeClient((request) => {
+      if (request.method === "POST" && request.url.includes("/v1/sessions")) {
+        return json({
+          id: "session_abc",
+          environment_kind: "anthropic_cloud",
+          environment_id: "env_1",
+          config: { model: "claude-sonnet-5-5" },
+          status: "active",
+          worker_status: "idle",
+        });
+      }
+      return json({}, 404);
+    });
+
+    const session = await client.createSession({
+      environmentId: "env_1",
+      model: "claude-sonnet-5-5",
+      title: "Test thread",
+    });
+    expect(session.id).toBe("session_abc");
+    expect(session.config?.model).toBe("claude-sonnet-5-5");
+    const post = requests[0]!;
+    expect(post.method).toBe("POST");
+    expect(post.url).toContain("/v1/sessions?beta=true");
+    expect(post.headers.get("anthropic-beta")).toContain("ccr-byoc-2025-07-29");
+    expect(post.headers.get("anthropic-client-platform")).toBe("ios");
+    expect(post.headers.get("anthropic-client-version")).toBe("1.261218.19");
+    expect(post.headers.get("anthropic-device-id")).toBe("device-test");
+    expect(post.headers.get("authorization")).toBe("Bearer token-test");
+    expect(post.body).toMatchObject({
+      environment_id: "env_1",
+      title: "Test thread",
+      events: [],
+      session_context: { sources: [], outcomes: [], model: "claude-sonnet-5-5" },
+    });
+  });
+
+  it("lists environments with the beta header and caches them", async () => {
+    let calls = 0;
+    const { client } = makeClient(() => {
+      calls += 1;
+      return json({
+        data: [
+          {
+            id: "env_1",
+            name: "Default",
+            description: "",
+            config: { type: "anthropic_cloud", networking: { type: "unrestricted" } },
+          },
+          {
+            id: "env_2",
+            name: "Old",
+            archived_at: "2026-01-01",
+            config: { type: "anthropic_cloud" },
+          },
+        ],
+      });
+    });
+    const first = await client.listEnvironments();
+    const second = await client.listEnvironments();
+    expect(first.map((env) => env.name)).toEqual(["Default", "Old"]);
+    expect(first[1]!.archived).toBe(true);
+    expect(second.length).toBe(2);
+    expect(calls).toBe(1);
+  });
+
+  it("dedupes cloud and bridge rows in the session list", async () => {
+    const { client } = makeClient(() =>
+      json({
+        data: [
+          { id: "cse_1", environment_kind: "bridge", status: "active" },
+          { id: "cse_1", environment_kind: "anthropic_cloud", status: "active", title: "Cloud" },
+          { id: "cse_2", environment_kind: "anthropic_cloud", status: "active" },
+        ],
+        next_cursor: "next",
+        resume_token: "resume",
+      }),
+    );
+    const result = await client.listSessions();
+    expect(result.sessions.map((session) => session.id)).toEqual(["cse_1", "cse_2"]);
+    expect(result.sessions[0]!.environmentKind).toBe("anthropic_cloud");
+    expect(result.sessions[0]!.title).toBe("Cloud");
+    expect(result.resumeToken).toBe("resume");
+    expect(result.nextCursor).toBe("next");
+  });
+
+  it("sends a user message in the observed payload shape", async () => {
+    const { client, requests } = makeClient(() =>
+      json({ results: [{ event_id: "evt-1", sequence_num: "8", duplicate: false }] }),
+    );
+    const acks = await client.sendUserMessage("session_abc", "hello", { uuid: "user-uuid-1" });
+    expect(acks).toEqual([{ eventId: "evt-1", sequenceNum: "8", duplicate: false }]);
+    const request = requests[0]!;
+    expect(request.method).toBe("POST");
+    expect(request.url).toContain("/v1/code/sessions/session_abc/events");
+    expect(request.body).toEqual({
+      session_id: "session_abc",
+      events: [
+        {
+          payload: {
+            type: "user",
+            uuid: "user-uuid-1",
+            message: { role: "user", content: [{ type: "text", text: "hello" }] },
+            parent_tool_use_id: null,
+          },
+        },
+      ],
+    });
+  });
+
+  it("posts AskUserQuestion answers as a control_response", async () => {
+    const { client, requests } = makeClient(() =>
+      json({ results: [{ event_id: "evt-2", sequence_num: "23", duplicate: false }] }),
+    );
+    await client.answerCanUseTool("session_abc", "req-1", {
+      behavior: "allow",
+      updatedInput: { answers: { "Which color?": "Blue" } },
+    });
+    expect(requests[0]!.body).toEqual({
+      session_id: "session_abc",
+      events: [
+        {
+          payload: {
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: "req-1",
+              response: {
+                behavior: "allow",
+                updatedInput: { answers: { "Which color?": "Blue" } },
+              },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("sends interrupt, model and permission controls as control_request events", async () => {
+    const { client, requests } = makeClient(() =>
+      json({ results: [{ event_id: "evt-3", sequence_num: "30", duplicate: false }] }),
+    );
+    const interruptId = await client.interrupt("session_abc");
+    await client.setModel("session_abc", null);
+    await client.setPermissionMode("session_abc", "plan");
+    expect(requests[0]!.body).toMatchObject({
+      events: [
+        {
+          payload: {
+            type: "control_request",
+            request_id: interruptId,
+            request: { subtype: "interrupt" },
+          },
+        },
+      ],
+    });
+    expect(requests[1]!.body).toMatchObject({
+      events: [
+        { payload: { type: "control_request", request: { subtype: "set_model", model: null } } },
+      ],
+    });
+    expect(requests[2]!.body).toMatchObject({
+      events: [
+        {
+          payload: {
+            type: "control_request",
+            request: { subtype: "set_permission_mode", mode: "plan" },
+          },
+        },
+      ],
+    });
+  });
+
+  it("fetches events ascending after a cursor and ingests into the store", async () => {
+    const store = new CloudStore({ path: ":memory:" });
+    store.linkSession("native-1", "cse_events", "thread-1");
+    const eventBodies = [
+      {
+        sequence_num: "1",
+        event_id: "e1",
+        event_type: "user",
+        payload: { type: "user", message: { role: "user", content: [] } },
+      },
+      {
+        sequence_num: "2",
+        event_id: "e2",
+        event_type: "assistant",
+        payload: { type: "assistant", message: { role: "assistant", content: [] } },
+      },
+      {
+        sequence_num: "3",
+        event_id: "e3",
+        event_type: "result",
+        payload: { type: "result", subtype: "success" },
+      },
+    ];
+    let skippedOnce = false;
+    const { client, requests } = makeClient(
+      (request) => {
+        const url = new URL(request.url);
+        const cursor = Number(url.searchParams.get("cursor") ?? "0");
+        let data: ReadonlyArray<unknown> = [];
+        if (cursor === 0) data = [eventBodies[0]];
+        else if (cursor === 1) {
+          if (!skippedOnce) {
+            // Simulate a transient gap: the next event visible is 3 while 2 is still missing.
+            skippedOnce = true;
+            data = [eventBodies[2]];
+          } else {
+            data = [eventBodies[1], eventBodies[2]];
+          }
+        }
+        return json({ data, resume_cursor: data.length === 0 ? undefined : "3" });
+      },
+      { store },
+    );
+    const first = await client.ingestEvents("cse_events");
+    expect(first.cursor).toBe(1);
+    expect(first.events.length).toBe(1);
+    expect(new URL(requests[0]!.url).searchParams.get("sort_order")).toBe("asc");
+    expect(new URL(requests[0]!.url).searchParams.get("cursor")).toBeNull();
+
+    // Next ingest asks after cursor 1 and sees a gap (3 instead of 2): stored, cursor stays, gap flagged.
+    const second = await client.ingestEvents("cse_events");
+    expect(new URL(requests[1]!.url).searchParams.get("cursor")).toBe("1");
+    expect(second.cursor).toBe(1);
+    expect(second.gap).toBe(true);
+    expect(store.eventCount("cse_events")).toBe(2);
+
+    // Reconcile walks from 0 and fills the contiguous prefix.
+    const reconciled = await client.reconcileEvents("cse_events");
+    expect(reconciled.events.length).toBe(3);
+    expect(reconciled.cursor).toBe(3);
+    expect(store.getEvents("cse_events").map((event) => event.sequenceNum)).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+    store.close();
+  });
+
+  it("exposes poll profiles and budgets", () => {
+    expect(parsePollProfile(undefined)).toBe("polite");
+    expect(parsePollProfile("fast")).toBe("fast");
+    expect(parsePollProfile("bogus")).toBe("polite");
+    expect(POLL_PROFILES.polite.runningMs).toBe(2_000);
+    expect(POLL_PROFILES.fast.runningMs).toBeLessThan(POLL_PROFILES.polite.runningMs);
+    const { client } = makeClient(() => json({}));
+    expect(client.pollIntervalMs({ workerStatus: "running" })).toBe(2_000);
+    expect(client.pollIntervalMs({ workerStatus: "requires_action" })).toBe(2_500);
+    expect(client.pollIntervalMs({ workerStatus: "idle" })).toBe(10_000);
+    expect(client.pollIntervalMs({ workerStatus: "idle", idleSettled: true })).toBe(60_000);
+  });
+
+  it("archives and renames sessions", async () => {
+    const { client, requests } = makeClient((request) => {
+      if (request.url.includes("/archive")) {
+        return json({ session: { id: "cse_abc", status: "archived" } });
+      }
+      return json({});
+    });
+    await client.renameSession("cse_abc", "New title");
+    await client.archiveSession("cse_abc");
+    expect(requests[0]!.method).toBe("PUT");
+    expect(requests[0]!.body).toEqual({ title: "New title" });
+    expect(requests[1]!.method).toBe("POST");
+    expect(requests[1]!.url).toContain("/v1/code/sessions/cse_abc/archive");
+  });
+});

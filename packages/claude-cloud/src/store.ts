@@ -1,0 +1,365 @@
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite DatabaseSync is the append-only event log
+import * as NodeSqlite from "node:sqlite";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import type { CloudEventEnvelope, CloudSession } from "./types.ts";
+
+export interface StoredSession {
+  readonly sessionId: string;
+  readonly nativeSessionId: string | undefined;
+  readonly threadId: string | undefined;
+  readonly title: string | undefined;
+  readonly model: string | undefined;
+  readonly status: string | undefined;
+  readonly workerStatus: string | undefined;
+  readonly environmentId: string | undefined;
+  readonly createdAt: string | undefined;
+  readonly updatedAt: string | undefined;
+  readonly lastSeq: number;
+  readonly archived: boolean;
+  readonly metadataJson: string | undefined;
+}
+
+export interface IngestResult {
+  /** Newly stored events (not seen before). */
+  readonly added: ReadonlyArray<CloudEventEnvelope>;
+  /** All events from this batch, in ascending sequence order. */
+  readonly events: ReadonlyArray<CloudEventEnvelope>;
+  /** Cursor after the transaction; advanced only across a gap-free prefix. */
+  readonly cursor: number;
+  /** True when a sequence gap was seen: the caller should reconcile the session. */
+  readonly gap: boolean;
+  readonly highestSeq: number;
+}
+
+export interface CloudStoreOptions {
+  readonly path: string;
+  readonly now?: () => number;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  session_id TEXT PRIMARY KEY,
+  native_session_id TEXT UNIQUE,
+  thread_id TEXT,
+  title TEXT,
+  model TEXT,
+  status TEXT,
+  worker_status TEXT,
+  environment_id TEXT,
+  created_at TEXT,
+  updated_at TEXT,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  metadata_json TEXT
+);
+CREATE INDEX IF NOT EXISTS sessions_thread ON sessions(thread_id);
+CREATE TABLE IF NOT EXISTS events (
+  session_id TEXT NOT NULL,
+  sequence_num INTEGER NOT NULL,
+  event_id TEXT,
+  event_type TEXT,
+  source TEXT,
+  created_at TEXT,
+  payload_json TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  PRIMARY KEY (session_id, sequence_num)
+);
+CREATE INDEX IF NOT EXISTS events_session_seq ON events(session_id, sequence_num);
+`;
+
+/**
+ * Kiteport's append-only cloud event log (SQLite via node:sqlite).
+ * Events are immutable and keyed by (session_id, sequence_num); the per-session cursor advances
+ * only after gap-free ingestion, inside the same transaction.
+ */
+export class CloudStore {
+  readonly path: string;
+  private readonly db: NodeSqlite.DatabaseSync;
+  private readonly now: () => number;
+  private closed = false;
+  private readonly seenEvents = new Map<string, Set<number>>();
+
+  constructor(options: CloudStoreOptions) {
+    this.path = options.path;
+    this.now = options.now ?? Date.now;
+    if (options.path !== ":memory:") {
+      NodeFS.mkdirSync(NodePath.dirname(options.path), { recursive: true });
+    }
+    this.db = new NodeSqlite.DatabaseSync(options.path);
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA synchronous = NORMAL;");
+    this.db.exec(SCHEMA);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.db.close();
+  }
+
+  private requireOpen(): NodeSqlite.DatabaseSync {
+    if (this.closed) throw new Error("CloudStore is closed");
+    return this.db;
+  }
+
+  private transaction<T>(fn: () => T): T {
+    const db = this.requireOpen();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback failure
+      }
+      throw error;
+    }
+  }
+
+  getKv(key: string): string | undefined {
+    const row = this.requireOpen().prepare("SELECT value FROM kv WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value;
+  }
+
+  setKv(key: string, value: string): void {
+    this.requireOpen()
+      .prepare(
+        "INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, value);
+  }
+
+  deleteKv(key: string): void {
+    this.requireOpen().prepare("DELETE FROM kv WHERE key = ?").run(key);
+  }
+
+  private rowToSession(row: Record<string, unknown>): StoredSession {
+    const str = (key: string): string | undefined =>
+      typeof row[key] === "string" ? (row[key] as string) : undefined;
+    return {
+      sessionId: String(row.session_id),
+      nativeSessionId: str("native_session_id"),
+      threadId: str("thread_id"),
+      title: str("title"),
+      model: str("model"),
+      status: str("status"),
+      workerStatus: str("worker_status"),
+      environmentId: str("environment_id"),
+      createdAt: str("created_at"),
+      updatedAt: str("updated_at"),
+      lastSeq: Number(row.last_seq ?? 0),
+      archived: Number(row.archived ?? 0) === 1,
+      metadataJson: str("metadata_json"),
+    };
+  }
+
+  upsertSession(
+    session: CloudSession,
+    links: { readonly nativeSessionId?: string; readonly threadId?: string } = {},
+  ): void {
+    const db = this.requireOpen();
+    const existing = db.prepare("SELECT * FROM sessions WHERE session_id = ?").get(session.id) as
+      | Record<string, unknown>
+      | undefined;
+    const current = existing === undefined ? undefined : this.rowToSession(existing);
+    const metadataJson = JSON.stringify({
+      statusBucket: session.statusBucket,
+      connectionStatus: session.connectionStatus,
+      environmentKind: session.environmentKind,
+      sessionUrl: session.sessionUrl,
+      tags: session.tags,
+      externalMetadata: session.externalMetadata,
+      config: session.config,
+    });
+    const stmt = db.prepare(`
+      INSERT INTO sessions(session_id, native_session_id, thread_id, title, model, status, worker_status, environment_id, created_at, updated_at, last_seq, archived, metadata_json)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        native_session_id = COALESCE(excluded.native_session_id, sessions.native_session_id),
+        thread_id = COALESCE(excluded.thread_id, sessions.thread_id),
+        title = excluded.title,
+        model = excluded.model,
+        status = excluded.status,
+        worker_status = excluded.worker_status,
+        environment_id = excluded.environment_id,
+        updated_at = excluded.updated_at,
+        archived = excluded.archived,
+        metadata_json = excluded.metadata_json
+    `);
+    stmt.run(
+      session.id,
+      links.nativeSessionId ?? current?.nativeSessionId ?? null,
+      links.threadId ?? current?.threadId ?? null,
+      session.title ?? null,
+      session.config?.model ?? null,
+      session.status ?? null,
+      session.workerStatus ?? null,
+      session.environmentId ?? null,
+      session.createdAt ?? null,
+      session.updatedAt ?? null,
+      session.raw.archived_at !== undefined && session.raw.archived_at !== null ? 1 : 0,
+      metadataJson,
+    );
+  }
+
+  getSession(sessionId: string): StoredSession | undefined {
+    const row = this.requireOpen()
+      .prepare("SELECT * FROM sessions WHERE session_id = ?")
+      .get(sessionId) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : this.rowToSession(row);
+  }
+
+  getSessionByNativeId(nativeSessionId: string): StoredSession | undefined {
+    const row = this.requireOpen()
+      .prepare("SELECT * FROM sessions WHERE native_session_id = ?")
+      .get(nativeSessionId) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : this.rowToSession(row);
+  }
+
+  getSessionByThreadId(threadId: string): StoredSession | undefined {
+    const row = this.requireOpen()
+      .prepare("SELECT * FROM sessions WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(threadId) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : this.rowToSession(row);
+  }
+
+  listSessions(): ReadonlyArray<StoredSession> {
+    const rows = this.requireOpen()
+      .prepare("SELECT * FROM sessions ORDER BY updated_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => this.rowToSession(row));
+  }
+
+  linkSession(nativeSessionId: string, cloudSessionId: string, threadId?: string): void {
+    const db = this.requireOpen();
+    const existing = db
+      .prepare("SELECT session_id FROM sessions WHERE session_id = ?")
+      .get(cloudSessionId) as { session_id: string } | undefined;
+    if (existing === undefined) {
+      db.prepare(
+        "INSERT INTO sessions(session_id, native_session_id, thread_id) VALUES(?, ?, ?)",
+      ).run(cloudSessionId, nativeSessionId, threadId ?? null);
+    } else {
+      db.prepare(
+        "UPDATE sessions SET native_session_id = ?, thread_id = COALESCE(?, thread_id) WHERE session_id = ?",
+      ).run(nativeSessionId, threadId ?? null, cloudSessionId);
+    }
+  }
+
+  setThreadId(cloudSessionId: string, threadId: string): void {
+    this.requireOpen()
+      .prepare("UPDATE sessions SET thread_id = ? WHERE session_id = ?")
+      .run(threadId, cloudSessionId);
+  }
+
+  getCursor(sessionId: string): number {
+    return this.getSession(sessionId)?.lastSeq ?? 0;
+  }
+
+  /**
+   * Append events and advance the cursor across the gap-free prefix. Everything happens in one
+   * transaction: a crash can neither lose events nor skip a sequence number.
+   */
+  ingestEvents(sessionId: string, incoming: ReadonlyArray<CloudEventEnvelope>): IngestResult {
+    const db = this.requireOpen();
+    const sorted = [...incoming]
+      .map((event) => ({ event, seq: Number(event.sequenceNum) }))
+      .filter((entry) => Number.isFinite(entry.seq) && entry.seq > 0)
+      .toSorted((left, right) => left.seq - right.seq);
+
+    return this.transaction(() => {
+      const row = db
+        .prepare("SELECT last_seq FROM sessions WHERE session_id = ?")
+        .get(sessionId) as { last_seq: number } | undefined;
+      const previousCursor = row === undefined ? 0 : Number(row.last_seq);
+      if (row === undefined) {
+        db.prepare("INSERT INTO sessions(session_id, last_seq) VALUES(?, 0)").run(sessionId);
+      }
+      let seen = this.seenEvents.get(sessionId);
+      if (seen === undefined) {
+        seen = new Set<number>();
+        this.seenEvents.set(sessionId, seen);
+      }
+      const insert = db.prepare(
+        `INSERT OR IGNORE INTO events(session_id, sequence_num, event_id, event_type, source, created_at, payload_json, received_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const added: CloudEventEnvelope[] = [];
+      let gap = false;
+      let expectedForGapCheck = previousCursor + 1;
+      const now = this.now();
+      for (const { event, seq } of sorted) {
+        if (!seen.has(seq)) {
+          seen.add(seq);
+          added.push(event);
+        }
+        if (seq > expectedForGapCheck) gap = true;
+        if (seq >= expectedForGapCheck) expectedForGapCheck = seq + 1;
+        insert.run(
+          sessionId,
+          seq,
+          event.eventId,
+          event.eventType,
+          event.source ?? null,
+          event.createdAt ?? null,
+          JSON.stringify(event.payload),
+          now,
+        );
+      }
+      // Advance the cursor across contiguous stored rows only.
+      let cursor = previousCursor;
+      const hasSeq = db.prepare(
+        "SELECT 1 AS ok FROM events WHERE session_id = ? AND sequence_num = ?",
+      );
+      while (hasSeq.get(sessionId, cursor + 1) !== undefined) cursor += 1;
+      if (cursor !== previousCursor) {
+        db.prepare("UPDATE sessions SET last_seq = ? WHERE session_id = ?").run(cursor, sessionId);
+      }
+      const highestSeq = sorted.length > 0 ? sorted[sorted.length - 1]!.seq : previousCursor;
+      return { added, events: sorted.map((entry) => entry.event), cursor, gap, highestSeq };
+    });
+  }
+
+  getEvents(sessionId: string, afterSeq = 0): ReadonlyArray<CloudEventEnvelope> {
+    const rows = this.requireOpen()
+      .prepare(
+        "SELECT * FROM events WHERE session_id = ? AND sequence_num > ? ORDER BY sequence_num ASC",
+      )
+      .all(sessionId, afterSeq) as Array<Record<string, unknown>>;
+    return rows.map((row) => {
+      const seq = Number(row.sequence_num);
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(String(row.payload_json)) as Record<string, unknown>;
+      } catch {
+        payload = {};
+      }
+      return {
+        eventId: String(row.event_id ?? seq),
+        eventType: String(row.event_type ?? "unknown"),
+        sequenceNum: String(seq),
+        ...(typeof row.source === "string" ? { source: row.source } : {}),
+        ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
+        payload,
+        raw: {},
+      } satisfies CloudEventEnvelope;
+    });
+  }
+
+  eventCount(sessionId: string): number {
+    const row = this.requireOpen()
+      .prepare("SELECT COUNT(*) AS count FROM events WHERE session_id = ?")
+      .get(sessionId) as { count: number } | undefined;
+    return Number(row?.count ?? 0);
+  }
+}

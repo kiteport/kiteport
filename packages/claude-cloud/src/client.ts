@@ -1,0 +1,746 @@
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/node-builtin-import -- plain async client: polling timers, ISO timestamps and file paths are intentional
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { ClaudeCloudError } from "./errors.ts";
+import { ClaudeCloudGateway, type GatewayAuth, type RequestStats } from "./gateway.ts";
+import {
+  readClaudeCliAccount,
+  readCliOAuthCredentials,
+  readOAuthSession,
+  isCredentialExpired,
+} from "./oauth.ts";
+import { parseSse, type SseFrame } from "./sse.ts";
+import { CloudStore, type IngestResult, type StoredSession } from "./store.ts";
+import {
+  BETA,
+  resolveTransportProfile,
+  type TransportProfile,
+  type TransportSetting,
+} from "./transport.ts";
+import {
+  normalizeEnvironment,
+  normalizeEvent,
+  normalizeSession,
+  planLabel,
+  type CloudEnvironment,
+  type CloudEventAck,
+  type CloudEventEnvelope,
+  type CloudSession,
+  type CloudUserPayload,
+  type CreateCloudSessionInput,
+} from "./types.ts";
+
+export type PollProfileId = "polite" | "balanced" | "fast";
+
+export interface PollProfile {
+  readonly id: PollProfileId;
+  readonly runningMs: number;
+  readonly requiresActionMs: number;
+  readonly idleOpenMs: number;
+  readonly idleSettledMs: number;
+  readonly listMs: number;
+  readonly watchEnabled: boolean;
+  readonly presenceMs: number;
+}
+
+/** Poll budgets: see docs/api-etiquette.md. Default is `polite`. */
+export const POLL_PROFILES: Record<PollProfileId, PollProfile> = {
+  polite: {
+    id: "polite",
+    runningMs: 2_000,
+    requiresActionMs: 2_500,
+    idleOpenMs: 10_000,
+    idleSettledMs: 60_000,
+    listMs: 60_000,
+    watchEnabled: true,
+    presenceMs: 20_000,
+  },
+  balanced: {
+    id: "balanced",
+    runningMs: 1_500,
+    requiresActionMs: 2_000,
+    idleOpenMs: 6_000,
+    idleSettledMs: 30_000,
+    listMs: 45_000,
+    watchEnabled: true,
+    presenceMs: 20_000,
+  },
+  fast: {
+    id: "fast",
+    runningMs: 1_000,
+    requiresActionMs: 1_500,
+    idleOpenMs: 4_000,
+    idleSettledMs: 15_000,
+    listMs: 30_000,
+    watchEnabled: true,
+    presenceMs: 15_000,
+  },
+};
+
+export function parsePollProfile(raw: string | undefined): PollProfileId {
+  const value = (raw ?? "").trim().toLowerCase();
+  return value === "balanced" || value === "fast" ? value : "polite";
+}
+
+export interface ClaudeCloudClientOptions {
+  readonly transport?: TransportSetting | string;
+  readonly homeDir?: string;
+  readonly deviceId?: string;
+  readonly store?: CloudStore;
+  readonly storePath?: string;
+  readonly pollProfile?: PollProfileId | string;
+  readonly fetch?: typeof fetch;
+  readonly now?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly baseUrl?: string;
+  readonly tokenProvider?: () => Promise<GatewayAuth | undefined> | GatewayAuth | undefined;
+  readonly maxConcurrent?: number;
+  readonly minSpacingMs?: number;
+  readonly maxRetries?: number;
+}
+
+export interface CloudAccountStatus {
+  readonly authenticated: boolean;
+  readonly expired: boolean;
+  readonly transport: string;
+  readonly transportDescription: string;
+  readonly source: "keychain" | "file" | "none";
+  readonly email: string | undefined;
+  readonly plan: string | undefined;
+  readonly organizationUuid: string | undefined;
+  readonly organizationName: string | undefined;
+  readonly expiresAt: string | undefined;
+}
+
+/** Read (or create, 0600) the persistent random device ID for mobile-profile headers. */
+export function readOrCreateDeviceId(homeDir: string): string {
+  const file = NodePath.join(homeDir, "device-id");
+  try {
+    const existing = NodeFS.readFileSync(file, "utf8").trim();
+    if (/^[0-9a-f-]{36}$/i.test(existing)) return existing;
+  } catch {
+    // create below
+  }
+  const id = NodeCrypto.randomUUID();
+  try {
+    NodeFS.mkdirSync(homeDir, { recursive: true });
+    NodeFS.writeFileSync(file, `${id}\n`, { mode: 0o600 });
+    NodeFS.chmodSync(file, 0o600);
+  } catch {
+    // A read-only home still works with a per-process ID.
+  }
+  return id;
+}
+
+export function defaultKiteportHome(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.KITEPORT_HOME?.trim();
+  if (raw !== undefined && raw.length > 0) {
+    if (raw === "~") return NodeOS.homedir();
+    if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+      return NodePath.join(NodeOS.homedir(), raw.slice(2));
+    }
+    return NodePath.resolve(raw);
+  }
+  return NodePath.join(NodeOS.homedir(), ".kiteport");
+}
+
+const aborted = (signal?: AbortSignal): boolean => signal?.aborted === true;
+
+export class ClaudeCloudClient {
+  readonly gateway: ClaudeCloudGateway;
+  readonly profile: TransportProfile;
+  readonly store: CloudStore | undefined;
+  readonly pollProfile: PollProfile;
+  readonly homeDir: string;
+  private readonly tokenProvider: ClaudeCloudClientOptions["tokenProvider"];
+  private readonly now: () => number;
+
+  constructor(options: ClaudeCloudClientOptions = {}) {
+    this.homeDir = options.homeDir ?? defaultKiteportHome();
+    const deviceId = options.deviceId ?? readOrCreateDeviceId(this.homeDir);
+    const session = readOAuthSession();
+    this.profile = resolveTransportProfile(options.transport, {
+      hasOAuth: session.credentials !== undefined,
+    });
+    this.tokenProvider = options.tokenProvider;
+    this.now = options.now ?? Date.now;
+    this.pollProfile = POLL_PROFILES[parsePollProfile(options.pollProfile)];
+    this.gateway = new ClaudeCloudGateway({
+      profile: this.profile,
+      deviceId,
+      auth: () => this.resolveAuth(),
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+      ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
+      ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
+      ...(options.minSpacingMs !== undefined ? { minSpacingMs: options.minSpacingMs } : {}),
+      ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+    });
+    this.store =
+      options.store ??
+      (options.storePath !== undefined
+        ? new CloudStore({ path: options.storePath, ...(options.now ? { now: options.now } : {}) })
+        : undefined);
+  }
+
+  close(): void {
+    this.store?.close();
+  }
+
+  private async resolveAuth(): Promise<GatewayAuth | undefined> {
+    if (this.tokenProvider !== undefined) return this.tokenProvider();
+    const live = readOAuthSession(this.now());
+    const credentials = live.credentials;
+    if (credentials === undefined) {
+      throw new ClaudeCloudError(
+        "auth",
+        "No Claude login found. Run `kiteport login` (or log in with the Claude Code CLI) and try again.",
+      );
+    }
+    if (isCredentialExpired(credentials, this.now())) {
+      throw new ClaudeCloudError(
+        "auth",
+        "The Claude login has expired. Run `kiteport login` (or refresh the Claude Code CLI login) and try again.",
+      );
+    }
+    return {
+      token: credentials.accessToken,
+      ...(live.organizationUuid !== undefined ? { organizationUuid: live.organizationUuid } : {}),
+    };
+  }
+
+  /** Login/account status without making any network request. */
+  accountStatus(): CloudAccountStatus {
+    const live = readOAuthSession(this.now());
+    const credentials = live.credentials;
+    const plan = planLabel(credentials?.subscriptionType ?? live.account.subscriptionType);
+    return {
+      authenticated: credentials !== undefined && !live.expired,
+      expired: credentials !== undefined && live.expired,
+      transport: this.profile.id,
+      transportDescription: this.profile.description,
+      source: credentials?.source ?? "none",
+      email: live.account.emailAddress,
+      plan,
+      organizationUuid: live.organizationUuid,
+      organizationName: live.account.organizationName,
+      expiresAt:
+        credentials?.expiresAt !== undefined
+          ? new Date(credentials.expiresAt).toISOString()
+          : undefined,
+    };
+  }
+
+  // Environments & sessions
+
+  async listEnvironments(
+    options: { fresh?: boolean } = {},
+  ): Promise<ReadonlyArray<CloudEnvironment>> {
+    const response = await this.gateway.request<{ data?: Array<Record<string, unknown>> }>({
+      method: "GET",
+      path: "/v1/environments",
+      beta: BETA.environments,
+      label: "environments.list",
+      cacheTtlMs: 10 * 60_000,
+      ...(options.fresh === true ? { fresh: true } : {}),
+    });
+    return (response.body.data ?? []).map(normalizeEnvironment).filter((env) => env.id.length > 0);
+  }
+
+  async listSessions(
+    options: {
+      readonly statuses?: "active" | "archived" | "all";
+      readonly limit?: number;
+      readonly cursor?: string;
+      readonly fresh?: boolean;
+      readonly ttlMs?: number;
+    } = {},
+  ): Promise<{
+    readonly sessions: ReadonlyArray<CloudSession>;
+    readonly nextCursor: string | undefined;
+    readonly resumeToken: string | undefined;
+  }> {
+    const statuses = options.statuses ?? "active";
+    const response = await this.gateway.request<{
+      data?: Array<Record<string, unknown>>;
+      next_cursor?: string;
+      resume_token?: string;
+    }>({
+      method: "GET",
+      path: "/v1/code/sessions",
+      query: {
+        ...(statuses !== "all" ? { statuses } : {}),
+        limit: options.limit ?? 100,
+        ...(options.cursor !== undefined ? { cursor: options.cursor } : {}),
+      },
+      label: "sessions.list",
+      cacheTtlMs: options.ttlMs ?? 15_000,
+      ...(options.fresh === true ? { fresh: true } : {}),
+    });
+    const byId = new Map<string, CloudSession>();
+    for (const raw of response.body.data ?? []) {
+      const session = normalizeSession(raw);
+      if (session.id.length === 0) continue;
+      const existing = byId.get(session.id);
+      // The list can return a cloud session and a bridge row for the same id; keep the cloud one.
+      if (
+        existing === undefined ||
+        (existing.environmentKind !== "anthropic_cloud" &&
+          session.environmentKind === "anthropic_cloud")
+      ) {
+        byId.set(session.id, session);
+      }
+    }
+    return {
+      sessions: [...byId.values()],
+      nextCursor: response.body.next_cursor,
+      resumeToken: response.body.resume_token,
+    };
+  }
+
+  async getSession(sessionId: string, options: { fresh?: boolean } = {}): Promise<CloudSession> {
+    const response = await this.gateway.request<Record<string, unknown>>({
+      method: "GET",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}`,
+      label: "sessions.get",
+      cacheTtlMs: 3_000,
+      ...(options.fresh === true ? { fresh: true } : {}),
+    });
+    const session = normalizeSession(response.body);
+    if (this.store !== undefined) this.store.upsertSession(session);
+    return session;
+  }
+
+  async createSession(input: CreateCloudSessionInput): Promise<CloudSession> {
+    const sessionContext = {
+      sources: input.sources ?? [],
+      outcomes: input.outcomes ?? [],
+      ...(input.model !== undefined ? { model: input.model } : {}),
+      ...input.sessionContext,
+    };
+    const response = await this.gateway.request<Record<string, unknown>>({
+      method: "POST",
+      path: "/v1/sessions",
+      query: { beta: "true" },
+      beta: BETA.ccrByoc,
+      label: "sessions.create",
+      body: {
+        title: input.title ?? "Kiteport thread",
+        events: input.events ?? [],
+        session_context: sessionContext,
+        environment_id: input.environmentId,
+        ...(input.tags !== undefined ? { tags: input.tags } : {}),
+      },
+    });
+    const session = normalizeSession(response.body);
+    if (session.id.length === 0) {
+      throw new ClaudeCloudError("protocol", "POST /v1/sessions returned no session id", {
+        detail: response.body,
+      });
+    }
+    if (this.store !== undefined) this.store.upsertSession(session);
+    return session;
+  }
+
+  // Events
+
+  async fetchEvents(
+    sessionId: string,
+    afterSeq: number,
+    options: { limit?: number | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<{
+    readonly events: ReadonlyArray<CloudEventEnvelope>;
+    readonly resumeCursor: number | undefined;
+    readonly nextCursor: string | undefined;
+  }> {
+    const response = await this.gateway.request<{
+      data?: Array<Record<string, unknown>>;
+      resume_cursor?: string | number;
+      next_cursor?: string;
+    }>({
+      method: "GET",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/events`,
+      query: {
+        limit: options.limit ?? 200,
+        sort_order: "asc",
+        ...(afterSeq > 0 ? { cursor: afterSeq } : {}),
+      },
+      label: "events.list",
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    const events = (response.body.data ?? [])
+      .map(normalizeEvent)
+      .filter((event): event is CloudEventEnvelope => event !== undefined)
+      .toSorted((left, right) => Number(left.sequenceNum) - Number(right.sequenceNum));
+    const resume = response.body.resume_cursor;
+    return {
+      events,
+      resumeCursor: resume === undefined ? undefined : Number(resume),
+      nextCursor: response.body.next_cursor,
+    };
+  }
+
+  /**
+   * Fetch the next page after the persisted cursor and append it to the store. On a sequence gap
+   * the caller should call `reconcileEvents`.
+   */
+  async ingestEvents(sessionId: string, options: { limit?: number } = {}): Promise<IngestResult> {
+    const store = this.requireStore();
+    const cursor = store.getCursor(sessionId);
+    const page = await this.fetchEvents(sessionId, cursor, { limit: options.limit });
+    return store.ingestEvents(sessionId, page.events);
+  }
+
+  /** Walk the session from the beginning (ascending) and fill any gaps. Used rarely. */
+  async reconcileEvents(
+    sessionId: string,
+    options: { limit?: number } = {},
+  ): Promise<IngestResult> {
+    const store = this.requireStore();
+    const limit = options.limit ?? 200;
+    let cursor = 0;
+    const allEvents: CloudEventEnvelope[] = [];
+    for (let page = 0; page < 100; page++) {
+      const fetched = await this.fetchEvents(sessionId, cursor, { limit });
+      if (fetched.events.length === 0) break;
+      for (const item of fetched.events) allEvents.push(item);
+      const maxSeq = Number(fetched.events[fetched.events.length - 1]!.sequenceNum);
+      if (maxSeq <= cursor) break;
+      cursor = maxSeq;
+    }
+    return store.ingestEvents(sessionId, allEvents);
+  }
+
+  async sendEvents(
+    sessionId: string,
+    payloads: ReadonlyArray<Record<string, unknown>>,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ReadonlyArray<CloudEventAck>> {
+    const response = await this.gateway.request<{
+      results?: Array<{ event_id?: string; sequence_num?: string; duplicate?: boolean }>;
+    }>({
+      method: "POST",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/events`,
+      label: "events.send",
+      retryPost: true,
+      body: {
+        session_id: sessionId,
+        events: payloads.map((payload) => ({ payload })),
+      },
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    return (response.body.results ?? []).map((result) => ({
+      eventId: result.event_id ?? "",
+      sequenceNum: result.sequence_num ?? "",
+      duplicate: result.duplicate === true,
+    }));
+  }
+
+  async sendUserMessage(
+    sessionId: string,
+    content: string | ReadonlyArray<Record<string, unknown>>,
+    options: { uuid?: string; parentToolUseId?: string | null } = {},
+  ): Promise<ReadonlyArray<CloudEventAck>> {
+    const uuid = options.uuid ?? NodeCrypto.randomUUID();
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : [...content];
+    const payload: CloudUserPayload = {
+      type: "user",
+      uuid,
+      message: {
+        role: "user",
+        content: blocks as unknown as ReadonlyArray<Record<string, unknown>>,
+      },
+      parent_tool_use_id: options.parentToolUseId ?? null,
+    };
+    return this.sendEvents(sessionId, [payload as unknown as Record<string, unknown>]);
+  }
+
+  /** Post a user message built from an Agent SDK stream-json user message. */
+  async sendSdkUserMessage(
+    sessionId: string,
+    message: Record<string, unknown>,
+  ): Promise<ReadonlyArray<CloudEventAck>> {
+    const payload: Record<string, unknown> = {
+      type: "user",
+      uuid: typeof message.uuid === "string" ? message.uuid : NodeCrypto.randomUUID(),
+      message: message.message,
+    };
+    if (typeof message.parent_tool_use_id === "string" || message.parent_tool_use_id === null) {
+      payload.parent_tool_use_id = message.parent_tool_use_id;
+    }
+    return this.sendEvents(sessionId, [payload]);
+  }
+
+  async sendControlRequest(
+    sessionId: string,
+    request: Record<string, unknown>,
+    requestId = NodeCrypto.randomUUID(),
+  ): Promise<string> {
+    await this.sendEvents(sessionId, [{ type: "control_request", request_id: requestId, request }]);
+    return requestId;
+  }
+
+  async sendControlResponse(
+    sessionId: string,
+    requestId: string,
+    response: Record<string, unknown>,
+  ): Promise<void> {
+    await this.sendEvents(sessionId, [
+      {
+        type: "control_response",
+        response: { subtype: "success", request_id: requestId, response },
+      },
+    ]);
+  }
+
+  async answerCanUseTool(
+    sessionId: string,
+    requestId: string,
+    decision:
+      | { readonly behavior: "allow"; readonly updatedInput?: Record<string, unknown> }
+      | { readonly behavior: "deny"; readonly message?: string },
+  ): Promise<void> {
+    await this.sendControlResponse(sessionId, requestId, decision);
+  }
+
+  async interrupt(sessionId: string): Promise<string> {
+    return this.sendControlRequest(sessionId, { subtype: "interrupt" });
+  }
+
+  async setModel(sessionId: string, model: string | null): Promise<string> {
+    return this.sendControlRequest(sessionId, { subtype: "set_model", model });
+  }
+
+  async setPermissionMode(sessionId: string, mode: string): Promise<string> {
+    return this.sendControlRequest(sessionId, { subtype: "set_permission_mode", mode });
+  }
+
+  async applyFlagSettings(sessionId: string, settings: Record<string, unknown>): Promise<string> {
+    return this.sendControlRequest(sessionId, { subtype: "apply_flag_settings", settings });
+  }
+
+  // Session management
+
+  async archiveSession(sessionId: string): Promise<void> {
+    await this.gateway.request({
+      method: "POST",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/archive`,
+      label: "sessions.archive",
+      body: {},
+    });
+    if (this.store !== undefined) {
+      const session = await this.getSession(sessionId, { fresh: true }).catch(() => undefined);
+      if (session !== undefined) this.store.upsertSession(session);
+    }
+  }
+
+  async unarchiveSession(sessionId: string): Promise<void> {
+    await this.gateway.request({
+      method: "POST",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/unarchive`,
+      label: "sessions.unarchive",
+      body: {},
+    });
+  }
+
+  async renameSession(sessionId: string, title: string): Promise<void> {
+    await this.gateway.request({
+      method: "PUT",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}`,
+      label: "sessions.rename",
+      body: { title },
+    });
+  }
+
+  async updateTags(
+    sessionId: string,
+    change: { add?: ReadonlyArray<string>; remove?: ReadonlyArray<string> },
+  ): Promise<void> {
+    await this.gateway.request({
+      method: "PUT",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}`,
+      label: "sessions.tags",
+      body: {
+        ...(change.add !== undefined ? { add_tags: change.add } : {}),
+        ...(change.remove !== undefined ? { remove_tags: change.remove } : {}),
+      },
+    });
+  }
+
+  async sendPresence(
+    sessionId: string,
+    state: { visible?: boolean; typing?: boolean } = { visible: true },
+  ): Promise<number | undefined> {
+    const response = await this.gateway.request<{ refresh_after_seconds?: number }>({
+      method: "POST",
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/client/presence`,
+      label: "sessions.presence",
+      body: state,
+    });
+    const seconds = response.body.refresh_after_seconds;
+    return typeof seconds === "number" ? seconds : undefined;
+  }
+
+  // SSE feeds
+
+  /** Account-wide watch feed (resume_token from the last list call). Yields parsed frames. */
+  async *watchSessions(options: {
+    readonly resumeToken: string;
+    readonly signal?: AbortSignal;
+    readonly onReconnectToken?: (token: string) => void;
+  }): AsyncGenerator<SseFrame, void, void> {
+    let lastId = options.resumeToken;
+    while (!aborted(options.signal)) {
+      let response: Response;
+      try {
+        response = await this.gateway.openStream("/v1/code/sessions/watch", {
+          query: { resume_token: options.resumeToken },
+          headers: { "last-event-id": lastId },
+          label: "sessions.watch",
+          ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        });
+      } catch (error) {
+        if (error instanceof ClaudeCloudError && (error.status === 404 || error.status === 410)) {
+          throw error;
+        }
+        // Network/5xx: back off and retry the same resume token.
+        if (aborted(options.signal)) return;
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        continue;
+      }
+      try {
+        for await (const frame of parseSse(
+          response.body as ReadableStream<Uint8Array>,
+          options.signal,
+        )) {
+          if (frame.id !== undefined && frame.id.length > 0) {
+            lastId = frame.id;
+            options.onReconnectToken?.(frame.id);
+          }
+          yield frame;
+        }
+      } catch {
+        if (aborted(options.signal)) return;
+      }
+      if (aborted(options.signal)) return;
+      // Reconnect with the last seen id (or the original resume token) after a short pause.
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      if (lastId === options.resumeToken) {
+        // Nothing new arrived; keep the original resume token so we do not miss changes.
+        lastId = options.resumeToken;
+      }
+    }
+  }
+
+  /** Per-session event stream. Replays events after `fromSequenceNum`, then follows live. */
+  async *streamSessionEvents(
+    sessionId: string,
+    options: {
+      readonly fromSequenceNum: number;
+      readonly signal?: AbortSignal;
+      readonly controlOnly?: boolean;
+    },
+  ): AsyncGenerator<SseFrame, void, void> {
+    let from = options.fromSequenceNum;
+    while (!aborted(options.signal)) {
+      let response: Response;
+      try {
+        response = await this.gateway.openStream(
+          `/v1/code/sessions/${encodeURIComponent(sessionId)}/events/stream`,
+          {
+            query: {
+              from_sequence_num: from,
+              ...(options.controlOnly === true ? { control_only: 1 } : {}),
+            },
+            headers: { "last-event-id": String(from) },
+            label: "events.stream",
+            ...(options.signal !== undefined ? { signal: options.signal } : {}),
+          },
+        );
+      } catch (error) {
+        if (aborted(options.signal)) return;
+        if (error instanceof ClaudeCloudError && (error.status === 404 || error.status === 410)) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        continue;
+      }
+      try {
+        for await (const frame of parseSse(
+          response.body as ReadableStream<Uint8Array>,
+          options.signal,
+        )) {
+          if (frame.event === "client_event") {
+            try {
+              const parsed = JSON.parse(frame.data) as Record<string, unknown>;
+              const seq = Number(parsed.sequence_num);
+              if (Number.isFinite(seq) && seq > from) from = seq;
+            } catch {
+              // keep the previous cursor
+            }
+          }
+          yield frame;
+        }
+      } catch {
+        if (aborted(options.signal)) return;
+      }
+      if (aborted(options.signal)) return;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+
+  /** Adaptive poll interval for a viewed thread. */
+  pollIntervalMs(state: {
+    readonly workerStatus?: string;
+    readonly idleSettled?: boolean;
+    readonly watchLive?: boolean;
+  }): number {
+    const profile = this.pollProfile;
+    if (state.workerStatus === "running") return profile.runningMs;
+    if (state.workerStatus === "requires_action") return profile.requiresActionMs;
+    if (state.idleSettled === true) {
+      // Settle-then-backoff: with a live watch feed an idle, locally-started session needs no polls.
+      return profile.idleSettledMs;
+    }
+    return profile.idleOpenMs;
+  }
+
+  stats(): RequestStats {
+    return this.gateway.stats();
+  }
+
+  private requireStore(): CloudStore {
+    if (this.store === undefined) {
+      throw new ClaudeCloudError("protocol", "This client was created without an event store");
+    }
+    return this.store;
+  }
+}
+
+export function storedSessionToCloudSession(stored: StoredSession): CloudSession {
+  let metadata: Record<string, unknown> = {};
+  if (stored.metadataJson !== undefined) {
+    try {
+      metadata = JSON.parse(stored.metadataJson) as Record<string, unknown>;
+    } catch {
+      metadata = {};
+    }
+  }
+  return {
+    id: stored.sessionId,
+    ...(stored.title !== undefined ? { title: stored.title } : {}),
+    ...(stored.status !== undefined ? { status: stored.status } : {}),
+    ...(stored.workerStatus !== undefined ? { workerStatus: stored.workerStatus } : {}),
+    ...(stored.environmentId !== undefined ? { environmentId: stored.environmentId } : {}),
+    ...(stored.createdAt !== undefined ? { createdAt: stored.createdAt } : {}),
+    ...(stored.updatedAt !== undefined ? { updatedAt: stored.updatedAt } : {}),
+    ...(stored.model !== undefined ? { config: { model: stored.model } } : {}),
+    raw: metadata,
+  };
+}
+
+export { readCliOAuthCredentials, readClaudeCliAccount };
