@@ -47,14 +47,15 @@ can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
 Kiteport is an independent **T3 Code environment**: it speaks the native T3 environment protocol
 (HTTP + WebSocket RPC, pairing, orchestration v2), so the T3 Code desktop, web and mobile apps treat
 it like any other environment. Inside, the built-in Claude Code provider is replaced by a **Claude
-Cloud driver**: each thread maps to a Claude Code cloud session on a fresh Anthropic VM, and a local
-mirror worktree pulls the cloud branch back so diffs, checkpoints and PRs work in T3 Code.
+Cloud driver**: each thread maps to a Claude Code cloud session on a fresh Anthropic VM, and keeps a
+local T3 worktree for diffs, checkpoints and PRs (fast-forwarding it from the cloud branch after a
+turn is planned, not wired yet).
 
 ```text
 ┌───────────────┐   T3 environment protocol    ┌──────────────────────────┐   Claude Cloud API   ┌─────────────────────┐
 │ T3 Code app   │ ◄──────────────────────────► │ kiteport :3774           │ ◄──────────────────► │ Claude Code cloud   │
 │ (desktop/web/ │   pairing, RPC, streams      │ ClaudeCloudDriver        │   sessions, events   │ VM per thread       │
-│  mobile)      │                              │ local mirror worktree    │                      │ (Anthropic-managed) │
+│  mobile)      │                              │ local T3 worktree        │                      │ (Anthropic-managed) │
 └───────────────┘                              └──────────────────────────┘                      └─────────────────────┘
 ```
 
@@ -67,7 +68,8 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 - A **claude.ai account with Claude Code cloud sessions enabled** (Pro, Max, Ultra, Team or
   Enterprise seat).
 - A **GitHub repository** the Claude GitHub App can reach — or a GitHub token connected with
-  `/web-setup` on claude.ai/code. Local repos without a GitHub remote can fall back to bundle upload.
+  `/web-setup` on claude.ai/code. Local repos without a GitHub remote get an empty cloud workspace
+  (bundle upload is planned).
 - The `t3` CLI is **not** required.
 
 ## Commands
@@ -92,7 +94,7 @@ Honest status for each T3 Code capability. This table is updated as features lan
 
 | Capability                                 | Status        | Notes                                                                                                                                            |
 | ------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; optional T3 Connect (`--connect`)                                            |
+| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; T3 Connect (`--connect`, unverified end-to-end)                              |
 | Environment descriptor / coexistence       | works         | Label `Kiteport`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                          |
 | Provider snapshot: Claude Code ready       | works         | `claudeAgent` driver is the only provider; shows login e-mail and plan; no local Claude Code install needed                                      |
 | New thread                                 | works         | Creates a fresh Claude Code cloud session (new VM) per thread                                                                                    |
@@ -129,20 +131,22 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
 
 ## Configuration
 
-| Variable                   | Default           | Meaning                                                     |
-| -------------------------- | ----------------- | ----------------------------------------------------------- |
-| `KITEPORT_PORT`            | `3774`            | HTTP/WS port (also `--port`)                                |
-| `KITEPORT_HOME`            | `~/.kiteport`     | State, browser profile, logs, caches (also `--base-dir`)    |
-| `KITEPORT_HOST`            | `127.0.0.1`       | Bind address                                                |
-| `KITEPORT_LAN`             | `0`               | `1` listens on the LAN (`--lan`)                            |
-| `KITEPORT_LABEL`           | `Kiteport`        | Environment label shown in the app                          |
-| `KITEPORT_ENVIRONMENT_ID`  | random, persisted | Cloud environment (`env_…`) used for new sessions           |
-| `KITEPORT_TRANSPORT`       | `auto`            | `auto` (mobile-first), `ios`, `android`, `web`, `cli-oauth` |
-| `KITEPORT_POLL_PROFILE`    | `polite`          | `polite`, `balanced`, `fast` — latency vs. quietness        |
-| `KITEPORT_SESSION_SCOPE`   | `shared`          | `shared` (default); `owned` optional policy                 |
-| `KITEPORT_CONNECT`         | `0`               | `1` enables T3 Connect relay                                |
-| `KITEPORT_BROWSER_CHANNEL` | auto              | `chrome`, `chromium`, … for the login profile               |
-| `KITEPORT_LOG_LEVEL`       | `info`            | Server log level                                            |
+| Variable                       | Default                    | Meaning                                                     |
+| ------------------------------ | -------------------------- | ----------------------------------------------------------- |
+| `KITEPORT_PORT`                | `3774`                     | HTTP/WS port (also `--port`)                                |
+| `KITEPORT_HOME`                | `~/.kiteport`              | State, browser profile, logs, caches (also `--base-dir`)    |
+| `KITEPORT_HOST`                | `127.0.0.1`                | Bind address                                                |
+| `KITEPORT_LAN`                 | `0`                        | `1` listens on the LAN (`--lan`)                            |
+| `KITEPORT_LABEL`               | `Kiteport`                 | Environment label shown in the app                          |
+| `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active | Cloud environment (`env_…`) used for new sessions           |
+| `KITEPORT_MODEL`               | `claude-sonnet-5-5`        | Default cloud model when T3 does not supply one             |
+| `KITEPORT_TRANSPORT`           | `auto`                     | `auto` (mobile-first), `ios`, `android`, `web`, `cli-oauth` |
+| `KITEPORT_POLL_PROFILE`        | `polite`                   | `polite`, `balanced`, `fast` — latency vs. quietness        |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                   | `shared` (default); `owned` optional policy                 |
+| `KITEPORT_BROWSER_CHANNEL`     | auto                       | `chrome`, `chromium`, … for the login profile               |
+| `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                          | Optional override for the Claude bearer (never logged)      |
+| `KITEPORT_CLAUDE_ORG_UUID`     | —                          | Org UUID paired with the token override                     |
+| `KITEPORT_LOG_LEVEL`           | `info`                     | Server log level                                            |
 
 - **Browser profile:** `~/.kiteport/browser` (persistent; holds the claude.ai login and Cloudflare
   clearance). Never committed, never logged. The Claude API transport currently authenticates with
@@ -150,10 +154,12 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
 - **Cloud environment picker:** `kiteport up` lists your Claude cloud environments; change later
   with `kiteport up --environment <env_id>` or `KITEPORT_ENVIRONMENT_ID`.
 - **Poll budget profiles:** see [docs/api-etiquette.md](docs/api-etiquette.md). Default is
-  `polite`: no T3 clients → ~0 requests, clients idle → ≤ 1–2 req/min, viewing an idle thread
-  ≤ ~12 req/min, viewing a running thread ≤ ~40 req/min.
+  `polite`; budget targets are no T3 clients → ~0 requests, clients idle → ≤ 1–2 req/min, viewing an
+  idle thread ≤ ~12 req/min, viewing a running thread ≤ ~40 req/min. In this build the per-thread
+  event poller is wired; account-wide watch/list polling and pause wiring are still open issues.
 - **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
-  links the environment through T3's relay so all your devices see it automatically.
+  links the environment through T3's relay (configured from upstream; end-to-end verification is
+  still open).
 
 ## Troubleshooting / FAQ
 

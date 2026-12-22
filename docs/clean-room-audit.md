@@ -9,7 +9,7 @@ third-party icons/screenshots. Study artifacts go on the NAS `data/kiteport/mobi
 
 ## What was audited
 
-- Full range `v0.1.17..main` (all six Kiteport commits, not just HEAD), including every blob
+- Full range `v0.1.17..main` (all Kiteport commits, not just HEAD), including every blob
   reachable from those commits (`git rev-list --objects v0.1.17..main`).
 - Added files across the range: only source, docs, workflows, scripts, JSON fixtures and the
   illustrative `docs/assets/hero.svg` (our own SVG) — all UTF-8 text. No binary extensions
@@ -35,16 +35,16 @@ removal was needed. The amended brief was still folded into the rewritten histor
    `c1220f37cb`). Upstream `v0.1.17` history is unchanged. Trap for any later rewrite: replacing a
    file only in the commit that introduced it is not enough — every later commit's tree still holds
    the old blob and reverts it; copy the final blobs into all later commits before rewriting.
-3. **`docs/mobile-transport.md`**: added clean-room rule, honest reverse-engineering status (no
-   IPA/APK decompilation or HAR capture yet; iOS headers verified live, Android/web not), and an
-   honest note that request emulation is consistent at the known header level but not yet diffed
-   against real-app captures.
+3. **`docs/mobile-transport.md`**: added the clean-room rule and an honest reverse-engineering
+   status (at that point no IPA/APK decompilation or HAR capture yet; see the addendum below for
+   the later iOS IPA analysis), plus a note that request emulation is consistent at the known
+   header level but not yet diffed against real-app captures.
 4. **Mobile probe stores artifacts outside the repo**: `scripts/kiteport/compat-probe.mjs
    --check-mobile` writes App Store lookup JSON + `manifest.json` to
-   `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`), downloads an IPA when
-   `KITEPORT_IOS_IPA_URL` is set, downloads Android split APKs via `apkeep` when
-   `KITEPORT_DOWNLOAD_ANDROID_APK=1`, and never writes binaries into the checkout. CI uploads the
-   directory as the `kiteport-mobile-artifacts` workflow artifact.
+   `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`), downloads the IPA when
+   missing by default (`KITEPORT_IOS_IPA_URL` overrides the download URL), downloads Android split
+   APKs via `apkeep` when `KITEPORT_DOWNLOAD_ANDROID_APK=1`, and never writes binaries into the
+   checkout. CI uploads the directory as the `kiteport-mobile-artifacts` workflow artifact.
 5. **Compatibility-agent model wording**: workflows, plan, agent prompt and session report now name
    `deepseek-v4.1-flash-1214-uncensored` (or better) instead of a generic model name; the CI
    workflow accepts `KITEPORT_COMPAT_MODEL` / `KITEPORT_COMPAT_VARIANT` repo variable overrides

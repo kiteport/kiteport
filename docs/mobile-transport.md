@@ -192,12 +192,11 @@ large verbatim string extracts, no raw HARs, no third-party icons or screenshots
 
 ## Daily agent hook
 
-`.github/workflows/kiteport-compat.yml` (`claude-probe` job) runs
-`node scripts/kiteport/compat-probe.mjs --check-mobile` daily: it compares the App Store version
-with the fixture, runs one smoke session on the default transport (for the API job), diffs observed
-response/event shapes against `golden-shapes.json`, archives the session and reports drift.
-
-`--check-mobile` also refreshes mobile artifacts **outside the repo**:
+`.github/workflows/kiteport-compat.yml` (`claude-probe` job) runs two commands daily:
+`node scripts/kiteport/compat-probe.mjs --json` runs one smoke session on the default transport,
+diffs observed response/event shapes against `golden-shapes.json`, archives the session and reports
+drift; `node scripts/kiteport/compat-probe.mjs --check-mobile --json` compares the App Store version
+with the fixture and refreshes mobile artifacts **outside the repo**:
 
 - Writes the latest App Store lookup JSON and `manifest.json` under
   `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`).

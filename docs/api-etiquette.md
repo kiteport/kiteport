@@ -29,25 +29,29 @@ goes through one `ClaudeCloudGateway` (`packages/claude-cloud/src/gateway.ts`).
 | presence heartbeat while viewing                                 | 20 s   | 20 s     | 15 s  |
 | watch SSE feed                                                   | on     | on       | on    |
 
-`pollIntervalMs()` in `client.ts` implements this table (asserted in `test/client.test.ts`).
+`pollIntervalMs()` in `client.ts` implements the idle/running polling intervals (asserted in
+`test/client.test.ts`). The list-fallback, presence-heartbeat and watch rows are client capabilities;
+the server currently runs only the per-open-thread event poller (no account list/watch polls yet).
 
-## Budgets Kiteport holds itself to
+## Budget targets
 
-Counting every request including heartbeats and retries:
+Counting every request including heartbeats and retries (targets; the pause coordinator and
+account-wide watch/list machinery are tracked as issues and not wired in this build):
 
-| Situation                                      | Budget            | How it is met                                                                                                               |
-| ---------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| No T3 client connected                         | **~0 req/min**    | gateway paused + coordinator stops list fallback, watch SSE and heartbeats                                                  |
-| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling, no heartbeats |
-| Viewing an idle thread                         | **≤ ~12 req/min** | one events fetch per 10 s (6/min) plus optional presence heartbeat (3/min); 1 req/min after settling to 60 s                |
-| Viewing a running thread                       | **≤ ~40 req/min** | events fetch per 2 s (30/min) + presence (3/min) + small margin for sends/controls                                          |
-| Viewing thread with live SSE (`events/stream`) | lower still       | the stream replaces polling when enabled (client supports it; polling is the default baseline)                              |
+| Situation                                      | Budget            | How it is/will be met                                                                                                |
+| ---------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| No T3 client connected                         | **~0 req/min**    | target: gateway paused + coordinator stops list fallback, watch SSE and heartbeats                                   |
+| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | target: one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling |
+| Viewing an idle thread                         | **≤ ~12 req/min** | events fetch per 10 s (6/min) plus optional presence heartbeat (3/min); 1 req/min after settling to 60 s             |
+| Viewing a running thread                       | **≤ ~40 req/min** | events fetch per 2 s (30/min) + presence (3/min) + small margin for sends/controls                                   |
+| Viewing thread with live SSE (`events/stream`) | lower still       | the stream replaces polling when enabled (client supports it; polling is the default baseline)                       |
 
 ## Behaviour in this build
 
-- **Lists** come from `GET /v1/code/sessions?statuses=active&limit=100` (cursor pagination, deduped)
-  and the `watch` SSE feed (`resume_token` from the list; reconnect with jittered backoff, re-list on
-  `410`). `GET /v1/sessions` is never used for lists.
+- **Lists** (client capability; the server does not call them yet) come from
+  `GET /v1/code/sessions?statuses=active&limit=100` (cursor pagination, deduped) and the `watch` SSE
+  feed (`resume_token` from the list; reconnect with jittered backoff, re-list on `410`).
+  `GET /v1/sessions` is never used for lists.
 - **Viewed thread only**: the `CloudQueryRunner` opens one adaptive event poller per open provider
   session and stops it on close. Multiple viewers of a T3 thread share that single poller.
 - **Cursor**: every fetched event is appended to SQLite; a sequence gap leaves the cursor before the

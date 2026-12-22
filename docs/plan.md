@@ -28,7 +28,7 @@ and [decisions/](./decisions/).
 - [x] Gateway: single-flight, TTL caches, concurrency cap, spacing, Retry-After/backoff, pause gate, request log, stats.
 - [x] SQLite append-only event store with transactional gap-free cursors and reconciliation.
 - [x] Transport profiles: `auto` (→ `ios`), `ios`, `android`, `web`, `cli-oauth`.
-- [x] `kiteport probe`: live smoke run (14 requests, 6.9 s) + request counts; 29 unit/fixture tests; golden shape fixtures.
+- [x] `kiteport probe`: live smoke run (12–14 requests, ~7 s) + request counts; 33 unit/fixture tests; golden shape fixtures.
 - [ ] Wire the gateway pause gate to connected T3 clients in the server (coordinator).
 
 ### Phase 2 — Server fork + Claude Cloud driver, end-to-end in the T3 Code app

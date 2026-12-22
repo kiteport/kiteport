@@ -112,7 +112,8 @@ the T3 Code app as separate environments.
 
   ```sh
   version=0.1.17-kiteport.0
-  dir="$HOME/.kiteport/runtime/versions/$version"
+  base="${KITEPORT_HOME:-$HOME/.kiteport}"   # or the scratch --base-dir you pass to service install/up
+  dir="$base/runtime/versions/$version"
   mkdir -p "$dir"
   cat > "$dir/kiteport" <<EOF
   #!/bin/sh
@@ -123,10 +124,11 @@ the T3 Code app as separate environments.
   ```
 
   `service install`/`up` treats the runtime as installed only when that executable exists and
-  `.install-complete` contains exactly `<version>`; it then runs the service preflight
+  `.install-complete` trims to exactly `<version>`; it then runs the service preflight
   (`kiteport __service-preflight --database-path … --launcher-protocol …`) through the wrapper and
   requires `{"status":"ready",…}` JSON. The wrapper must therefore forward all arguments to the
-  server CLI (Node 26 runs `apps/server/src/bin.ts` directly).
+  server CLI (Node 26 runs `apps/server/src/bin.ts` directly). `KITEPORT_HOME` is only picked up by
+  default here; with `--base-dir <scratch>` create the directory under `<scratch>/runtime/versions/`.
 
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
