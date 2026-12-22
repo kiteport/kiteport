@@ -63,8 +63,9 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 
 ## Requirements
 
-- **Node.js ≥ 22.16** (or the prebuilt binary — `npx kiteport` downloads the right one), macOS or
-  Linux (Windows best effort).
+- **Node.js ≥ 22.16** for the npm launcher (`npx kiteport` downloads the prebuilt binary); running
+  the server from a source checkout needs Node 26 (`package.json` pins 26.14). macOS or Linux
+  (Windows best effort).
 - A **claude.ai account with Claude Code cloud sessions enabled** (Pro, Max, Ultra, Team or
   Enterprise seat).
 - A **GitHub repository** the Claude GitHub App can reach — or a GitHub token connected with
@@ -74,19 +75,19 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 
 ## Commands
 
-| Command                                                | What it does                                                                                                                                                                                                                                     |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `kiteport up`                                          | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
-| `kiteport pair`                                        | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR. `--json` for scripts.                                                                                                                    |
-| `kiteport serve`                                       | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`.                                                                                                                              |
-| `kiteport login` / `kiteport logout`                   | Open the browser profile for claude.ai login / clear the stored login.                                                                                                                                                                           |
-| `kiteport status`                                      | Login/account, selected cloud environment, transport profile, port/service/version, request stats. `--json`, `--api-stats`.                                                                                                                      |
-| `kiteport doctor`                                      | Checks login, browser/Cloudflare health, API reachability, service, port conflict with T3 Code (3773), state DB, and prints the disclaimer.                                                                                                      |
-| `kiteport service install\|status\|restart\|uninstall` | Manage the background service (`dev.kiteport.server` on macOS, `kiteport.service` on Linux, `Kiteport` task on Windows).                                                                                                                         |
-| `kiteport update`                                      | Update the Kiteport runtime to the latest published release and restart the service.                                                                                                                                                             |
-| `kiteport probe`                                       | Protocol capture / smoke test: run one tiny cloud session and print the transcript and request counts.                                                                                                                                           |
-| `kiteport cleanup`                                     | Archive test sessions created by Kiteport.                                                                                                                                                                                                       |
-| `kiteport uninstall`                                   | Remove the service and (optionally) `~/.kiteport`.                                                                                                                                                                                               |
+| Command                                                        | What it does                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kiteport up`                                                  | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
+| `kiteport pair`                                                | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR. `--json` for scripts.                                                                                                                    |
+| `kiteport serve`                                               | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`.                                                                                                                              |
+| `kiteport login` / `kiteport logout`                           | Open the browser profile for claude.ai login / clear the stored login.                                                                                                                                                                           |
+| `kiteport status`                                              | Login/account, selected cloud environment, transport profile, port/service/version, request stats. `--json`, `--api-stats`.                                                                                                                      |
+| `kiteport doctor`                                              | Checks login, API reachability, stored cloud environment, service, server, real T3 on 3773, state DB, and prints the disclaimer.                                                                                                                 |
+| `kiteport service install\|status\|restart\|uninstall\|update` | Manage the background service (`dev.kiteport.server` on macOS, `kiteport.service` on Linux, `Kiteport` task on Windows).                                                                                                                         |
+| `kiteport update`                                              | Update the Kiteport runtime to the latest published release and restart the service.                                                                                                                                                             |
+| `kiteport probe`                                               | Protocol capture / smoke test: run one tiny cloud session and print the transcript and request counts.                                                                                                                                           |
+| `kiteport cleanup`                                             | Archive test sessions created by Kiteport.                                                                                                                                                                                                       |
+| `kiteport uninstall`                                           | Remove the service, launchers and runtime versions; keeps `~/.kiteport/userdata` (projects, threads, settings).                                                                                                                                  |
 
 ## What works / known limits
 
@@ -144,6 +145,8 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
 | `KITEPORT_POLL_PROFILE`        | `polite`                   | `polite`, `balanced`, `fast` — latency vs. quietness        |
 | `KITEPORT_SESSION_SCOPE`       | `shared`                   | `shared` (default); `owned` optional policy                 |
 | `KITEPORT_BROWSER_CHANNEL`     | auto                       | `chrome`, `chromium`, … for the login profile               |
+| `KITEPORT_CHROMIUM_PATH`       | —                          | Explicit Chromium executable for the login profile          |
+| `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases            | Override the release download base (tests)                  |
 | `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                          | Optional override for the Claude bearer (never logged)      |
 | `KITEPORT_CLAUDE_ORG_UUID`     | —                          | Org UUID paired with the token override                     |
 | `KITEPORT_LOG_LEVEL`           | `info`                     | Server log level                                            |
@@ -189,8 +192,8 @@ cloud branch is planned, not wired yet.
 **Reset.** `kiteport logout` clears the login; delete `~/.kiteport/browser` to reset the browser
 profile; delete `~/.kiteport` to start completely fresh.
 
-**Logs.** `~/.kiteport/logs/` (`server.log`, `service.log`). Request stats: `kiteport status
---api-stats`.
+**Logs.** `~/.kiteport/userdata/logs/` (`server.log`, `boot-service.log`). Request stats:
+`kiteport status --api-stats`.
 
 ## Disclaimer & risks
 

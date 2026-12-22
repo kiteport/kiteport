@@ -41,7 +41,7 @@ depending on the `--lan` setting and how the server was reached.
 | `kiteport update`                                                                                            | Download the newest Kiteport release and switch to it (launcher + service)                                 |
 | `kiteport probe [--keep] [--json] [--prompt …] [--model …]`                                                  | Create one tiny cloud session, stream it, archive it, print request counts                                 |
 | `kiteport cleanup [--dry-run]`                                                                               | Archive Kiteport-created cloud sessions recorded on this machine                                           |
-| `kiteport uninstall`                                                                                         | Remove the service and launcher (keeps `~/.kiteport` projects/threads unless asked)                        |
+| `kiteport uninstall`                                                                                         | Remove service, launchers and runtime versions (keeps `~/.kiteport/userdata` projects/threads/settings)    |
 | `kiteport connect …`                                                                                         | T3 Connect link commands (upstream)                                                                        |
 
 ## Files and paths (`~/.kiteport` by default, override with `KITEPORT_HOME` / `--base-dir`)
@@ -83,9 +83,11 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases                           | Override release download base                            |
 | `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                                         | CI/probe override for the Claude bearer (never logged)    |
 | `KITEPORT_CLAUDE_ORG_UUID`     | —                                         | Org UUID paired with the token override                   |
+| `KITEPORT_LOG_LEVEL`           | `info`                                    | Server log level                                          |
 
-Inherited `T3CODE_*` variables are ignored for Kiteport's own defaults. T3 Connect still reads the
-public relay identifiers baked in from `.env.example` (`T3CODE_CLERK_*`, `T3CODE_RELAY_URL`).
+Inherited `T3CODE_*` variables are ignored for Kiteport's own documented defaults; some upstream
+feature flags still read `T3CODE_*` (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`). T3 Connect still reads
+the public relay identifiers baked in from `.env.example` (`T3CODE_CLERK_*`, `T3CODE_RELAY_URL`).
 
 ## Running next to a real T3 Code server
 
@@ -107,28 +109,29 @@ the T3 Code app as separate environments.
   semver (`0.1.17`) with its own version, so a Kiteport release on the same T3 base never shows a
   version-mismatch banner.
 - **Requires a published release**: until the first GitHub Release `v0.1.17-kiteport.0` exists,
-  `service install` cannot download the runtime. To test a source checkout, pre-create the pinned
-  runtime under the base dir (default `~/.kiteport`; use a scratch `--base-dir` for tests):
+  `service install` cannot download the runtime.
 
-  ```sh
-  version=0.1.17-kiteport.0
-  base="${KITEPORT_HOME:-$HOME/.kiteport}"   # or the scratch --base-dir you pass to service install/up
-  dir="$base/runtime/versions/$version"
-  mkdir -p "$dir"
-  cat > "$dir/kiteport" <<EOF
-  #!/bin/sh
-  exec node /absolute/path/to/kiteport/apps/server/src/bin.ts "\$@"
-  EOF
-  chmod +x "$dir/kiteport"
-  printf '%s\n' "$version" > "$dir/.install-complete"
-  ```
+For a source checkout, pre-create the pinned runtime under the base dir (default `~/.kiteport`; with
+`--base-dir <scratch>` use `<scratch>/runtime/versions/`):
 
-  `service install`/`up` treats the runtime as installed only when that executable exists and
-  `.install-complete` trims to exactly `<version>`; it then runs the service preflight
-  (`kiteport __service-preflight --database-path … --launcher-protocol …`) through the wrapper and
-  requires `{"status":"ready",…}` JSON. The wrapper must therefore forward all arguments to the
-  server CLI (Node 26 runs `apps/server/src/bin.ts` directly). `KITEPORT_HOME` is only picked up by
-  default here; with `--base-dir <scratch>` create the directory under `<scratch>/runtime/versions/`.
+```sh
+version=0.1.17-kiteport.0
+base="${KITEPORT_HOME:-$HOME/.kiteport}"   # or the scratch --base-dir you pass to service install/up
+dir="$base/runtime/versions/$version"
+mkdir -p "$dir"
+cat > "$dir/kiteport" <<EOF
+#!/bin/sh
+exec node /absolute/path/to/kiteport/apps/server/src/bin.ts "\$@"
+EOF
+chmod +x "$dir/kiteport"
+printf '%s\n' "$version" > "$dir/.install-complete"
+```
+
+`service install`/`up` treats the runtime as installed only when that executable exists and
+`.install-complete` trims to exactly `<version>`; it then runs the service preflight
+(`kiteport __service-preflight --database-path … --launcher-protocol …`) through the wrapper and
+requires JSON with `status: "ready"`, matching `version` and the launcher protocol. The wrapper must
+therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src/bin.ts` directly).
 
 ## GitHub Actions: Kiteport workflows, secrets and variables
 

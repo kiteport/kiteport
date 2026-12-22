@@ -60,8 +60,9 @@ does not guess them): `Anthropic-Client-Capabilities`, `Anthropic-Client-Content
 - API hosts: `https://api.anthropic.com`, `https://claude.ai/api`, staging equivalents
   (`api-staging.anthropic.com`, `claude-ai.staging.ant.dev/api`).
 - **Difference from Kiteport**: Kiteport currently authenticates with the Claude Code CLI OAuth
-  bearer rather than a `sessionKey`. Both are accepted by `api.anthropic.com/v1/code/*`; the CLI
-  token is account-level, not an iOS-app token.
+  bearer rather than a `sessionKey`. The CLI bearer is verified live against
+  `api.anthropic.com/v1/code/*`; the `sessionKey` / device-bound-session path is inferred from the
+  binary and not exercised by Kiteport yet. The CLI token is account-level, not an iOS-app token.
 
 ### Cloud-session protocol surface used by the app
 
