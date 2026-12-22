@@ -50,5 +50,5 @@
     "scripts/smoke-cli-archive.ts"
   ],
   "contextKeyRenameRoots": ["apps/server/src/", "apps/server/testkit/"],
-  "contextKeyRenameLine": "^(\\+|-)\\s*.*[\"'](t3|kiteport)/"
+  "contextKeyRenameLine": "^(\\+|-).*(\"(t3|kiteport)/|T3CODE_|KITEPORT_)"
 }
