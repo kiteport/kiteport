@@ -47,7 +47,7 @@ export class HostResources extends Context.Service<
     /** The latest pressure, sampling once when nobody listens. */
     readonly readPressure: Effect.Effect<HostPressure>;
   }
->()("t3/resourceTelemetry/HostResources") {}
+>()("kiteport/resourceTelemetry/HostResources") {}
 
 interface HostCpuSample {
   readonly times: {

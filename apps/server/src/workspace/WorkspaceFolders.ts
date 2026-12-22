@@ -83,7 +83,7 @@ export class WorkspaceFolders extends Context.Service<
       input: WorkspaceScanFoldersInput,
     ) => Effect.Effect<WorkspaceScanFoldersResult, WorkspaceFoldersError>;
   }
->()("t3/workspace/WorkspaceFolders") {}
+>()("kiteport/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
 // Every scan in the process shares Node's 4 libuv workers. A folder macOS privacy protection

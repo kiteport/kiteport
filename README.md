@@ -20,7 +20,7 @@ gets its own cloud VM. `npx kiteport up`.
 
 ![Kiteport in the T3 Code app](docs/assets/hero.png)
 
-*The Kiteport environment in T3 Code: Claude Code ready, threads running in Claude Code cloud VMs.*
+_The Kiteport environment in T3 Code: Claude Code ready, threads running in Claude Code cloud VMs._
 
 ## Quickstart
 
@@ -35,7 +35,7 @@ URL + code) → a **Kiteport** environment appears with **Claude Code** ready �
 runs in its own Claude Code cloud VM.
 
 On this machine Kiteport listens on **port 3774** and keeps everything in **`~/.kiteport`**, so it
-can run next to a real T3 Code server (`t3`). `t3` is *not* required.
+can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
 
 ## How it works
 
@@ -67,74 +67,74 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `kiteport up` | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
-| `kiteport pair` | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR. `--json` for scripts. |
-| `kiteport serve` | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`. |
-| `kiteport login` / `kiteport logout` | Open the browser profile for claude.ai login / clear the stored login. |
-| `kiteport status` | Login/account, selected cloud environment, transport profile, port/service/version, request stats. `--json`, `--api-stats`. |
-| `kiteport doctor` | Checks login, browser/Cloudflare health, API reachability, service, port conflict with T3 Code (3773), state DB, and prints the disclaimer. |
-| `kiteport service install\|status\|restart\|uninstall` | Manage the background service (`dev.kiteport.server` on macOS, `kiteport.service` on Linux, `Kiteport` task on Windows). |
-| `kiteport update` | Update the Kiteport runtime to the latest published release and restart the service. |
-| `kiteport probe` | Protocol capture / smoke test: run one tiny cloud session and print the transcript and request counts. |
-| `kiteport cleanup` | Archive test sessions created by Kiteport. |
-| `kiteport uninstall` | Remove the service and (optionally) `~/.kiteport`. |
+| Command                                                | What it does                                                                                                                                                                                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kiteport up`                                          | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
+| `kiteport pair`                                        | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR. `--json` for scripts.                                                                                                                    |
+| `kiteport serve`                                       | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`.                                                                                                                              |
+| `kiteport login` / `kiteport logout`                   | Open the browser profile for claude.ai login / clear the stored login.                                                                                                                                                                           |
+| `kiteport status`                                      | Login/account, selected cloud environment, transport profile, port/service/version, request stats. `--json`, `--api-stats`.                                                                                                                      |
+| `kiteport doctor`                                      | Checks login, browser/Cloudflare health, API reachability, service, port conflict with T3 Code (3773), state DB, and prints the disclaimer.                                                                                                      |
+| `kiteport service install\|status\|restart\|uninstall` | Manage the background service (`dev.kiteport.server` on macOS, `kiteport.service` on Linux, `Kiteport` task on Windows).                                                                                                                         |
+| `kiteport update`                                      | Update the Kiteport runtime to the latest published release and restart the service.                                                                                                                                                             |
+| `kiteport probe`                                       | Protocol capture / smoke test: run one tiny cloud session and print the transcript and request counts.                                                                                                                                           |
+| `kiteport cleanup`                                     | Archive test sessions created by Kiteport.                                                                                                                                                                                                       |
+| `kiteport uninstall`                                   | Remove the service and (optionally) `~/.kiteport`.                                                                                                                                                                                               |
 
 ## What works / known limits
 
 Honest status for each T3 Code capability. This table is updated as features land.
 
-| Capability | Status | Notes |
-| --- | --- | --- |
-| Add environment / pairing / QR | works | Pairing URL + code, `t3code://pair` deep link; localhost + LAN; optional T3 Connect |
-| Provider snapshot: Claude Code ready | works | `claudeAgent` driver kind; no local Claude Code install; no other providers |
-| New thread | works | Creates a fresh Claude Code cloud session (new VM) |
-| Streaming transcript | works | Polls session events with adaptive cadence; appended to a persisted event log |
-| Tool calls & results | works | Mapped from cloud `stream-json` events |
-| Subagents | partial | Shown inline; child threads where the cloud event stream identifies them |
-| Approvals / questions | partial | Depends on the cloud session control channel (researched in Phase 0) |
-| Stop | partial | Mapped to the cloud interrupt control when supported |
-| Steer / queued messages | works | Follow-ups are posted to the session event stream |
-| Models / effort / modes | partial | Model chosen at session start; mid-session switches depend on cloud controls |
-| Diffs / changed files | works | Cloud branch is mirrored into the thread's local worktree |
-| Checkpoints / restore | partial | Local git checkpoints; conversation rollback may be limited by the cloud session |
-| Pull request from T3 | works | Opened from the local mirror branch via T3's GitHub integration |
-| Terminal | partial | Runs on the host machine, not in the cloud VM |
-| Preview | partial | Host-local preview; cloud VM dev servers are not reachable |
-| Import existing cloud sessions | partial | Existing Claude Code cloud sessions can be attached as threads |
-| Usage limits | works | From cloud session metadata / usage endpoints |
-| Open in Claude | works | `https://claude.ai/code/session_<id>` link |
+| Capability                           | Status  | Notes                                                                               |
+| ------------------------------------ | ------- | ----------------------------------------------------------------------------------- |
+| Add environment / pairing / QR       | works   | Pairing URL + code, `t3code://pair` deep link; localhost + LAN; optional T3 Connect |
+| Provider snapshot: Claude Code ready | works   | `claudeAgent` driver kind; no local Claude Code install; no other providers         |
+| New thread                           | works   | Creates a fresh Claude Code cloud session (new VM)                                  |
+| Streaming transcript                 | works   | Polls session events with adaptive cadence; appended to a persisted event log       |
+| Tool calls & results                 | works   | Mapped from cloud `stream-json` events                                              |
+| Subagents                            | partial | Shown inline; child threads where the cloud event stream identifies them            |
+| Approvals / questions                | partial | Depends on the cloud session control channel (researched in Phase 0)                |
+| Stop                                 | partial | Mapped to the cloud interrupt control when supported                                |
+| Steer / queued messages              | works   | Follow-ups are posted to the session event stream                                   |
+| Models / effort / modes              | partial | Model chosen at session start; mid-session switches depend on cloud controls        |
+| Diffs / changed files                | works   | Cloud branch is mirrored into the thread's local worktree                           |
+| Checkpoints / restore                | partial | Local git checkpoints; conversation rollback may be limited by the cloud session    |
+| Pull request from T3                 | works   | Opened from the local mirror branch via T3's GitHub integration                     |
+| Terminal                             | partial | Runs on the host machine, not in the cloud VM                                       |
+| Preview                              | partial | Host-local preview; cloud VM dev servers are not reachable                          |
+| Import existing cloud sessions       | partial | Existing Claude Code cloud sessions can be attached as threads                      |
+| Usage limits                         | works   | From cloud session metadata / usage endpoints                                       |
+| Open in Claude                       | works   | `https://claude.ai/code/session_<id>` link                                          |
 
 ## Running next to a real T3 Code server
 
-| | T3 Code (`t3`) | Kiteport |
-| --- | --- | --- |
-| Default port | 3773 | **3774** |
-| Home | `~/.t3` | **`~/.kiteport`** |
-| Service | `t3` service | `dev.kiteport.server` / `kiteport.service` / `Kiteport` |
-| Env vars | `T3CODE_*` | **`KITEPORT_*`** |
-| Environment label | machine name | **Kiteport** |
+|                   | T3 Code (`t3`) | Kiteport                                                |
+| ----------------- | -------------- | ------------------------------------------------------- |
+| Default port      | 3773           | **3774**                                                |
+| Home              | `~/.t3`        | **`~/.kiteport`**                                       |
+| Service           | `t3` service   | `dev.kiteport.server` / `kiteport.service` / `Kiteport` |
+| Env vars          | `T3CODE_*`     | **`KITEPORT_*`**                                        |
+| Environment label | machine name   | **Kiteport**                                            |
 
 Kiteport never reads or writes `~/.t3`, never shells out to `t3`, and ignores inherited `T3CODE_*`
 variables for its own defaults. Both servers appear in the T3 Code app as separate environments.
 
 ## Configuration
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `KITEPORT_PORT` | `3774` | HTTP/WS port (also `--port`) |
-| `KITEPORT_HOME` | `~/.kiteport` | State, browser profile, logs, caches (also `--base-dir`) |
-| `KITEPORT_HOST` | `127.0.0.1` | Bind address |
-| `KITEPORT_LAN` | `0` | `1` listens on the LAN (`--lan`) |
-| `KITEPORT_LABEL` | `Kiteport` | Environment label shown in the app |
-| `KITEPORT_ENVIRONMENT_ID` | random, persisted | Cloud environment (`env_…`) used for new sessions |
-| `KITEPORT_TRANSPORT` | `auto` | `auto` (mobile-first), `ios`, `android`, `web`, `cli-oauth` |
-| `KITEPORT_POLL_PROFILE` | `polite` | `polite`, `balanced`, `fast` — latency vs. quietness |
-| `KITEPORT_SESSION_SCOPE` | `shared` | `shared` (default); `owned` optional policy |
-| `KITEPORT_CONNECT` | `0` | `1` enables T3 Connect relay |
-| `KITEPORT_BROWSER_CHANNEL` | auto | `chrome`, `chromium`, … for the login profile |
-| `KITEPORT_LOG_LEVEL` | `info` | Server log level |
+| Variable                   | Default           | Meaning                                                     |
+| -------------------------- | ----------------- | ----------------------------------------------------------- |
+| `KITEPORT_PORT`            | `3774`            | HTTP/WS port (also `--port`)                                |
+| `KITEPORT_HOME`            | `~/.kiteport`     | State, browser profile, logs, caches (also `--base-dir`)    |
+| `KITEPORT_HOST`            | `127.0.0.1`       | Bind address                                                |
+| `KITEPORT_LAN`             | `0`               | `1` listens on the LAN (`--lan`)                            |
+| `KITEPORT_LABEL`           | `Kiteport`        | Environment label shown in the app                          |
+| `KITEPORT_ENVIRONMENT_ID`  | random, persisted | Cloud environment (`env_…`) used for new sessions           |
+| `KITEPORT_TRANSPORT`       | `auto`            | `auto` (mobile-first), `ios`, `android`, `web`, `cli-oauth` |
+| `KITEPORT_POLL_PROFILE`    | `polite`          | `polite`, `balanced`, `fast` — latency vs. quietness        |
+| `KITEPORT_SESSION_SCOPE`   | `shared`          | `shared` (default); `owned` optional policy                 |
+| `KITEPORT_CONNECT`         | `0`               | `1` enables T3 Connect relay                                |
+| `KITEPORT_BROWSER_CHANNEL` | auto              | `chrome`, `chromium`, … for the login profile               |
+| `KITEPORT_LOG_LEVEL`       | `info`            | Server log level                                            |
 
 - **Browser profile:** `~/.kiteport/browser` (persistent; holds the claude.ai login and Cloudflare
   clearance). Never committed, never logged.

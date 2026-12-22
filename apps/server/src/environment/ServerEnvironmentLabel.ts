@@ -195,7 +195,7 @@ const isWsl = Effect.fn("isWsl")(function* () {
 });
 
 // Names this environment instead of the machine, e.g. for staged demos and scenario captures.
-const labelOverride = Config.String("T3CODE_ENVIRONMENT_LABEL").pipe(
+const labelOverride = Config.String("KITEPORT_LABEL").pipe(
   Config.option,
   Config.map(Option.flatMap((label) => Option.fromNullishOr(normalizeLabel(label)))),
 );
@@ -204,8 +204,13 @@ export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironment
   input: ResolveServerEnvironmentLabelInput,
 ) {
   const override = yield* labelOverride.pipe(Effect.orElseSucceed(() => Option.none<string>()));
-  if (Option.isSome(override)) {
+  // Kiteport's default environment label is its own product name; KITEPORT_LABEL=hostname opts
+  // back into the machine-derived label.
+  if (Option.isSome(override) && override.value !== "hostname") {
     return override.value;
+  }
+  if (Option.isNone(override)) {
+    return "Kiteport";
   }
 
   const friendlyHostLabel = yield* resolveFriendlyHostLabel();
@@ -223,5 +228,5 @@ export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironment
     return hostname;
   }
 
-  return normalizeLabel(input.cwdBaseName) ?? "T3 environment";
+  return normalizeLabel(input.cwdBaseName) ?? "Kiteport";
 });

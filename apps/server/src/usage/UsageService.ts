@@ -349,7 +349,7 @@ export class UsageService extends Context.Service<
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
->()("t3/usage/UsageService") {}
+>()("kiteport/usage/UsageService") {}
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;

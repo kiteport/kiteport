@@ -1,0 +1,799 @@
+// oxlint-disable effecttsgo/global-json-in-effect, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-fetch, effecttsgo/process-env-in-effect, effecttsgo/node-builtin-import -- CLI commands are thin scripts over plain async helpers and read process.env directly
+import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
+import * as NodeReadlinePromises from "node:readline/promises";
+
+import { buildPairingAppLink } from "@t3tools/shared/remote";
+import * as CliError from "effect/cli/CliError";
+import { Command, Flag, GlobalFlag } from "effect/cli";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import packageJson from "../../package.json" with { type: "json" };
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
+import * as CliService from "../cli/service.ts";
+import { runCloudCommand } from "../cli/connect.ts";
+import { readSetup, setUp } from "../cli/up.ts";
+import * as ServerConfig from "../config.ts";
+import { runBrowserLogin, type BrowserLoginResult } from "./browserLogin.ts";
+import { getCloudRuntime, summarizeRequestLog } from "./CloudRuntime.ts";
+
+const DISCLAIMER =
+  "Unofficial project; not affiliated with T3 Tools, Inc. or Anthropic. Uses Anthropic's undocumented Claude APIs with your own account  -  use at your own risk.";
+
+const fail = (message: string) => new CliError.UserError({ cause: message });
+
+async function promptLine(question: string): Promise<string> {
+  const readline = NodeReadlinePromises.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  try {
+    return (await readline.question(question)).trim();
+  } finally {
+    readline.close();
+  }
+}
+
+interface LocalDescriptor {
+  readonly environmentId?: string;
+  readonly label?: string;
+  readonly serverVersion?: string;
+  readonly orchestrationProtocolVersion?: number;
+}
+
+async function fetchDescriptor(port: number): Promise<LocalDescriptor | undefined> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`, {
+      signal: AbortSignal.timeout(1_500),
+    });
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as Record<string, unknown>;
+    return {
+      ...(typeof body.environmentId === "string" ? { environmentId: body.environmentId } : {}),
+      ...(typeof body.label === "string" ? { label: body.label } : {}),
+      ...(typeof body.serverVersion === "string" ? { serverVersion: body.serverVersion } : {}),
+      ...(typeof body.orchestrationProtocolVersion === "number"
+        ? { orchestrationProtocolVersion: body.orchestrationProtocolVersion }
+        : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+const configLayerFor = (config: ServerConfig.ServerConfig["Service"]) =>
+  Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
+    Layer.provideMerge(ServerConfig.layer(config)),
+  );
+
+// status
+
+export const kiteportStatusCommand = Command.make("status", {
+  ...projectLocationFlags,
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print status as JSON."),
+    Flag.withDefault(false),
+  ),
+  apiStats: Flag.Boolean("api-stats").pipe(
+    Flag.withDescription("Include the Claude API request log summary and recent requests."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Show Kiteport status: Claude login, cloud environment, transport, port, service and request stats.",
+  ),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.status")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: true,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      const cloud = runtime.client.accountStatus();
+      const storedEnvironmentId =
+        process.env.KITEPORT_ENVIRONMENT_ID?.trim() ||
+        runtime.store.getKv("default-environment-id");
+      const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
+      const descriptor = yield* Effect.promise(() => fetchDescriptor(config.port));
+      const requestStats = flags.apiStats ? summarizeRequestLog(config.baseDir) : undefined;
+      const cloudEnvironment =
+        storedEnvironmentId === undefined
+          ? undefined
+          : yield* Effect.promise(() =>
+              runtime.client
+                .listEnvironments()
+                .then((environments) => environments.find((env) => env.id === storedEnvironmentId))
+                .catch(() => undefined),
+            );
+
+      const report = {
+        product: "kiteport",
+        version: packageJson.version,
+        disclaimer: DISCLAIMER,
+        cloud: {
+          authenticated: cloud.authenticated,
+          expired: cloud.expired,
+          source: cloud.source,
+          transport: cloud.transport,
+          transportDescription: cloud.transportDescription,
+          email: cloud.email ?? null,
+          plan: cloud.plan ?? null,
+          organizationUuid: cloud.organizationUuid ?? null,
+          organizationName: cloud.organizationName ?? null,
+          loginExpiresAt: cloud.expiresAt ?? null,
+          pollProfile: runtime.config.pollProfile,
+          sessionScope: runtime.config.sessionScope,
+        },
+        cloudEnvironment: {
+          id: storedEnvironmentId ?? null,
+          name: cloudEnvironment?.name ?? null,
+        },
+        server: {
+          running: descriptor !== undefined,
+          port: config.port,
+          host: config.host ?? "127.0.0.1",
+          home: config.baseDir,
+          label: descriptor?.label ?? null,
+          serverVersion: descriptor?.serverVersion ?? null,
+          environmentId: descriptor?.environmentId ?? null,
+          url: `http://127.0.0.1:${config.port}`,
+        },
+        service: {
+          installed: setup.service.installed,
+          installedVersion: setup.service.installedVersion ?? null,
+          otherBaseDir: setup.service.otherBaseDir ?? null,
+        },
+        connect:
+          setup.connect === null ? null : { enabled: setup.connect, revoked: setup.connectRevoked },
+        lan: { enabled: setup.lan, hostOverride: setup.host ?? null },
+        ...(requestStats !== undefined ? { requestStats } : {}),
+      };
+
+      if (flags.json) {
+        yield* Console.log(JSON.stringify(report, null, 2));
+        return;
+      }
+
+      const loginLine = cloud.authenticated
+        ? `signed in${cloud.email !== undefined ? ` as ${cloud.email}` : ""}${cloud.plan !== undefined ? ` (Claude ${cloud.plan})` : ""} via ${cloud.source}`
+        : cloud.expired
+          ? `login expired (${cloud.source})  -  run \`kiteport login\``
+          : "not signed in  -  run `kiteport up` or `kiteport login`";
+      const serviceLine = setup.service.installed
+        ? `installed${setup.service.installedVersion !== undefined ? ` (v${setup.service.installedVersion})` : ""}`
+        : "not installed (run `kiteport up` or `kiteport service install`)";
+      const lines = [
+        `Kiteport v${packageJson.version}  -  ${DISCLAIMER}`,
+        "",
+        `Claude       ${loginLine}`,
+        `Transport    ${cloud.transport} (poll profile: ${runtime.config.pollProfile}, scope: ${runtime.config.sessionScope})`,
+        `Environment  ${storedEnvironmentId ?? "not selected"}${cloudEnvironment !== undefined ? ` (${cloudEnvironment.name})` : ""}`,
+        `Server       ${descriptor !== undefined ? `running on http://127.0.0.1:${config.port} · label "${descriptor.label ?? "?"}" · v${descriptor.serverVersion ?? "?"}` : `not running on port ${config.port}`}`,
+        `Home         ${config.baseDir}`,
+        `Service      ${serviceLine}`,
+        `Access       LAN ${setup.lan ? "on" : "off"} · T3 Connect ${setup.connect === true ? "on" : "off"}`,
+      ];
+      if (requestStats !== undefined) {
+        lines.push(
+          "",
+          `Requests     ${requestStats.entries} logged · ${requestStats.lastMinute} in the last minute`,
+          `By label     ${
+            Object.entries(requestStats.byLabel)
+              .map(([label, count]) => `${label}=${count}`)
+              .join(" ") || "none"
+          }`,
+          "",
+          "Recent requests:",
+          ...requestStats.recent.map(
+            (entry) =>
+              `  ${new Date(entry.at).toISOString()} ${entry.method} ${entry.path} → ${entry.status} (${entry.durationMs}ms, ${entry.label}${entry.fromCache ? ", cache" : ""})`,
+          ),
+        );
+      }
+      yield* Console.log(lines.join("\n"));
+    }),
+  ),
+);
+
+// login / logout
+
+const loginFlags = {
+  ...projectLocationFlags,
+  noBrowser: Flag.Boolean("no-browser").pipe(
+    Flag.withDescription("Do not open a browser window; print what to do instead."),
+    Flag.withDefault(false),
+  ),
+};
+
+function openBrowserLogin(baseDir: string, noBrowser: boolean) {
+  return Effect.promise<BrowserLoginResult>(async () => {
+    if (noBrowser) {
+      return {
+        opened: false,
+        loginDetected: false,
+        profileDir: NodePath.join(baseDir, "browser"),
+      };
+    }
+    return runBrowserLogin({
+      profileDir: NodePath.join(baseDir, "browser"),
+      onPrompt: (message) => {
+        process.stdout.write(`${message}\n`);
+      },
+    });
+  });
+}
+
+export const kiteportLoginCommand = Command.make("login", loginFlags).pipe(
+  Command.withDescription(
+    "Sign in to claude.ai. Kiteport reuses the Claude Code CLI login when present and keeps a persistent browser profile for the web login.",
+  ),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.login")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: true,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      const before = runtime.client.accountStatus();
+      if (before.authenticated) {
+        yield* Console.log(
+          `Already signed in${before.email !== undefined ? ` as ${before.email}` : ""}${before.plan !== undefined ? ` (Claude ${before.plan})` : ""} via ${before.source}.`,
+        );
+        return;
+      }
+      const result = yield* openBrowserLogin(config.baseDir, flags.noBrowser);
+      if (result.error !== undefined) {
+        yield* Console.log(result.error);
+        return;
+      }
+      if (!result.opened) {
+        yield* Console.log(
+          `Open https://claude.ai/code in a browser to sign in, or log in with the Claude Code CLI (\`claude\`).\nBrowser profile: ${result.profileDir}`,
+        );
+        return;
+      }
+      const after = runtime.client.accountStatus();
+      if (after.authenticated) {
+        yield* Console.log(
+          `Signed in${after.email !== undefined ? ` as ${after.email}` : ""}${after.plan !== undefined ? ` (Claude ${after.plan})` : ""}.`,
+        );
+      } else if (result.loginDetected) {
+        yield* Console.log(
+          `claude.ai login saved in the browser profile (${result.profileDir}).\nKiteport's Claude API transport currently uses the Claude Code CLI login: run \`claude\` once or \`claude auth login\`, then check \`kiteport status\`.`,
+        );
+      } else {
+        yield* Console.log(
+          "No login was detected. Run `kiteport login` again and finish signing in, or log in with the Claude Code CLI.",
+        );
+      }
+    }),
+  ),
+);
+
+export const kiteportLogoutCommand = Command.make("logout", projectLocationFlags).pipe(
+  Command.withDescription(
+    "Clear Kiteport's stored browser login and cloud environment selection. (The Claude Code CLI login is managed by `claude`.)",
+  ),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.logout")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: true,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      const profileDir = NodePath.join(config.baseDir, "browser");
+      const fs = yield* Effect.promise(() => import("node:fs"));
+      fs.rmSync(profileDir, { recursive: true, force: true });
+      runtime.store.deleteKv("default-environment-id");
+      yield* Console.log(
+        `Cleared Kiteport's browser profile (${profileDir}) and cloud environment selection.\nThe Claude Code CLI login is managed by \`claude\`; run \`claude auth logout\` to remove it too.`,
+      );
+    }),
+  ),
+);
+
+// doctor
+
+export const kiteportDoctorCommand = Command.make("doctor", {
+  ...projectLocationFlags,
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print the checks as JSON."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Check Kiteport's Claude login, API reachability, cloud environment, service, local server, port coexistence (3773/3774) and state database.",
+  ),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.doctor")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: true,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      const cloud = runtime.client.accountStatus();
+      const api = yield* Effect.promise(async () => {
+        try {
+          const environments = await runtime.client.listEnvironments({ fresh: true });
+          return { ok: true as const, environments: environments.length };
+        } catch (cause) {
+          return {
+            ok: false as const,
+            error: cause instanceof Error ? cause.message : String(cause),
+          };
+        }
+      });
+      const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
+      const descriptor = yield* Effect.promise(() => fetchDescriptor(config.port));
+      const realT3 = yield* Effect.promise(() => fetchDescriptor(3773));
+      const storedEnvId =
+        process.env.KITEPORT_ENVIRONMENT_ID?.trim() ||
+        runtime.store.getKv("default-environment-id");
+      const checks: Array<{
+        readonly name: string;
+        readonly ok: boolean;
+        readonly detail: string;
+      }> = [
+        {
+          name: "claude login",
+          ok: cloud.authenticated,
+          detail: cloud.authenticated
+            ? `${cloud.email ?? "account"}${cloud.plan !== undefined ? ` (Claude ${cloud.plan})` : ""} via ${cloud.source}, transport ${cloud.transport}`
+            : cloud.expired
+              ? "login expired  -  run `kiteport login`"
+              : "no Claude login found  -  run `kiteport up` or log in with the Claude Code CLI",
+        },
+        {
+          name: "claude api",
+          ok: api.ok,
+          detail: api.ok
+            ? `reachable · ${api.environments} environment${api.environments === 1 ? "" : "s"}`
+            : api.error,
+        },
+        {
+          name: "cloud environment",
+          ok: storedEnvId !== undefined && storedEnvId.length > 0,
+          detail: storedEnvId ?? "not selected  -  run `kiteport up`",
+        },
+        {
+          name: "service",
+          ok: setup.service.installed,
+          detail: setup.service.installed
+            ? `${setup.service.installedVersion ?? "unknown version"} · LAN ${setup.lan ? "on" : "off"} · T3 Connect ${setup.connect === true ? "on" : "off"}`
+            : "not installed  -  run `kiteport up`",
+        },
+        {
+          name: `kiteport server :${config.port}`,
+          ok: descriptor !== undefined,
+          detail:
+            descriptor !== undefined
+              ? `running · label "${descriptor.label ?? "?"}" · v${descriptor.serverVersion ?? "?"}`
+              : "not responding (the service may be stopped: `kiteport service restart`)",
+        },
+        {
+          name: "port 3773 (T3 Code)",
+          ok: true,
+          detail:
+            realT3 !== undefined
+              ? `a real T3 Code server is running ("${realT3.label ?? "?"}"); Kiteport uses ${config.port} and ${config.baseDir} so both coexist`
+              : "no T3 Code server detected; Kiteport runs independently on " + String(config.port),
+        },
+        {
+          name: "state database",
+          ok: true,
+          detail: `${runtime.store.getKv("default-environment-id") !== undefined ? "initialized" : "empty"} · ${runtime.store.listSessions().length} known session(s)`,
+        },
+      ];
+      const ok = checks.every((check) => check.ok);
+      if (flags.json) {
+        yield* Console.log(JSON.stringify({ ok, disclaimer: DISCLAIMER, checks }, null, 2));
+        return;
+      }
+      const lines = [
+        `Kiteport doctor  -  v${packageJson.version}`,
+        "",
+        ...checks.map((check) => `${check.ok ? "✓" : "✗"} ${check.name}: ${check.detail}`),
+        "",
+        DISCLAIMER,
+      ];
+      yield* Console.log(lines.join("\n"));
+    }),
+  ),
+);
+
+// up
+
+function spawnPair(baseDir: string): number {
+  const entry = process.argv[1];
+  const isScript =
+    entry !== undefined &&
+    (entry.endsWith(".ts") || entry.endsWith(".mjs") || entry.endsWith(".js"));
+  const args = isScript ? [entry!, "pair", "--base-dir", baseDir] : ["pair", "--base-dir", baseDir];
+  const result = NodeChildProcess.spawnSync(process.execPath, args, {
+    stdio: "inherit",
+    env: process.env,
+  });
+  return result.status ?? 1;
+}
+
+export const kiteportUpCommand = Command.make("up", {
+  ...projectLocationFlags,
+  environment: Flag.String("environment").pipe(
+    Flag.withDescription("Claude cloud environment id to use for new threads (skips the picker)."),
+    Flag.optional,
+  ),
+  port: Flag.Int("port").pipe(
+    Flag.withDescription("Port for the Kiteport environment (default 3774)."),
+    Flag.optional,
+  ),
+  connect: Flag.Boolean("connect").pipe(
+    Flag.withDescription("Also link this machine through T3 Connect. Off with --no-connect."),
+    Flag.optional,
+  ),
+  lan: Flag.Boolean("lan").pipe(
+    Flag.withDescription(
+      "Allow LAN connections with pairing codes. On by default; off with --no-lan.",
+    ),
+    Flag.optional,
+  ),
+  yes: Flag.Boolean("yes").pipe(
+    Flag.withDescription("Accept defaults without asking."),
+    Flag.withDefault(false),
+  ),
+  noBrowser: Flag.Boolean("no-browser").pipe(
+    Flag.withDescription("Never open a browser window during setup."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the background service, and print the pairing link, app link and QR code.",
+  ),
+  Command.withExamples([
+    { command: "npx kiteport up", description: "Interactive first-time setup." },
+    { command: "npx kiteport up --yes --lan", description: "Take defaults, allow LAN pairing." },
+    {
+      command: "npx kiteport up --environment env_123 --no-connect",
+      description: "Pick an environment, no T3 Connect.",
+    },
+  ]),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.up")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: true,
+      });
+      const baseDir = config.baseDir;
+      const runtime = getCloudRuntime(baseDir);
+
+      yield* Console.log(
+        `\nKiteport  -  every thread gets its own machine in the cloud.\n${DISCLAIMER}\n`,
+      );
+
+      // 1. Claude login
+      let cloud = runtime.client.accountStatus();
+      if (!cloud.authenticated) {
+        yield* Console.log("Step 1/4 · Claude login  -  no Claude Code CLI login found.");
+        if (flags.noBrowser) {
+          yield* Console.log(
+            "  Open https://claude.ai/code in a browser (or run `claude` to log in with the Claude Code CLI), then rerun `kiteport up`.",
+          );
+        } else {
+          const result = yield* openBrowserLogin(baseDir, false);
+          if (result.error !== undefined) yield* Console.log(`  ${result.error}`);
+          cloud = runtime.client.accountStatus();
+          if (!cloud.authenticated) {
+            yield* Console.log(
+              result.loginDetected
+                ? "  claude.ai login saved in the browser profile. Kiteport's API transport uses the Claude Code CLI login, so run `claude` once (or `claude auth login`) if threads fail with 401."
+                : "  Continuing without a detected login  -  run `kiteport login` any time.",
+            );
+          }
+        }
+      }
+      if (cloud.authenticated) {
+        yield* Console.log(
+          `Step 1/4 · Claude login  -  signed in${cloud.email !== undefined ? ` as ${cloud.email}` : ""}${cloud.plan !== undefined ? ` (Claude ${cloud.plan})` : ""} via ${cloud.source}.`,
+        );
+      }
+
+      // 2. Cloud environment picker
+      const environmentResult = yield* Effect.promise(async () => {
+        try {
+          const environments = await runtime.client.listEnvironments({ fresh: true });
+          return { ok: true as const, environments };
+        } catch (cause) {
+          return {
+            ok: false as const,
+            error: cause instanceof Error ? cause.message : String(cause),
+          };
+        }
+      });
+      let environmentId: string | undefined;
+      let environmentName: string | undefined;
+      if (environmentResult.ok) {
+        const active = environmentResult.environments.filter(
+          (environment) => !environment.archived,
+        );
+        if (Option.isSome(flags.environment)) {
+          const wanted = flags.environment.value;
+          const found = environmentResult.environments.find(
+            (environment) => environment.id === wanted,
+          );
+          if (found === undefined) {
+            return yield* fail(`Unknown Claude cloud environment: ${wanted}`);
+          }
+          environmentId = found.id;
+          environmentName = found.name;
+        } else if (active.length === 0) {
+          return yield* fail(
+            "No active Claude cloud environment found. Create one at https://claude.ai/code (or check that Claude Code cloud sessions are enabled for your account), then rerun `kiteport up`.",
+          );
+        } else if (active.length === 1 || flags.yes || !process.stdin.isTTY) {
+          environmentId = active[0]!.id;
+          environmentName = active[0]!.name;
+        } else {
+          yield* Console.log("Step 2/4 · Choose the Claude cloud environment for new threads:");
+          active.forEach((environment, index) => {
+            process.stdout.write(`  ${index + 1}. ${environment.name} (${environment.id})\n`);
+          });
+          const answer = yield* Effect.promise(() => promptLine(`Select 1-${active.length} [1]: `));
+          const index = answer.length === 0 ? 0 : Number(answer) - 1;
+          const chosen =
+            active[Number.isInteger(index) && index >= 0 && index < active.length ? index : 0]!;
+          environmentId = chosen.id;
+          environmentName = chosen.name;
+        }
+        runtime.store.setKv("default-environment-id", environmentId);
+      } else {
+        yield* Console.log(
+          `Step 2/4 · Cloud environments unavailable (${environmentResult.error}). You can pick one later with \`kiteport up --environment <id>\`.`,
+        );
+      }
+      if (environmentId !== undefined) {
+        yield* Console.log(
+          `Step 2/4 · Cloud environment  -  ${environmentName} (${environmentId}).`,
+        );
+      }
+
+      // 3. Port + service install (reuse T3's service installer for launchd/systemd)
+      if (Option.isSome(flags.port)) {
+        yield* CliService.writeServiceEnv(baseDir, {
+          KITEPORT_PORT: String(flags.port.value),
+        });
+      }
+      const connect = Option.getOrElse(flags.connect, () => false);
+      const lan = Option.getOrElse(flags.lan, () => true);
+      yield* Console.log(
+        `Step 3/4 · Installing the background service (port ${Option.getOrElse(flags.port, () => config.port)}, LAN ${lan ? "on" : "off"}, T3 Connect ${connect ? "on" : "off"})...`,
+      );
+      yield* runCloudCommand(
+        { baseDir: flags.baseDir },
+        setUp({
+          baseDir: flags.baseDir,
+          connect: Option.some(connect),
+          lan: Option.some(lan),
+          yes: true,
+          headless: flags.noBrowser,
+        }),
+        { quietLogs: true },
+      );
+
+      // 4. Pairing link + QR
+      yield* Console.log("\nStep 4/4 · Pair with the T3 Code app:\n");
+      const status = yield* Effect.sync(() => spawnPair(baseDir));
+      if (status !== 0) {
+        yield* Console.log(
+          "Could not mint a pairing code right now (the service may still be starting). Run `npx kiteport pair` in a few seconds.",
+        );
+      }
+      yield* Console.log(
+        `\nOpen the pairing link, or run \`npx kiteport pair\` any time.\nApp link form: ${buildPairingAppLink(`http://localhost:${Option.getOrElse(flags.port, () => config.port)}/`)}\n`,
+      );
+    }),
+  ),
+);
+
+// probe
+
+export const kiteportProbeCommand = Command.make("probe", {
+  ...projectLocationFlags,
+  environment: Flag.String("environment").pipe(
+    Flag.withDescription("Claude cloud environment id (defaults to the selected one)."),
+    Flag.optional,
+  ),
+  model: Flag.String("model").pipe(
+    Flag.withDescription("Model slug for the probe session (default claude-sonnet-5-5)."),
+    Flag.optional,
+  ),
+  prompt: Flag.String("prompt").pipe(
+    Flag.withDescription("Prompt sent to the cloud session."),
+    Flag.withDefault("Reply with exactly one word: pong"),
+  ),
+  keep: Flag.Boolean("keep").pipe(
+    Flag.withDescription("Keep the probe session active instead of archiving it."),
+    Flag.withDefault(false),
+  ),
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print the result as JSON."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Protocol smoke test: create one tiny Claude Code cloud session, stream its transcript to stdout, archive it and print request counts.",
+  ),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.probe")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: flags.json,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      const result = yield* Effect.tryPromise({
+        try: async () => {
+          const environmentId = Option.isSome(flags.environment)
+            ? flags.environment.value
+            : await runtime.resolveEnvironmentId();
+          const model = Option.getOrElse(flags.model, () => runtime.config.defaultModel);
+          const startedAt = Date.now();
+          const session = await runtime.client.createSession({
+            environmentId,
+            model,
+            title: "Kiteport probe",
+            tags: ["kiteport", "probe"],
+          });
+          if (!flags.json) {
+            process.stdout.write(
+              `created ${session.id}${session.sessionUrl !== undefined ? ` · ${session.sessionUrl}` : ""}\n`,
+            );
+          }
+          await runtime.client.sendUserMessage(session.id, flags.prompt);
+          const deadline = Date.now() + 90_000;
+          let cursor = 0;
+          let settled = false;
+          const transcript: Array<{
+            readonly seq: string;
+            readonly type: string;
+            readonly summary: string;
+          }> = [];
+          while (Date.now() < deadline && !settled) {
+            const page = await runtime.client.fetchEvents(session.id, cursor, { limit: 200 });
+            for (const event of page.events) {
+              const seq = Number(event.sequenceNum);
+              if (!Number.isFinite(seq) || seq <= cursor) continue;
+              cursor = seq;
+              runtime.store.ingestEvents(session.id, [event]);
+              const payload = event.payload as Record<string, unknown>;
+              const type = typeof payload.type === "string" ? payload.type : "unknown";
+              const subtype = typeof payload.subtype === "string" ? `/${payload.subtype}` : "";
+              const text = extractProbeText(payload);
+              transcript.push({
+                seq: String(seq),
+                type: type + subtype,
+                summary: text.slice(0, 400),
+              });
+              if (!flags.json) {
+                process.stdout.write(
+                  `  #${seq} ${type}${subtype}${text.length > 0 ? `  -  ${text.replaceAll("\n", " ").slice(0, 200)}` : ""}\n`,
+                );
+              }
+              if (type === "result") settled = true;
+            }
+            if (!settled) {
+              if (page.events.length === 0) {
+                // Poll every second while active: the probe is a single viewed thread.
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+              }
+            }
+          }
+          if (!flags.keep) {
+            await runtime.client.archiveSession(session.id).catch(() => undefined);
+          }
+          return {
+            sessionId: session.id,
+            sessionUrl: session.sessionUrl ?? null,
+            environmentId,
+            model,
+            settled,
+            archived: !flags.keep,
+            durationMs: Date.now() - startedAt,
+            transcript,
+            requests: runtime.client.stats(),
+          };
+        },
+        catch: (cause) => fail(cause instanceof Error ? cause.message : String(cause)),
+      });
+      if (flags.json) {
+        yield* Console.log(JSON.stringify(result, null, 2));
+      } else {
+        yield* Console.log(
+          `\n${result.settled ? "✓ turn settled" : "✗ no result event within 90s"} · ${result.durationMs}ms · ${result.requests.total} requests (${
+            Object.entries(result.requests.byLabel)
+              .map(([label, count]) => `${label}=${count}`)
+              .join(", ") || "none"
+          })${result.archived ? " · session archived" : ""}`,
+        );
+      }
+    }),
+  ),
+);
+
+function extractProbeText(payload: Record<string, unknown>): string {
+  const message = payload.message as Record<string, unknown> | undefined;
+  if (message === undefined || message === null) {
+    if (typeof payload.result === "string") return payload.result;
+    return "";
+  }
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: Array<string> = [];
+  for (const block of content) {
+    if (block !== null && typeof block === "object") {
+      const value = block as Record<string, unknown>;
+      if (value.type === "text" && typeof value.text === "string") parts.push(value.text);
+      if (value.type === "tool_use" && typeof value.name === "string")
+        parts.push(`[tool_use ${value.name}]`);
+      if (value.type === "tool_result" && typeof value.content === "string")
+        parts.push(`[tool_result ${value.content.slice(0, 120)}]`);
+    }
+  }
+  if (parts.length > 0) return parts.join(" ");
+  if (typeof payload.result === "string") return payload.result;
+  return "";
+}
+
+// cleanup
+
+export const kiteportCleanupCommand = Command.make("cleanup", {
+  ...projectLocationFlags,
+  dryRun: Flag.Boolean("dry-run").pipe(
+    Flag.withDescription("List the sessions that would be archived without archiving them."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Archive Claude Code cloud sessions created by Kiteport on this machine (probe and test sessions).",
+  ),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.cleanup")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: true,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      const stored = runtime.store.listSessions().filter((session) => !session.archived);
+      if (stored.length === 0) {
+        yield* Console.log("No Kiteport-created cloud sessions to archive.");
+        return;
+      }
+      const archived: Array<string> = [];
+      for (const session of stored) {
+        if (flags.dryRun) {
+          yield* Console.log(
+            `would archive ${session.sessionId}${session.title !== undefined ? `  -  ${session.title}` : ""}`,
+          );
+        } else {
+          const result = yield* Effect.promise(() =>
+            runtime.client
+              .archiveSession(session.sessionId)
+              .then(() => true)
+              .catch((cause: unknown) => {
+                process.stderr.write(
+                  `could not archive ${session.sessionId}: ${cause instanceof Error ? cause.message : String(cause)}\n`,
+                );
+                return false;
+              }),
+          );
+          if (result) archived.push(session.sessionId);
+        }
+      }
+      if (!flags.dryRun) {
+        yield* Console.log(`Archived ${archived.length} of ${stored.length} session(s).`);
+      }
+    }),
+  ),
+);
