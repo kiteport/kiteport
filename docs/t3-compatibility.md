@@ -27,8 +27,9 @@ thread path. Remaining census and E2E work is tracked in GitHub issues.
 ## Protocol-level E2E without the app
 
 Run the server from source against a scratch home **outside this git repo** (a home inside the repo
-logs `Threads without a project are off...`), then drive it with T3's own CLI (Node 26 runs the `.ts`
-entry directly; `vp i` must have been run once):
+logs `Threads without a project are off...` and disables no-project/scratch threads with
+`ScratchUnavailableError`), then drive it with T3's own CLI (Node 26 runs the `.ts` entry directly;
+`vp i` must have been run once):
 
 ```sh
 mkdir -p /tmp/kp-scratch/project && cd /tmp/kp-scratch/project && git init -q -b main && echo "# test" > README.md && git add . && git -c user.email=a@b.c -c user.name=t commit -qm init

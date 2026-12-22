@@ -21,7 +21,8 @@ as touched fails the check.
    (`contextKeyRenameRoots`); every other change to those files still needs the file in the touched
    list below. After a rebase, new upstream `"t3/..."` service tags are renamed the same way (`vp
    check` prints the expected `"kiteport/..."` key). Only `Context.Service` tags and the
-   `apps/server/src/cli/config.ts` default env names were renamed; `Context.Reference` tags and other
+   `apps/server/src/cli/config.ts` default env names were renamed; `Context.Reference` tags, some
+   service middleware tags (e.g. `RpcMiddleware.Service`, `GraphQLMiddleware.Service`) and other
    `T3CODE_*` reads (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`) remain upstream. The policy regex
    `contextKeyRenameLine` is broader than the prose: under the rename roots it accepts any changed
    line containing `"t3/`, `"kiteport/`, `T3CODE_` or `KITEPORT_`, so keep rename-only lines clean.
@@ -79,7 +80,7 @@ as touched fails the check.
 | `apps/server/src/environment/ServerEnvironmentMachine.ts`                                    | `KITEPORT_MACHINE_KIND` override env name                                                                                                                      |
 | `apps/server/src/provider/builtInDrivers.ts`                                                 | registers only `ClaudeCloudDriver`; keeps the upstream env union types                                                                                         |
 | `packages/shared/src/cliRelease.ts`                                                          | release repo `kiteport/kiteport`, `KITEPORT_RELEASE_BASE_URL`, archive name `kiteport-<version>-<platform>`, npm migration field `kiteport` (accepts `t3code`) |
-| `packages/shared/src/otelEnvironment.ts` (+ test)                                            | `KITEPORT_OTLP_*` env names                                                                                                                                    |
+| `packages/shared/src/otelEnvironment.ts`, `packages/shared/src/otelEnvironment.test.ts`      | `KITEPORT_OTLP_*` env names                                                                                                                                    |
 | `packages/shared/src/devHome.ts`                                                             | comment mentions `KITEPORT_HOME`                                                                                                                               |
 | `scripts/build-cli-archive.ts`                                                               | archive stem/executable name `kiteport`                                                                                                                        |
 | `scripts/smoke-cli-archive.ts`                                                               | executable name `kiteport`                                                                                                                                     |
