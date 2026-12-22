@@ -1,5 +1,10 @@
 # T3 Code docs
 
+> **Kiteport note:** `user/`, `operations/` and `internals/` are inherited upstream T3 Code docs and
+> still describe stock `t3` (port 3773, `~/.t3`, `T3CODE_*`). For Kiteport read the repo
+> [`README.md`](../README.md) and `architecture.md`, `operations.md`, `claude-cloud-protocol.md`,
+> `mobile-transport.md`, `t3-compatibility.md`, `upstream-sync.md`, `plan.md` and `decisions/`.
+
 ## Using T3 Code
 
 New to T3 Code? Start with the **[User Guide & Index](./user/README.md)** for how T3 Code works, prerequisites, expectations, and the complete directory of feature guides.

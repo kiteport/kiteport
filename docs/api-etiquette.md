@@ -67,6 +67,7 @@ Counting every request including heartbeats and retries:
 ## Request-count evidence from live probes
 
 `kiteport probe` (one tiny cloud session: create, one user message, stream to `result`, archive)
-recorded **14 requests** in 6.9 s: `environments.list=1, sessions.create=1, events.send=1,
-events.list=9, sessions.archive=1, sessions.get=1` (localhost, 2026-12-22, 2 s poll while running).
-A real T3 thread turn adds roughly the same minus the environment cache hit.
+recorded **12–14 requests** in ~7 s across live runs: one run made 14 requests in 6.9 s
+(`environments.list=1, sessions.create=1, events.send=1, events.list=9, sessions.archive=1,
+sessions.get=1`; localhost, 2026-12-22, 2 s poll while running) and the expanded iOS-header run made
+13 in ~7.5 s. A real T3 thread turn adds roughly the same minus the environment cache hit.

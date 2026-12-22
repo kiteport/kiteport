@@ -11,14 +11,14 @@ Kiteport is a T3 Code Environment built on upstream `v0.1.17`. The T3 wire proto
 Driven against the Kiteport server from source (`node apps/server/src/bin.ts serve --port 3774
 --base-dir <scratch>`) using T3's own CLI and HTTP endpoints:
 
-| Flow                                        | Client calls observed                                                                                                                       | Result                                                                                                                                               |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Environment discovery                       | `GET /.well-known/t3/environment`                                                                                                           | `label: "Kiteport"`, `serverVersion: "0.1.17-kiteport.0"`, `orchestrationProtocolVersion: 2`, `databaseMigration: 164`, upstream capability set      |
-| Add project                                 | CLI `project add` → HTTP orchestration project mutate                                                                                       | Project registered                                                                                                                                   |
-| New thread + first turn                     | CLI `thread start … --wait --json` (WS RPC: provider snapshot → open provider session → send turn → subscribe stream → wait for settlement) | `{"status":"completed","reply":"pong","error":null}`; provider `claudeAgent/claude-sonnet-5-5`                                                       |
-| Transcript read                             | CLI `thread show`                                                                                                                           | `[user] Reply with exactly one word: pong` / `[assistant] pong`, status `completed`                                                                  |
-| Second thread with worktree + GitHub source | `thread start --worktree main --branch kiteport/e2e-test`                                                                                   | Branch pushed, cloud session cloned `kiteport/kiteport`, Bash tool ran, `hello.txt` committed in the VM (push back failed without Claude GitHub App) |
-| Cloud session events ingested               | SQLite store                                                                                                                                | 19 events for turn 1; 35 events for turn 2 (env_manager_log, system init, assistant tool_use, user tool_result, result)                              |
+| Flow                                        | Client calls observed                                                                                      | Result                                                                                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment discovery                       | `GET /.well-known/t3/environment`                                                                          | `label: "Kiteport"`, `serverVersion: "0.1.17-kiteport.0"`, `orchestrationProtocolVersion: 2`, `databaseMigration: 164`, upstream capability set      |
+| Add project                                 | CLI `project add` → HTTP orchestration project mutate                                                      | Project registered                                                                                                                                   |
+| New thread + first turn                     | CLI `thread start … --wait --json` (HTTP `/mcp` MCP tools: `t3_thread_launch`, then `t3_thread_wait`/poll) | `{"status":"completed","reply":"pong","error":null}`; provider `claudeAgent/claude-sonnet-5-5`                                                       |
+| Transcript read                             | CLI `thread show`                                                                                          | `[user] Reply with exactly one word: pong` / `[assistant] pong`, status `completed`                                                                  |
+| Second thread with worktree + GitHub source | `thread start --worktree main --branch kiteport/e2e-test`                                                  | Branch pushed, cloud session cloned `kiteport/kiteport`, Bash tool ran, `hello.txt` committed in the VM (push back failed without Claude GitHub App) |
+| Cloud session events ingested               | SQLite store                                                                                               | 19 events for turn 1; 35 events for turn 2 (env_manager_log, system init, assistant tool_use, user tool_result, result)                              |
 
 The full RPC census with a WS logger against the real desktop app was not completed in this build
 session (the desktop app is not installed on the agent host); the CLI/E2E above exercises the core
@@ -74,8 +74,9 @@ environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
 
 ## Settings / persisted design
 
-- `KITEPORT_*` env vars only; inherited `T3CODE_*` values no longer affect defaults (renamed across
-  `apps/server/src`).
+- Documented config env vars are `KITEPORT_*`; the defaults in `apps/server/src/cli/config.ts` read
+  `KITEPORT_*` (some upstream feature flags, e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`, keep their
+  `T3CODE_*` names).
 - Provider config uses the upstream `ClaudeSettings` schema (existing settings stay valid).
 - Service unit names: `dev.kiteport.server` (launchd), `kiteport.service` (systemd), `Kiteport`
   task family (Windows), with `KITEPORT_HOME` and `KITEPORT_*` in `service.env`.

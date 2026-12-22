@@ -172,7 +172,8 @@ account/seat on <https://claude.ai/code>, then rerun `kiteport up`.
 connect a GitHub token with `/web-setup` on claude.ai/code.
 
 **The VM was reclaimed.** Cloud VMs pause when idle and can be reclaimed; unpushed files are lost.
-Kiteport mirrors the cloud branch into the local worktree after each turn where possible.
+Only commits the Claude GitHub App can push reach GitHub; fast-forwarding the local worktree from the
+cloud branch is planned, not wired yet.
 
 **429 / rate limited.** Kiteport backs off and honours `Retry-After`. Check `kiteport doctor` and
 `kiteport status --api-stats`; switch `KITEPORT_POLL_PROFILE=polite` if you changed it.

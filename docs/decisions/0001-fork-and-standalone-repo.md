@@ -20,7 +20,7 @@ behaviour by trial and error.
   `apps/server/src/kiteport`, launcher scripts, docs) plus a documented touched-upstream list.
   CI (`scripts/kiteport/check-upstream-diff.mjs`) fails when an upstream file outside the lists
   differs.
-- Renaming the server package to `kiteport` changes Effect `Context` deterministic keys
+- Renaming the server package to `kiteport` changes Effect `Context.Service` deterministic keys
   (`t3/...` → `kiteport/...`); those one-line renames across `apps/server/src` are allowed by the
   policy as `contextKeyRenameRoots`.
 
@@ -29,3 +29,5 @@ behaviour by trial and error.
 - Full T3 protocol compatibility on day one, including T3 Connect (public relay identifiers kept).
 - Upstream edits must be recorded in `docs/upstream-sync.md`; upstream `t3` hard-coded names in
   updater/build scripts are patched to Kiteport's release identity.
+- **Reopen trigger:** if the WS-RPC census shows normal Kiteport flows use only ≤ ~25–35 distinct
+  RPC methods/subscriptions (vs ~280 upstream), revisit building the environment from scratch.
