@@ -81,6 +81,16 @@ export function readCliOAuthCredentials(
     ".credentials.json",
   );
 
+  const envToken = env.KITEPORT_CLAUDE_ACCESS_TOKEN?.trim();
+  if (envToken !== undefined && envToken.length > 0) {
+    const orgUuid = env.KITEPORT_CLAUDE_ORG_UUID?.trim();
+    return {
+      accessToken: envToken,
+      ...(orgUuid !== undefined && orgUuid.length > 0 ? { organizationUuid: orgUuid } : {}),
+      source: "env",
+    };
+  }
+
   if (platform === "darwin" && !configDir) {
     try {
       const raw = (options.readKeychain ?? readKeychain)(KEYCHAIN_SERVICE);
@@ -171,15 +181,26 @@ export function isCredentialExpired(
 }
 
 /** Runtime auth state for the CLI OAuth provider; tolerant of a missing login. */
-export function readOAuthSession(nowMs = Date.now()): {
+export function readOAuthSession(
+  nowMs = Date.now(),
+  options: {
+    readonly platform?: NodeJS.Platform;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly homedir?: string;
+    readonly readKeychain?: (service: string) => string | undefined;
+  } = {},
+): {
   readonly credentials: CliOAuthCredentials | undefined;
   readonly account: ClaudeCliAccount;
   readonly expired: boolean;
   readonly organizationUuid: string | undefined;
 } {
-  const credentials = readCliOAuthCredentials();
-  const account = readClaudeCliAccount();
-  const organizationUuid = account.organizationUuid ?? credentials?.organizationUuid ?? undefined;
+  const credentials = readCliOAuthCredentials(options);
+  const account = readClaudeCliAccount(options);
+  const organizationUuid =
+    credentials?.source === "env"
+      ? (credentials.organizationUuid ?? account.organizationUuid ?? undefined)
+      : (account.organizationUuid ?? credentials?.organizationUuid ?? undefined);
   return {
     credentials,
     account,

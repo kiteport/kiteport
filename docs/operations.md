@@ -107,9 +107,26 @@ the T3 Code app as separate environments.
   semver (`0.1.17`) with its own version, so a Kiteport release on the same T3 base never shows a
   version-mismatch banner.
 - **Requires a published release**: until the first GitHub Release `v0.1.17-kiteport.0` exists,
-  `service install` cannot download the runtime. For source checkouts, a wrapper at
-  `~/.kiteport/runtime/versions/<version>/kiteport` (executable) plus `.install-complete` lets the
-  launcher run from source.
+  `service install` cannot download the runtime. To test a source checkout, pre-create the pinned
+  runtime under the base dir (default `~/.kiteport`; use a scratch `--base-dir` for tests):
+
+  ```sh
+  version=0.1.17-kiteport.0
+  dir="$HOME/.kiteport/runtime/versions/$version"
+  mkdir -p "$dir"
+  cat > "$dir/kiteport" <<EOF
+  #!/bin/sh
+  exec node /absolute/path/to/kiteport/apps/server/src/bin.ts "\$@"
+  EOF
+  chmod +x "$dir/kiteport"
+  printf '%s\n' "$version" > "$dir/.install-complete"
+  ```
+
+  `service install`/`up` treats the runtime as installed only when that executable exists and
+  `.install-complete` contains exactly `<version>`; it then runs the service preflight
+  (`kiteport __service-preflight --database-path … --launcher-protocol …`) through the wrapper and
+  requires `{"status":"ready",…}` JSON. The wrapper must therefore forward all arguments to the
+  server CLI (Node 26 runs `apps/server/src/bin.ts` directly).
 
 ## GitHub Actions: Kiteport workflows, secrets and variables
 

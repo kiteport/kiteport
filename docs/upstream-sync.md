@@ -16,12 +16,13 @@ as touched fails the check.
 2. **Touched upstream files** are kept to a documented list. Each has a small, marked patch.
 3. **New code lives in new files/packages** so upstream edits stay minimal.
 4. When the server package name (`apps/server/package.json`: `t3` → `kiteport`) changes, Effect
-   `Context` deterministic keys must follow (`"t3/..."` → `"kiteport/..."`). That one-line rename is
-   allowed across `apps/server/src/**` and `apps/server/testkit/**` by the policy
+   `Context.Service` deterministic keys must follow (`"t3/..."` → `"kiteport/..."`). That one-line
+   rename is allowed across `apps/server/src/**` and `apps/server/testkit/**` by the policy
    (`contextKeyRenameRoots`); every other change to those files still needs the file in the touched
-   list below. After a rebase, new upstream `"t3/..."` tags are renamed the same way (`vp check`
-   prints the expected `"kiteport/..."` key). The same rename sweep covered the `T3CODE_*` →
-   `KITEPORT_*` env vars.
+   list below. After a rebase, new upstream `"t3/..."` service tags are renamed the same way (`vp
+   check` prints the expected `"kiteport/..."` key). Only `Context.Service` tags and the
+   `apps/server/src/cli/config.ts` default env names were renamed; `Context.Reference` tags and other
+   `T3CODE_*` reads (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`) remain upstream.
 5. **Add any newly touched upstream file to `docs/upstream-sync.md` and
    `scripts/kiteport/upstream-policy.json` in the same change**, or Kiteport CI's diff check fails.
 6. `apps/server/src/provider/builtInDrivers.ts` keeps the upstream driver env-type union even though
@@ -34,20 +35,20 @@ as touched fails the check.
 
 ## Owned files (ours; rebase keeps ours)
 
-| Path                               | Purpose                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------------------- |
-| `README.md`                        | Kiteport product README                                                         |
-| `AGENTS.md`, `CLAUDE.md`           | Kiteport agent rules (`CLAUDE.md` is `@AGENTS.md`); replaces upstream AGENTS.md |
-| `LICENSE`                          | GPL-3.0 (Kiteport)                                                              |
-| `LICENSE-t3code`                   | Upstream T3 Code MIT notice                                                     |
-| `SECURITY.md`                      | Kiteport security policy (`security@kiteport.dev`)                              |
-| `docs/**`                          | Kiteport documentation, decisions, research, fixtures                           |
-| `packages/claude-cloud/**`         | Claude Cloud protocol client, gateway, transport profiles, store                |
-| `apps/server/src/kiteport/**`      | Driver, query runner, runtime, browser login, CLI commands                      |
-| `scripts/kiteport/**`              | CI helpers: upstream diff check, compat probe, agent prompt, policy             |
-| `scripts/kiteport-launcher/**`     | npm launcher source and staging script                                          |
-| `.github/workflows/kiteport-*.yml` | CI, release, compatibility sentinel workflows                                   |
-| `.gitignore`                       | adds `tmp/`                                                                     |
+| Path                               | Purpose                                                                                                                                            |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`                        | Kiteport product README                                                                                                                            |
+| `AGENTS.md`, `CLAUDE.md`           | Kiteport agent rules (`CLAUDE.md` is `@AGENTS.md`); replaces upstream AGENTS.md                                                                    |
+| `LICENSE`                          | GPL-3.0 (Kiteport)                                                                                                                                 |
+| `LICENSE-t3code`                   | Upstream T3 Code MIT notice                                                                                                                        |
+| `SECURITY.md`                      | Kiteport security policy (`security@kiteport.dev`)                                                                                                 |
+| `docs/**`                          | Kiteport docs, decisions, research, fixtures; inherited `docs/user/*`, `docs/operations/*`, `docs/internals/*` still describe stock `t3`/port 3773 |
+| `packages/claude-cloud/**`         | Claude Cloud protocol client, gateway, transport profiles, store                                                                                   |
+| `apps/server/src/kiteport/**`      | Driver, query runner, runtime, browser login, CLI commands                                                                                         |
+| `scripts/kiteport/**`              | CI helpers: upstream diff check, compat probe, agent prompt, policy                                                                                |
+| `scripts/kiteport-launcher/**`     | npm launcher source and staging script                                                                                                             |
+| `.github/workflows/kiteport-*.yml` | CI, release, compatibility sentinel workflows                                                                                                      |
+| `.gitignore`                       | adds `tmp/`                                                                                                                                        |
 
 ## Touched upstream files (allowed; keep each patch minimal)
 
@@ -63,7 +64,7 @@ as touched fails the check.
 | `apps/server/src/cli/service.ts`                                                             | `KITEPORT_*` + `kiteport@version` output wording                                                                                                               |
 | `apps/server/src/cli/update.ts`                                                              | Kiteport repo/binary/shim names and copy                                                                                                                       |
 | `apps/server/src/cli/invocation.ts`                                                          | launcher detection for the `kiteport` npm package/binary                                                                                                       |
-| `apps/server/src/cli/browser.ts`, `cli/uninstall.ts`                                         | `KITEPORT_*` wording/env                                                                                                                                       |
+| `apps/server/src/cli/browser.ts`, `apps/server/src/cli/uninstall.ts`                         | `KITEPORT_*` wording/env                                                                                                                                       |
 | `apps/server/src/bin.ts`                                                                     | process title `kiteport`                                                                                                                                       |
 | `apps/server/src/binCli.ts`                                                                  | command name `kiteport`; adds `/up/login/logout/status/doctor/probe/cleanup` from Kiteport; removes upstream `up/status/doctor` entries from the tree          |
 | `apps/server/src/cliVersion.ts`                                                              | `kiteport v…` + unofficial disclaimer                                                                                                                          |
@@ -80,8 +81,8 @@ as touched fails the check.
 | `packages/shared/src/devHome.ts`                                                             | comment mentions `KITEPORT_HOME`                                                                                                                               |
 | `scripts/build-cli-archive.ts`                                                               | archive stem/executable name `kiteport`                                                                                                                        |
 | `scripts/smoke-cli-archive.ts`                                                               | executable name `kiteport`                                                                                                                                     |
-| `apps/server/src/cli/up.test.ts`, `cli/uninstall.test.ts`                                    | follow the renamed env vars/service strings                                                                                                                    |
-| `apps/server/src/cli/**` (context keys only), `apps/server/src/**`, `apps/server/testkit/**` | Effect Context key rename `t3/...` → `kiteport/...` (allowed by policy; no other change)                                                                       |
+| `apps/server/src/cli/up.test.ts`, `apps/server/src/cli/uninstall.test.ts`                    | follow the renamed env vars/service strings                                                                                                                    |
+| `apps/server/src/cli/**` (context keys only), `apps/server/src/**`, `apps/server/testkit/**` | Effect `Context.Service` key rename `t3/...` → `kiteport/...` (allowed by policy; no other change)                                                             |
 | `knip.jsonc`                                                                                 | knip ignore entries for driver packages no longer registered, `packages/claude-cloud` entry                                                                    |
 | `pnpm-lock.yaml`                                                                             | workspace dependency `@kiteport/claude-cloud`                                                                                                                  |
 

@@ -112,8 +112,9 @@ HTTP client would need the app's App Attest flow or should fall back to `web`/`c
   `anthropic-version` and the account's OAuth bearer. Headers from different profiles are never
   mixed, and every request for a thread uses the same profile and device id.
 - The `ios` profile now sends the decoded identity headers above. Verified live (2026-12-22) with
-  the expanded header set: `kiteport probe` completed a cloud turn in ~7.5 s with 13 requests and
-  the session list/origin behaves as an iOS-client session.
+  the expanded header set: `kiteport probe` completed a cloud turn in ~7.5 s with 13 requests
+  (12–14 across runs depending on poll timing), and the session list/origin behaves as an
+  iOS-client session.
 - **Remaining caveats (honest)**:
   - The bearer token comes from the Claude Code CLI OAuth login; the real app uses a `sessionKey`
     cookie / app OAuth credentials. An inspector correlating token origin with client headers could
