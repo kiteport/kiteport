@@ -504,6 +504,20 @@ export class ClaudeCloudClient {
     this.store?.close();
   }
 
+  /** Hold every new API request at the gateway pause gate until resume(). */
+  pause(): void {
+    this.gateway.pause();
+  }
+
+  /** Release requests waiting at the gateway pause gate. */
+  resume(): void {
+    this.gateway.resume();
+  }
+
+  get isPaused(): boolean {
+    return this.gateway.isPaused;
+  }
+
   private sessionOptions(): OAuthSessionOptions {
     return { ...this.oauthOptions, homeDir: this.homeDir };
   }

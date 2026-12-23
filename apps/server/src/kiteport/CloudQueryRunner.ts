@@ -48,6 +48,8 @@ interface OpenState {
   apiCursor: number;
   wake: (() => void) | undefined;
   fiber: Fiber.Fiber<void, never> | undefined;
+  readonly pollAbort: AbortController;
+  unsubscribeCoordinator: (() => void) | undefined;
   streamAbort: AbortController | undefined;
   readonly abortControllers: Map<string, AbortController>;
   readonly pendingControlRequests: Map<string, PendingControlRequest>;
@@ -497,6 +499,9 @@ export function makeCloudQueryRunner(
         apiCursor: highestStored,
         wake: undefined,
         fiber: undefined,
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- plain async fetchEvents takes an AbortSignal that outlives one Effect step
+        pollAbort: new AbortController(),
+        unsubscribeCoordinator: undefined,
         streamAbort: undefined,
         abortControllers: new Map(),
         pendingControlRequests: new Map(),
@@ -533,6 +538,18 @@ export function makeCloudQueryRunner(
           state.pendingControlRequests.delete(requestId);
         }
       };
+      const coordinator = runtime.coordinator;
+      let coordinatorPaused = coordinator.paused;
+      state.unsubscribeCoordinator = coordinator.subscribe((next) => {
+        if (next.paused !== coordinatorPaused) {
+          coordinatorPaused = next.paused;
+          if (next.paused) {
+            state.streamAbort?.abort();
+            state.streamAbort = undefined;
+          }
+          wakePoller(state);
+        }
+      });
 
       // Apply the requested model controls to a freshly created session before the first prompt.
       if (resolved.created) {
@@ -644,7 +661,10 @@ export function makeCloudQueryRunner(
       const pollOnce = async (): Promise<void> => {
         for (let page = 0; page < 8; page++) {
           const cursor = store.getCursor(state.cloudSessionId);
-          const fetched = await client.fetchEvents(state.cloudSessionId, cursor, { limit: 200 });
+          const fetched = await client.fetchEvents(state.cloudSessionId, cursor, {
+            limit: 200,
+            signal: state.pollAbort.signal,
+          });
           if (fetched.events.length === 0) return;
           await ingestAndEmit(fetched.events);
           const advanced = store.getCursor(state.cloudSessionId) > cursor;
@@ -670,9 +690,30 @@ export function makeCloudQueryRunner(
         }
       };
 
+      const waitWhilePaused = Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            if (!coordinator.paused || state.closed) {
+              resolve();
+              return;
+            }
+            state.wake = resolve;
+            // Re-check after registering the wake hook so a transition cannot be missed.
+            if (!coordinator.paused || state.closed) {
+              state.wake = undefined;
+              resolve();
+            }
+          }),
+      ).pipe(Effect.ignore);
+
       const eventLoop = Effect.gen(function* () {
         let retryDelayMs = streamRetryBaseMs;
         while (!state.closed) {
+          if (coordinator.paused) {
+            yield* waitWhilePaused;
+            state.wake = undefined;
+            continue;
+          }
           const streamOk = yield* Effect.isSuccess(
             Effect.tryPromise({
               try: streamOnce,
@@ -687,11 +728,17 @@ export function makeCloudQueryRunner(
           // The stream is unavailable or ended: fall back to adaptive polling, then retry it.
           let remainingMs = remainingWait;
           while (!state.closed && remainingMs > 0) {
+            if (coordinator.paused) {
+              yield* waitWhilePaused;
+              state.wake = undefined;
+              continue;
+            }
             yield* Effect.tryPromise({
               try: pollOnce,
               catch: (cause) => runnerError("poll", cause),
             }).pipe(Effect.ignore);
             if (state.closed) break;
+            if (coordinator.paused) continue;
             const baseInterval = client.pollIntervalMs({
               workerStatus: state.workerStatus,
               idleSettled: state.settled,
@@ -707,7 +754,7 @@ export function makeCloudQueryRunner(
             );
             yield* Effect.race(Effect.sleep(waitMs), wakeSignal).pipe(Effect.ignore);
             state.wake = undefined;
-            remainingMs -= waitMs;
+            if (!coordinator.paused) remainingMs -= waitMs;
           }
         }
       });
@@ -893,6 +940,9 @@ export function makeCloudQueryRunner(
         close: Effect.gen(function* () {
           if (state.closed) return;
           state.closed = true;
+          state.unsubscribeCoordinator?.();
+          state.unsubscribeCoordinator = undefined;
+          state.pollAbort.abort();
           state.streamAbort?.abort();
           state.streamAbort = undefined;
           for (const controller of state.abortControllers.values()) controller.abort();
