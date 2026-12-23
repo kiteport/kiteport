@@ -2,22 +2,46 @@
 
 Everything here is **undocumented and private**. Facts were verified live against
 `api.anthropic.com` on 2026-12-22 with a Claude Code CLI OAuth login (scope
-`user:sessions:claude_code`) and the iOS mobile-client header profile. Shapes are captured as
-sanitized fixtures in `packages/claude-cloud/test/fixtures/` and checked by
-`scripts/kiteport/compat-probe.mjs`.
+`user:sessions:claude_code`) and the iOS mobile-client header profile. The browser-login OAuth
+exchange uses the Claude Code CLI client/endpoints; its authorize redirect was exercised in a real
+Playwright browser and the token endpoint's payload/error shape verified, with a redacted fixture
+in `packages/claude-cloud/test/fixtures/oauth-browser-exchange.json`. Shapes are captured as sanitized fixtures in
+`packages/claude-cloud/test/fixtures/` and checked by `scripts/kiteport/compat-probe.mjs`.
 
 ## Auth
 
-- **CLI OAuth (works today, default transport auth)**: macOS keychain item
-  `Claude Code-credentials` → JSON `claudeAiOauth.{accessToken, refreshToken, expiresAt, scopes,
-  subscriptionType, organizationUuid,…}`; elsewhere `~/.claude/.credentials.json`. The org UUID and
-  account e-mail/plan come from `~/.claude.json` → `oauthAccount`.
-- Optional CI override: `KITEPORT_CLAUDE_ACCESS_TOKEN` (+ `KITEPORT_CLAUDE_ORG_UUID`), never logged.
-- **Browser login**: claude.ai/code is Cloudflare-protected (403 to curl). `kiteport login` opens
-  claude.ai/code in a persistent Playwright profile (`~/.kiteport/browser`). Today the API transport
-  authenticates with the CLI OAuth bearer; the browser profile stores the claude.ai login for the
-  login flow/fallback. `sessionKey` cookie endpoints (website API) are behind Cloudflare and not
-  used by the default client.
+- **Precedence:** `KITEPORT_CLAUDE_ACCESS_TOKEN` (+ optional `KITEPORT_CLAUDE_ORG_UUID`) env
+  override → valid Claude Code CLI OAuth login → valid browser-derived OAuth login
+  (`~/.kiteport/oauth.json`) → expired entries (CLI before browser). Tokens are never logged.
+- **CLI OAuth**: macOS keychain item `Claude Code-credentials` → JSON
+  `claudeAiOauth.{accessToken, refreshToken, expiresAt, scopes, subscriptionType,
+  organizationUuid,…}`; elsewhere `~/.claude/.credentials.json`. The org UUID and account
+  e-mail/plan come from `~/.claude.json` → `oauthAccount`. Kiteport only reads this grant (the CLI
+  owns its rotating refresh token).
+- **Browser login (works without the CLI)**: claude.ai/code is Cloudflare-protected (403 to curl).
+  `kiteport login` opens claude.ai/code in a persistent Playwright profile (`~/.kiteport/browser`)
+  and detects the `sessionKey` cookie. The same browser context then completes the Claude Code
+  OAuth authorization-code + PKCE flow:
+  - authorize: `GET https://claude.ai/oauth/authorize` (`code=true`,
+    `client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e`, `response_type=code`,
+    `scope=user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload`,
+    `redirect_uri=http://127.0.0.1:<ephemeral>/callback`, S256 PKCE + state). The CLI's current
+    `https://claude.com/cai/oauth/authorize` redirects here. If claude.ai shows a consent screen,
+    Kiteport clicks Authorize (the user can also click it).
+  - token exchange: JSON `POST https://platform.claude.com/v1/oauth/token`
+    (`grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`, `code_verifier`, `state`)
+    with `anthropic-beta: oauth-2025-04-20` and a normal SDK-like user agent (a bare curl UA can
+    get 429). Response: `access_token`, `refresh_token`, `expires_in`, `scope`, `account`,
+    `organization`.
+  - profile: `GET https://api.anthropic.com/api/oauth/profile` (Bearer + `oauth-2025-04-20`) gives
+    e-mail, org name and plan (`account.has_claude_max|pro`, `organization.organization_type`).
+  - storage: `~/.kiteport/oauth.json` (0600) in a CLI-like `claudeAiOauth` / `account` shape.
+    Kiteport refreshes this grant itself on use:
+    `POST https://platform.claude.com/v1/oauth/token` with `grant_type=refresh_token`,
+    `refresh_token`, `client_id`, optional `scope`; refresh tokens rotate, so the new file is saved.
+  - `sessionKey` cookie endpoints on `claude.ai/api` (organizations, usage) reject OAuth bearers
+    and sit behind Cloudflare; Kiteport uses them only inside the Playwright browser context if
+    needed, not for default API traffic. Fixture: `test/fixtures/oauth-browser-exchange.json`.
 - A setup token (`sk-ant-oat01-…`) is insufficient (`oauth_scope_insufficient`).
 
 ## Transport profiles (`packages/claude-cloud/src/transport.ts`)
@@ -166,15 +190,17 @@ frames still reference the original launch call.
   verified live. iOS header values for Capabilities/Content-Width/Analytics/Request-Reason/
   hour-cycle/`X-Client-Request-Id` were not decoded and are omitted from requests.
 - The iOS app authenticates with a claude.ai `sessionKey` cookie / device-bound session proof;
-  Kiteport sends the CLI OAuth bearer instead. A pure browser-login token exchange remains open.
+  Kiteport exchanges a logged-in browser profile for a Claude Code OAuth bearer instead. It does not
+  replay the app's `sessionKey`/device-bound proof directly.
 - `events/stream` live frames (not just keepalive/`session_update`) have not been replayed through
   the client yet; polling is the reliable baseline (the iOS app itself uses `/events/stream`).
 - App Attest / trusted-device enrollment is not implemented; live probes succeeded without it, but
   organizations that require trusted devices would need the app's attestation flow.
 - Whether the cloud worker accepts `apply_flag_settings` for effort on older cloud containers;
   accepted into the log, effect should be verified by model/effort output.
-- Web login alone (without the CLI OAuth login) does not yet issue API bearer tokens; the browser
-  profile is a login/fallback profile today.
+- Browser login alone now works: `kiteport login` saves a browser-derived OAuth grant in
+  `~/.kiteport/oauth.json`; the live browser consent screen's exact button text is handled by
+  clicking `/authorize|allow access|approve/i` and can fall back to a user click.
 - Direct `mcp_call` control requests are refused at the events endpoint for the cloud-provided MCP
   servers (`claude-artifacts`, `claude-code-remote`) with `direct_execution_not_accepted`; only
   model-turn MCP tool calls and `mcp_status` work today. `mcp_read_resource` / `mcp_authenticate` /
