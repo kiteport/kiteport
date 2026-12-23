@@ -45,6 +45,8 @@
         "e2e.config.ts",
         // Agent worktree claims are run directly from AGENTS.md, never imported.
         "kiteport/claim.mjs",
+        // Run by hand after editing the brand SVGs.
+        "kiteport/export-brand-assets.mjs",
         // Compatibility sentinel helpers are run by the T3 Code scheduled task prompt.
         "kiteport/compat-probe.mjs",
         "kiteport/upstream-status.mjs",
