@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Reports the newest stable upstream T3 Code release tag. Writes it to /tmp/kiteport-upstream-newer
-// when it is newer than the pinned base tag, so the workflow can open a rebase PR.
-// oxlint-disable t3code/namespace-node-imports -- CI helper script
+// Reports the newest stable upstream T3 Code release tag. With --tag-only, prints just the newer
+// stable tag (empty when none) for the T3 Code compatibility sentinel.
+// oxlint-disable t3code/namespace-node-imports -- standalone helper script
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,10 @@ const policy = JSON.parse(
 );
 const base = policy.baseTag;
 const baseVersion = base.replace(/^v/, "");
+const tagOnly = process.argv.includes("--tag-only");
+const log = (...args) => {
+  if (!tagOnly) console.log(...args);
+};
 
 const headers = {
   accept: "application/vnd.github+json",
@@ -42,17 +46,11 @@ const stable = releases
   .filter((version) => version !== undefined);
 const newest = stable.sort(compare).at(-1);
 
-console.log(`Pinned upstream base: ${base}`);
-console.log(
-  `Newest stable upstream release: ${newest === undefined ? "none found" : `v${newest}`}`,
-);
-try {
-  fs.rmSync("/tmp/kiteport-upstream-newer", { force: true });
-} catch {}
+log(`Pinned upstream base: ${base}`);
+log(`Newest stable upstream release: ${newest === undefined ? "none found" : `v${newest}`}`);
 if (newest !== undefined && compare(newest, baseVersion) > 0) {
-  fs.writeFileSync("/tmp/kiteport-upstream-newer", `v${newest}\n`);
-  console.log(`Newer stable upstream tag available: v${newest}`);
-  if (process.argv.includes("--print-newer")) process.stdout.write(`v${newest}`);
-} else if (process.argv.includes("--print-newer")) {
+  log(`Newer stable upstream tag available: v${newest}`);
+  if (tagOnly) process.stdout.write(`v${newest}`);
+} else if (tagOnly) {
   process.stdout.write("");
 }

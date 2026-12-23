@@ -107,6 +107,7 @@ describe("golden fixtures (shape drift detection)", () => {
       configType: "anthropic_cloud",
       networking: "unrestricted",
     });
+    expect(environment.raw.id).toBe("env_1");
   });
 
   it("ingests the sanitized live event log and reproduces the turn", () => {

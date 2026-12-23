@@ -47,11 +47,11 @@ and [decisions/](./decisions/).
 - [x] `kiteport up` (login check, environment picker, service install, waits for server, prints pairing URL + app link + QR) — verified against a scratch home with a source-wrapper runtime.
 - [x] `kiteport pair/login/logout/status/doctor/probe/cleanup` + upstream `serve/service/update/uninstall/connect`.
 - [x] Service identity: `dev.kiteport.server` (launchd verified), `kiteport.service`, `Kiteport` task.
-- [x] GitHub Actions: CI (upstream diff policy + tests), release (5 platform archives, SHA256SUMS, release, npm trusted publishing), compatibility sentinel.
+- [x] GitHub Actions: CI (upstream diff policy + tests), release (5 platform archives, SHA256SUMS, release, npm trusted publishing).
 - [x] Launcher source + staging script; upstream pinned-runtime/update code rebranded to `kiteport`.
 - [x] Final README with disclaimer, quickstart, commands, compatibility matrix, coexistence, config, FAQ.
 
 ### Phase 5 — Compatibility sentinel + docs
 
-- [x] Daily workflow: upstream stable-tag watcher (+ rebase PR / conflict issue / compat agent step) and Claude probe (+ mobile version check).
+- [x] Daily T3 Code scheduled task: upstream stable-tag watcher (+ rebase PR / conflict issue / compat agent step) and Claude probe (+ mobile app RE).
 - [x] Docs: architecture, claude-cloud-protocol, t3-compatibility, api-etiquette, mobile-transport, upstream-sync, operations, decisions, DATA.

@@ -18,7 +18,7 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 - Keep the Claude API polite: every request goes through `ClaudeCloudGateway`; respect the budgets and `polite` poll profile in `docs/api-etiquette.md`.
 - **Clean-room:** the repo and its entire git history hold only our code, notes, redacted API fixtures and derived facts — never IPA/APK binaries, decompiler dumps, extracted bundles, large string extracts, raw HARs or third-party images. Study artifacts go to gitignored `tmp/` or NAS `data/kiteport/mobile-apps/` (see `docs/clean-room-audit.md`, `docs/DATA.md`). Audit history before pushing; if an artifact slips in, strip it, rewrite history and force-push with lease.
 - Never log or commit tokens, cookies, pairing codes or browser-profile contents. Credentials live in the OS keychain and `~/.kiteport` (see `docs/operations.md`).
-- Compatibility agents run `deepseek-v4.1-flash-1214-uncensored` or a newer DeepSeek checkpoint at high effort (`KITEPORT_COMPAT_MODEL` / `KITEPORT_COMPAT_VARIANT` override); never write just "DeepSeek V4.1 Flash".
+- Compatibility agents run `deepseek-v4.1-flash-1214-uncensored` or a newer DeepSeek checkpoint at high effort (T3 Code scheduled task model/variant); never write just "DeepSeek V4.1 Flash".
 - Keep upstream diffs small: Kiteport code lives in owned files; any upstream file you touch must be added to `docs/upstream-sync.md` and `scripts/kiteport/upstream-policy.json` in the same change.
 - `apps/server/package.json` name `kiteport` sets Effect Context key namespaces (`"kiteport/..."`, not `"t3/..."`); upstream `t3/...` keys arriving in a rebase must be renamed (rename-only lines are allowed by policy).
 - Conventional commit titles (`feat(ios): ...`). Do not edit `docs/research/*` historical artifacts except to add marked amendments.
@@ -30,7 +30,7 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 - Before changing the server driver, query runner, thread lifecycle or upstream files: read `docs/architecture.md`, `docs/t3-compatibility.md`, `docs/upstream-sync.md`, `docs/decisions/0001-fork-and-standalone-repo.md`, `docs/decisions/0003-create-session-and-adapter.md`.
 - Before working on mobile app facts, emulation headers or study artifacts: read `docs/mobile-transport.md`, `docs/clean-room-audit.md`, `docs/DATA.md`, `docs/decisions/2026-12-22-ios-client-header-profile.md`.
 - Before release, service, update or GitHub Actions work: read `docs/operations.md`, `docs/decisions/0006-packaging-updates-and-identity.md`.
-- Before touching the compatibility sentinel: read `.github/workflows/kiteport-compat.yml`, `scripts/kiteport/compat-agent-prompt.md`, `scripts/kiteport/compat-probe.mjs`.
+- Before touching the compatibility sentinel: read `docs/operations.md` ("T3 Code compatibility sentinel"), `scripts/kiteport/compat-agent-prompt.md`, `scripts/kiteport/compat-probe.mjs`, `scripts/kiteport/upstream-status.mjs`.
 
 ## Working in parallel
 

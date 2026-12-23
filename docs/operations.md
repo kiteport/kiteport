@@ -140,26 +140,59 @@ therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
-client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR),
+client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR) and
 `kiteport-release.yml` (tag `v*`: 5 platform archives, SHA256SUMS, GitHub Release, npm publish via
-trusted publishing) and `kiteport-compat.yml` (daily 05:17 UTC + manual: upstream watcher and
-Claude/mobile probe). The CI protocol E2E step is `node scripts/kiteport/e2e.ts`; it skips clearly
-when no Claude credentials are configured. Inherited upstream T3 workflows remain in
+trusted publishing). The CI protocol E2E step is `node scripts/kiteport/e2e.ts`; it skips clearly
+when no Claude credentials are configured. The daily compatibility sentinel is not a GitHub Actions
+workflow; it runs in T3 Code (see below). Inherited upstream T3 workflows remain in
 `.github/workflows/` for reference but are neutralised to manual `workflow_dispatch` only: upstream
 jobs target Blacksmith runners, `t3` package filters and upstream secrets, so they would queue or
 fail on this repo.
 
-| Kind     | Name                           | Used by                                                                            | Notes                                                                                                                  |
-| -------- | ------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Secret   | `OPENCODE_API_KEY`             | `kiteport-compat.yml` agent step                                                   | Step is skipped when unset. Model/variant come from the vars below.                                                    |
-| Secret   | `KITEPORT_CLAUDE_ACCESS_TOKEN` | `kiteport-ci.yml` protocol E2E + `kiteport-compat.yml` Claude probe + mobile check | Claude OAuth bearer for CI; optional env override read by `packages/claude-cloud/src/oauth.ts`. Steps skip when unset. |
-| Secret   | `KITEPORT_CLAUDE_ORG_UUID`     | same                                                                               | Organization UUID paired with the token.                                                                               |
-| Variable | `KITEPORT_COMPAT_MODEL`        | compat agent                                                                       | Default `xiurouter/deepseek-v4.1-flash-1214-uncensored`; set to a newer `deepseek-*` checkpoint when available.        |
-| Variable | `KITEPORT_COMPAT_VARIANT`      | compat agent                                                                       | Default `high`.                                                                                                        |
-| Variable | `KITEPORT_IOS_IPA_URL`         | compat mobile check                                                                | Optional override; default is `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (probe code).    |
+| Kind   | Name                           | Used by                    | Notes                                                                                                                  |
+| ------ | ------------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Secret | `KITEPORT_CLAUDE_ACCESS_TOKEN` | `kiteport-ci.yml` E2E step | Claude OAuth bearer for CI; optional env override read by `packages/claude-cloud/src/oauth.ts`. Step skips when unset. |
+| Secret | `KITEPORT_CLAUDE_ORG_UUID`     | same                       | Organization UUID paired with the token.                                                                               |
 
-The Claude probe writes refreshed iOS/Android artifacts to the runner temp dir and uploads them as the
-`kiteport-mobile-artifacts` workflow artifact; it never commits app binaries. See `docs/DATA.md`.
+## T3 Code compatibility sentinel (local scheduled task)
+
+The daily sentinel runs as one **T3 Code scheduled task** on the always-on Mac, not as a scheduled
+GitHub Actions workflow. It has two tracks, both defined in
+[`scripts/kiteport/compat-agent-prompt.md`](../scripts/kiteport/compat-agent-prompt.md):
+
+1. **Upstream T3 Code check**: finds the newest stable `pingdotgg/t3code` release tag; if it is newer
+   than `scripts/kiteport/upstream-policy.json`'s `baseTag`, rebases Kiteport onto it, updates the
+   policy/docs/touched files, runs checks, and opens a PR (or an issue on conflict). Nightlies are
+   never promoted and the rebase PR is never merged automatically.
+2. **Claude Cloud probe + mobile app RE**: runs one tiny Claude Cloud session through Kiteport's
+   client and archives it, checks AI drift against the golden fixtures, compares App Store / Google
+   Play app versions with the fixtures, downloads the latest IPA/APK outside git, reverse-engineers
+   changed binaries, updates fixtures/transport/docs, runs tests, and opens a PR for changes.
+
+The task lives in T3 Code's own state on this Mac. The repo records everything needed to recreate it:
+
+| Setting        | Value                                                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Title          | `Kiteport compatibility sentinel`                                                                                                      |
+| Project        | `kiteport` (`~/kiteport`)                                                                                                              |
+| Schedule       | Daily at `06:17` local time (T3 server time zone; fixed-time slot)                                                                     |
+| Destination    | New thread each run (new worktree from `origin/main`)                                                                                  |
+| Model          | `xiurouter/deepseek-v4.1-flash-1214-uncensored` (high effort or newer DeepSeek)                                                        |
+| Runtime mode   | `full-access`                                                                                                                          |
+| Task prompt    | "You are the Kiteport compatibility sentinel. In this worktree, read and follow `scripts/kiteport/compat-agent-prompt.md` end to end." |
+| Credentials    | Local Claude Code login (keychain / `~/.kiteport/oauth.json`) and local `gh` auth                                                      |
+| Reports        | `~/kiteport/tmp/sentinel/<YYYY-MM-DD>/` (outside git)                                                                                  |
+| Mobile storage | `~/kiteport/tmp/mobile-apps/` (gitignored), archived to NAS `data/kiteport/mobile-apps/`                                               |
+
+No GitHub repository secrets are needed for the sentinel. Recreate it after a Mac rebuild in
+**T3 Code → Settings → Scheduled tasks** (or ask an agent in T3 Code to create the task), using the
+settings above; the prompt stays in git, so edits to `scripts/kiteport/compat-agent-prompt.md` take
+effect on the next run. Run it manually with **Run now** in settings or `run_scheduled_task_now`.
+
+The Mac and T3 Code must be running at the scheduled time (a fixed-time slot missed by more than 10
+minutes is skipped, not replayed). If the local Claude login expires, re-run `kiteport login` (or
+`claude`) or refresh `~/.kiteport/oauth.json`. The probe downloads the IPA from the direct
+`decrypt.stream` mirror; `decrypt.day` is Turnstile-gated and is not used.
 
 ## Troubleshooting
 
