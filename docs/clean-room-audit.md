@@ -77,6 +77,20 @@ not a font. This adds the first binary files since `v0.1.17`: the PNG/ICO export
 `docs/assets/brand/` and `apps/web/public/`. `scripts/kiteport/export-brand-assets.mjs` renders all of
 them from the two SVGs, so they contain no third-party images.
 
+## Addendum (2026-12-23, iOS 1.261221.19 refresh)
+
+The App Store iOS app was updated to `1.261221.19` (build `50957381539`). The decrypted IPA
+(68,374,835 bytes, SHA-256
+`9e4357d0035f6488256468b5e94e29597f4a349a39355c38718fcf8a1de2a6b0`) was downloaded by the sentinel
+probe, unpacked and re-analyzed (`strings`, `plutil`, `codesign`, `otool`): version/build changed and
+there is app-side string/path churn (e.g. `Anthropic-Auto-Stops-Dictation`,
+`CCR_SESSION_MESSAGE_REPLY`, `/mobile/whats-new/issue`), but no change was found in the identity
+headers Kiteport sends, auth or the cloud-session protocol. The IPA, extracted app bundle, strings
+dumps, disassembly and `analysis.json` stay outside git
+(`~/kiteport/tmp/mobile-apps/ios/1.261221.19/`, mirrored to
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261221.19/`). Only derived facts and
+the updated fixture/golden version were committed.
+
 ## Follow-up (Android static analysis)
 
 Completed 2026-12-23: see the addendum above. Future app releases follow the same rule: download

@@ -3,18 +3,18 @@
   "ios": {
     "appStoreId": "6473753684",
     "bundleId": "com.anthropic.claude",
-    "version": "1.261218.19",
-    "build": "50433805564",
+    "version": "1.261221.19",
+    "build": "50957381539",
     "minimumOSVersion": "18.0",
-    "releasedAt": "2026-12-20",
-    "emulatedClientVersion": "1.261218.19",
-    "emulatedClientBuild": "50433805564",
+    "releasedAt": "2026-12-22",
+    "emulatedClientVersion": "1.261221.19",
+    "emulatedClientBuild": "50957381539",
     "verifiedLive": true,
-    "binaryAnalyzedAt": "2026-12-22",
-    "binaryAnalyzedVersion": "1.261218.19",
+    "binaryAnalyzedAt": "2026-12-23",
+    "binaryAnalyzedVersion": "1.261221.19",
     "ipa": {
-      "bytes": 68518418,
-      "sha256": "2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131",
+      "bytes": 68374835,
+      "sha256": "9e4357d0035f6488256468b5e94e29597f4a349a39355c38718fcf8a1de2a6b0",
       "source": "https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us",
       "storedOutsideRepo": true
     },
@@ -34,7 +34,7 @@
       "anthropic-client-hour-cycle",
       "X-Client-Request-Id"
     ],
-    "note": "IPA (1.261218.19) was decrypted from the App Store, unpacked and statically analyzed (strings + disassembly). Artifacts stay outside git: tmp/mobile-apps/ios/1.261218.19/ and NAS data/kiteport/mobile-apps/ios/1.261218.19/. The ios profile sends the decoded identity headers; header names whose value formats were not decoded are documented in docs/mobile-transport.md and omitted from requests."
+    "note": "IPA (1.261221.19, build 50957381539) was decrypted from the App Store, unpacked and statically analyzed (strings + disassembly). Compared with 1.261218.19 the version/build changed and there is app-side string/path churn outside the cloud protocol; no change was found in the identity header set, value derivations, auth model or cloud-session protocol surface Kiteport uses. Artifacts stay outside git: tmp/mobile-apps/ios/1.261221.19/ and NAS data/kiteport/mobile-apps/ios/1.261221.19/. The ios profile sends the decoded identity headers; header names whose value formats were not decoded are documented in docs/mobile-transport.md and omitted from requests."
   },
   "android": {
     "packageId": "com.anthropic.claude",
