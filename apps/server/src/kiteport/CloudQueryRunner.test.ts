@@ -295,6 +295,14 @@ function makeRunner() {
     coordinator: new ClientConnectionCoordinator(),
     resolveEnvironmentId: async () => "env_test",
     enableClientPauseGate: () => undefined,
+    readUsageLimits: () => ({
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      windows: [],
+      unavailable: { reason: "probeFailed" },
+    }),
+    observeRateLimitEvent: () => undefined,
+    refreshUsageLimits: () => Promise.resolve(false),
+    onUsageLimitsChanged: () => () => undefined,
     close: () => {
       store.close();
     },
@@ -585,6 +593,14 @@ function makeHarness(
     coordinator: new ClientConnectionCoordinator(),
     resolveEnvironmentId: async () => "env_1",
     enableClientPauseGate: () => undefined,
+    readUsageLimits: () => ({
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      windows: [],
+      unavailable: { reason: "probeFailed" },
+    }),
+    observeRateLimitEvent: () => undefined,
+    refreshUsageLimits: () => Promise.resolve(false),
+    onUsageLimitsChanged: () => () => undefined,
     close: () => store.close(),
   };
   store.linkSession("native-1", "cse_1", "thread-1");

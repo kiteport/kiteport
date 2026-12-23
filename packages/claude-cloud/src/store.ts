@@ -330,30 +330,42 @@ export class CloudStore {
     });
   }
 
+  private rowToEvent(row: Record<string, unknown>): CloudEventEnvelope {
+    const seq = Number(row.sequence_num);
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(String(row.payload_json)) as Record<string, unknown>;
+    } catch {
+      payload = {};
+    }
+    return {
+      eventId: String(row.event_id ?? seq),
+      eventType: String(row.event_type ?? "unknown"),
+      sequenceNum: String(seq),
+      ...(typeof row.source === "string" ? { source: row.source } : {}),
+      ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
+      payload,
+      raw: {},
+    } satisfies CloudEventEnvelope;
+  }
+
   getEvents(sessionId: string, afterSeq = 0): ReadonlyArray<CloudEventEnvelope> {
     const rows = this.requireOpen()
       .prepare(
         "SELECT * FROM events WHERE session_id = ? AND sequence_num > ? ORDER BY sequence_num ASC",
       )
       .all(sessionId, afterSeq) as Array<Record<string, unknown>>;
-    return rows.map((row) => {
-      const seq = Number(row.sequence_num);
-      let payload: Record<string, unknown> = {};
-      try {
-        payload = JSON.parse(String(row.payload_json)) as Record<string, unknown>;
-      } catch {
-        payload = {};
-      }
-      return {
-        eventId: String(row.event_id ?? seq),
-        eventType: String(row.event_type ?? "unknown"),
-        sequenceNum: String(seq),
-        ...(typeof row.source === "string" ? { source: row.source } : {}),
-        ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
-        payload,
-        raw: {},
-      } satisfies CloudEventEnvelope;
-    });
+    return rows.map((row) => this.rowToEvent(row));
+  }
+
+  /** Newest stored events of one type across sessions, used to seed the usage-limit cache. */
+  getRecentEventsByType(eventType: string, limit = 20): ReadonlyArray<CloudEventEnvelope> {
+    const rows = this.requireOpen()
+      .prepare(
+        "SELECT * FROM events WHERE event_type = ? ORDER BY received_at DESC, sequence_num DESC LIMIT ?",
+      )
+      .all(eventType, limit) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.rowToEvent(row));
   }
 
   eventCount(sessionId: string): number {
