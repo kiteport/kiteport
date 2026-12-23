@@ -121,7 +121,13 @@ export function resolveWebIconOverrides(
   ];
 }
 
-export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
+// Kiteport bundles its own icons from apps/web/public instead of T3 Code's blueprint set.
+export const DEVELOPMENT_ICON_OVERRIDES: ReadonlyArray<IconOverride> = Object.values(
+  WEB_ICON_TARGET_FILENAMES,
+).map((name) => ({
+  sourceRelativePath: `apps/web/public/${name}`,
+  targetRelativePath: `dist/client/${name}`,
+}));
 
 export const DEVELOPMENT_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides(
   "development",

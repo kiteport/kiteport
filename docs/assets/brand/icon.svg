@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img">
+  <title>Kiteport</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#15415f"/>
+      <stop offset="1" stop-color="#1f749f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="232" fill="url(#sky)"/>
+  <!-- the thread, from the kite down to the port light -->
+  <path d="M288 730C246 884 420 940 676 822" fill="none" stroke="#fff" stroke-width="64" stroke-linecap="round"/>
+  <!-- the kite; each sail is stroked in its own colour so no seam shows between them -->
+  <g transform="translate(490 402) rotate(32)" stroke-width="28" stroke-linejoin="round">
+    <path d="M0 384V-106H262Z" fill="#2469dc" stroke="#2469dc"/>
+    <path d="M0 384V-106H-262Z" fill="#38c1e6" stroke="#38c1e6"/>
+    <path d="M0-340V-106H262Z" fill="#b9eefa" stroke="#b9eefa"/>
+    <path d="M0-340V-106H-262Z" fill="#f4fcff" stroke="#f4fcff"/>
+  </g>
+  <circle cx="690" cy="816" r="96" fill="#ffbd3e"/>
+</svg>
