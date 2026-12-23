@@ -1,7 +1,8 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- git probes run git via child_process on the host
+// oxlint-disable effecttsgo/node-builtin-import -- plain runtime module writes shadow transcripts and runs git probes
 import * as NodeChildProcess from "node:child_process";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- session ids come from Node's CSPRNG
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import type {
   CanUseTool,
@@ -50,6 +51,40 @@ const YIELDED_TYPES = new Set([
 
 const runnerError = (method: string, cause: unknown) =>
   new ClaudeAgentSdkQueryRunnerError({ method, cause });
+
+const CLOUD_CLAUDE_PROJECT_DIR = "kiteport-cloud";
+
+/** Private Claude home used only so upstream's resume preflight finds a transcript for cloud sessions. */
+export function cloudClaudeConfigDir(homeDir: string): string {
+  return NodePath.resolve(homeDir, "cloud", "claude-config");
+}
+
+/**
+ * Upstream's ClaudeAdapter refuses to resume a native session when its local transcript is
+ * missing. Cloud sessions keep their transcript in the API, so leave a minimal marker where that
+ * preflight looks; otherwise every follow-up turn opens a fresh cloud session and hands off context.
+ */
+export function ensureCloudTranscript(homeDir: string, nativeSessionId: string): void {
+  const projectsDir = NodePath.join(
+    cloudClaudeConfigDir(homeDir),
+    "projects",
+    CLOUD_CLAUDE_PROJECT_DIR,
+  );
+  const transcriptPath = NodePath.join(projectsDir, `${nativeSessionId}.jsonl`);
+  try {
+    if (NodeFS.existsSync(transcriptPath)) return;
+    NodeFS.mkdirSync(projectsDir, { recursive: true, mode: 0o700 });
+    const line = JSON.stringify({
+      type: "user",
+      uuid: `kiteport-cloud-${nativeSessionId}`,
+      sessionId: nativeSessionId,
+      message: { role: "user", content: "Cloud session managed by Kiteport." },
+    });
+    NodeFS.writeFileSync(transcriptPath, `${line}\n`, { mode: 0o600 });
+  } catch {
+    // A missing marker only falls back to upstream's fresh-session handoff.
+  }
+}
 
 function wakePoller(state: OpenState): void {
   const wake = state.wake;
@@ -116,6 +151,13 @@ async function resolveCloudSources(
 
 export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQueryRunnerShape {
   const { client, store, config } = runtime;
+  // Older links (or a removed transcript cache) need their resume marker before the first turn
+  // after a server restart, because resume preflight runs before any cloud query opens.
+  for (const session of store.listSessions()) {
+    if (session.nativeSessionId !== undefined) {
+      ensureCloudTranscript(config.homeDir, session.nativeSessionId);
+    }
+  }
 
   const findCloudSessionId = async (
     nativeSessionId: string,
@@ -141,7 +183,10 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
     const options = input.options;
     const nativeSessionId = options.resume ?? options.sessionId ?? NodeCrypto.randomUUID();
     const existing = await findCloudSessionId(nativeSessionId, input.threadId);
-    if (existing !== undefined) return { cloudSessionId: existing, created: false };
+    if (existing !== undefined) {
+      ensureCloudTranscript(config.homeDir, nativeSessionId);
+      return { cloudSessionId: existing, created: false };
+    }
     const environmentId = await runtime.resolveEnvironmentId();
     const sources = await resolveCloudSources(options.cwd ?? null);
     const session = await client.createSession({
@@ -152,6 +197,7 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
       tags: ["kiteport"],
     });
     store.linkSession(nativeSessionId, session.id, input.threadId);
+    ensureCloudTranscript(config.homeDir, nativeSessionId);
     return { cloudSessionId: session.id, created: true };
   };
 

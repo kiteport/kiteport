@@ -35,7 +35,7 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts"
 import { ProviderDriverError } from "../provider/Errors.ts";
 import * as ServerConfig from "../config.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
-import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
+import { cloudClaudeConfigDir, makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
@@ -179,7 +179,14 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
             instanceId,
             displayName,
             accentColor,
-            environment,
+            environment: [
+              ...environment,
+              {
+                name: "CLAUDE_CONFIG_DIR",
+                value: cloudClaudeConfigDir(runtime.config.homeDir),
+                sensitive: false,
+              },
+            ],
             enabled,
             config,
           },

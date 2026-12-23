@@ -79,7 +79,11 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 4. The poller fetches ascending event pages after its cursor, appends them to the SQLite log and
    emits SDK-message payloads into the adapter stream. Cadence adapts to state: running ~2 s,
    requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile; `balanced`/`fast`
-   tighten these).
+   tighten these). It also writes a minimal marker transcript per linked native session under
+   `<home>/cloud/claude-config/projects/kiteport-cloud/` and points the cloud adapter's
+   `CLAUDE_CONFIG_DIR` there: upstream's `ClaudeAdapter.resumeThread` preflight rejects a native
+   session with no local transcript, which would otherwise open a fresh cloud session with a context
+   handoff on every follow-up or post-restart turn.
 5. A worker `control_request` is handed to `ClaudeAdapter`'s `canUseTool`; the UI shows a T3
    approval or question card, and the answer is posted back as a `control_response`.
 6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
