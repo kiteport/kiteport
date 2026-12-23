@@ -208,6 +208,72 @@ describe("ClaudeCloudGateway", () => {
     expect(calls).toBe(2);
   });
 
+  it("holds a stream open request at the pause gate until resumed", async () => {
+    let calls = 0;
+    const gateway = makeGateway({
+      fetch: (async () => {
+        calls += 1;
+        return new Response(":keepalive\n\n", {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }) as typeof fetch,
+    }).gateway;
+
+    gateway.pause();
+    let settled = false;
+    const pending = gateway
+      .openStream("/v1/code/sessions/watch", { label: "sessions.watch" })
+      .then((response) => {
+        settled = true;
+        return response;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(settled).toBe(false);
+    expect(calls).toBe(0);
+
+    gateway.resume();
+    const response = await pending;
+    expect(settled).toBe(true);
+    expect(calls).toBe(1);
+    expect(response.status).toBe(200);
+  });
+
+  it("pauses retries at the pause gate too", async () => {
+    let calls = 0;
+    let gateway: ClaudeCloudGateway;
+    const options = makeGateway({
+      sleep: async () => {
+        gateway.pause();
+      },
+      fetch: (async () => {
+        calls += 1;
+        if (calls === 1) {
+          return jsonResponse({ error: { type: "api_error", message: "boom" } }, { status: 503 });
+        }
+        return jsonResponse({ ok: true });
+      }) as typeof fetch,
+    });
+    gateway = options.gateway;
+
+    let settled = false;
+    const pending = gateway
+      .request({ method: "GET", path: "/v1/retry", label: "test" })
+      .then((response) => {
+        settled = true;
+        return response;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(calls).toBe(1);
+    expect(settled).toBe(false);
+
+    gateway.resume();
+    const response = await pending;
+    expect(settled).toBe(true);
+    expect(calls).toBe(2);
+    expect(response.body).toEqual({ ok: true });
+  });
+
   it("sends profile headers plus auth on every request", async () => {
     let seen: Headers | undefined;
     let url = "";

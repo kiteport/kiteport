@@ -9,6 +9,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { buildImportedCloudTranscriptEvents, importCloudSession } from "./CloudSessionImport.ts";
+import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 
@@ -243,7 +244,9 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
         },
         store,
         client,
+        coordinator: new ClientConnectionCoordinator(),
         resolveEnvironmentId: async () => "env_test",
+        enableClientPauseGate: () => undefined,
         close: () => store.close(),
       };
 

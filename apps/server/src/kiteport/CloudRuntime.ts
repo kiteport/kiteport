@@ -11,6 +11,11 @@ import {
   type RequestLogEntry,
   type TransportSetting,
 } from "@kiteport/claude-cloud";
+import {
+  getClientConnectionCoordinator,
+  type ClientConnectionCoordinator,
+  type ClientGateTransition,
+} from "./ClientConnectionCoordinator.ts";
 
 interface KiteportRuntimeConfig {
   readonly homeDir: string;
@@ -26,8 +31,11 @@ export interface CloudRuntime {
   readonly config: KiteportRuntimeConfig;
   readonly store: CloudStore;
   readonly client: ClaudeCloudClient;
+  readonly coordinator: ClientConnectionCoordinator;
   /** Resolve the cloud environment used for new sessions (env var, stored pick, or first active). */
   resolveEnvironmentId(): Promise<string>;
+  /** Pause the gateway while no T3 client is connected (server mode only; CLI stays unpaused). */
+  enableClientPauseGate(): ClientGateTransition | undefined;
   close(): void;
 }
 
@@ -133,6 +141,7 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     store,
     onRequest: (entry) => appendRequestLog(config.homeDir, entry),
   });
+  const coordinator = getClientConnectionCoordinator(config.homeDir);
 
   const resolveEnvironmentId = async (): Promise<string> => {
     if (config.environmentId !== undefined) return config.environmentId;
@@ -153,8 +162,11 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     config,
     store,
     client,
+    coordinator,
     resolveEnvironmentId,
+    enableClientPauseGate: () => coordinator.attachGate(client),
     close: () => {
+      coordinator.detachGate(client);
       store.close();
     },
   };

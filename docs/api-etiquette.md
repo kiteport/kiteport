@@ -12,7 +12,8 @@ goes through one `ClaudeCloudGateway` (`packages/claude-cloud/src/gateway.ts`).
 | Identical GETs coalesce                                        | single-flight map                                                       | "single-flights identical GETs"                                             |
 | GET caches with TTLs                                           | 10 min environments, 15 s session list, 3 s session detail              | "serves GETs from TTL cache and refetches after expiry"                     |
 | `429`/`5xx` honour `Retry-After`, exponential backoff + jitter | `backoff()` (capped 60 s), retries GETs only (POSTs opt-in)             | "honours Retry-After on 429 and retries", "gives up after the retry budget" |
-| Pause gate when no T3 clients are connected                    | `pause()`/`resume()`; requests wait; `ignorePause` for CLI diagnostics  | "pauses all requests until resumed"                                         |
+| Pause gate when no T3 clients are connected                    | `pause()`/`resume()`; requests wait; `ignorePause` for CLI diagnostics  | "pauses all requests until resumed", stream/retry pause tests               |
+| Pause coordinator: zero T3 WebSocket clients pauses traffic    | `ClientConnectionCoordinator` wired to `ws.ts`; logs transitions        | `ClientConnectionCoordinator.test.ts`, `ApiBudget.test.ts`                  |
 | Every request logged                                           | ring buffer (500) + bounded JSONL at `<home>/cloud/requests.log`        | `kiteport status --api-stats`                                               |
 | Append-only event log, no history refetch                      | SQLite `(session_id, sequence_num)` rows, transactional gap-free cursor | `test/store.test.ts`, `test/client.test.ts`                                 |
 | Persistent request state across restarts                       | cursors + links in `~/.kiteport/cloud/state.sqlite`                     | "persists to disk across opens"                                             |
@@ -38,20 +39,25 @@ backoff (1 s base, capped 30 s in the client). If the stream is rejected or ends
 once immediately, follows the adaptive poll table above, and retries the stream with a 5 s base
 backoff doubling to 60 s. The list-fallback, presence-heartbeat and watch rows are client
 capabilities; the server currently runs only the per-open-thread stream/poller (no account
-list/watch polls yet).
+list/watch polls yet), and the pause coordinator holds every request at the gateway while zero
+clients are connected.
 
 ## Budget targets
 
-Counting every request including heartbeats and retries (targets; the pause coordinator and
-account-wide watch/list machinery are tracked as issues and not wired in this build):
+Counting every request including heartbeats and retries (targets; the pause coordinator is wired,
+while account-wide watch/list machinery is still a client capability):
 
-| Situation                                      | Budget            | How it is/will be met                                                                                                                                             |
-| ---------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No T3 client connected                         | **~0 req/min**    | target: gateway paused + coordinator stops list fallback, watch SSE and heartbeats                                                                                |
-| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | target: one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling                                              |
-| Viewing an idle thread                         | **≤ ~12 req/min** | live stream: 1 connection request, no polls; if SSE unavailable: fallback polls per 10 s (6/min) + stream retries (≤4/min) ≈ 10/min; settled 60 s polls are lower |
-| Viewing a running thread                       | **≤ ~40 req/min** | live stream: 1 request per connection/turn, no polls; if SSE unavailable: fallback polls per 2 s (30/min) + stream retries (≤4/min) ≈ 34/min                      |
-| Viewing thread with live SSE (`events/stream`) | **~1 req/turn**   | the stream replaces per-thread polling while open; reconnects reuse the SQLite cursor and `Last-Event-ID` with backoff                                            |
+| Situation                                      | Budget            | How it is met                                                                                                                                                                |
+| ---------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No T3 client connected                         | **~0 req/min**    | coordinator pauses the gateway at zero T3 clients; list fallback, watch reconnect, presence and event polls/streams wait                                                     |
+| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling                                                                 |
+| Viewing an idle thread                         | **≤ ~12 req/min** | live stream: 1 connection request, no polls; if SSE unavailable: fallback polls per 10 s (6/min) + presence heartbeat (3/min) + stream retries; settled 60 s polls are lower |
+| Viewing a running thread                       | **≤ ~40 req/min** | live stream: 1 request per connection/turn, no polls; if SSE unavailable: fallback polls per 2 s (30/min) + presence heartbeat (3/min) + retries/sends/controls ≈ 37/min     |
+| Viewing thread with live SSE (`events/stream`) | **~1 req/turn**   | the stream replaces per-thread polling while open; reconnects reuse the SQLite cursor and `Last-Event-ID` with backoff                                                       |
+
+`apps/server/src/kiteport/ApiBudget.test.ts` asserts the no-client, clients-idle, viewing-idle and
+viewing-running profiles against the coordinator, client and gateway, counting every attempt
+(list/watch, presence heartbeats, sends/controls and a retry inside the budget).
 
 ## Behaviour in this build
 
@@ -74,10 +80,15 @@ account-wide watch/list machinery are tracked as issues and not wired in this bu
 - **`shared` scope (default, only mode in v1)**: the account is watched; another Kiteport instance or
   claude.ai using the same account is tolerated. `KITEPORT_SESSION_SCOPE=owned` is reserved as a thin
   policy seam (validated in config; same data path).
-- **Pause when no T3 clients connected**: the gateway exposes `pause()`/`resume()` and unit tests
-  prove paused requests emit zero calls. Wiring the coordinator (connected T3 clients → resume) is
-  the next server-side step; until then the poller only runs while a provider session (thread) is
-  open and closes with it, so an idle server with no open threads already makes no requests.
+- **Pause when no T3 clients connected**: the server's `ClientConnectionCoordinator`
+  (`apps/server/src/kiteport/ClientConnectionCoordinator.ts`) counts connected T3 WebSocket clients
+  in `ws.ts`. When the server runtime attaches its gateway (`enableClientPauseGate()` in
+  `ClaudeCloudDriver`), zero clients pause the gateway and the first client resumes it; the last
+  disconnect pauses again. `CloudQueryRunner` aborts an open stream and skips its stream/poll loop
+  while paused, waking on coordinator transitions. Pause/resume transitions are logged with the
+  client count and state only (no tokens, cookies or session ids). CLI commands use an unpaused
+  runtime, so diagnostics still work with no T3 client connected. The `events/stream` client path is
+  covered by the same gateway pause gate (`openStream` waits for resume).
 
 ## Request-count evidence from live probes
 
