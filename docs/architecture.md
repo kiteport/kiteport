@@ -42,8 +42,9 @@ scripts.
 ### `apps/server/src/kiteport/` (server integration)
 
 - **`CloudRuntime.ts`**: one runtime per home: store at `<home>/cloud/state.sqlite`, gateway,
-  request log at `<home>/cloud/requests.log`, and cloud environment selection
-  (`KITEPORT_ENVIRONMENT_ID`, stored `default-environment-id`, or the first active environment).
+  request log at `<home>/cloud/requests.log`, cloud environment selection
+  (`KITEPORT_ENVIRONMENT_ID`, stored `default-environment-id`, or the first active environment),
+  and the polite usage-limit cache (`cloudUsageLimits.ts`) seeded from events/session metadata.
 - **`ClientConnectionCoordinator.ts`**: counts connected T3 WebSocket clients from `ws.ts` and
   pauses/resumes the gateway at zero clients (logged transitions; no secrets); CLI runtimes stay
   unpaused.
@@ -64,9 +65,10 @@ scripts.
   files with truncation notes, PDF/binary degradation) because the cloud VM cannot read the host's
   attachment paths.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
-  snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog and an
-  honest message when not logged in. Capabilities: steering, interrupt, resume and queued messages
-  on; conversation rollback/fork limited.
+  snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog, an
+  honest message when not logged in, and cached Claude plan usage windows when observed.
+  Capabilities: steering, interrupt, resume and queued messages on; conversation rollback/fork
+  limited.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
   claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
   saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.

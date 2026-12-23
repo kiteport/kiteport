@@ -2,11 +2,13 @@
 import * as NodePath from "node:path";
 import * as NodeFS from "node:fs";
 
+import type { ServerProviderUsageLimits } from "@t3tools/contracts";
 import {
   ClaudeCloudClient,
   CloudStore,
   defaultKiteportHome,
   parsePollProfile,
+  type CloudEventEnvelope,
   type PollProfileId,
   type RequestLogEntry,
   type TransportSetting,
@@ -16,6 +18,7 @@ import {
   type ClientConnectionCoordinator,
   type ClientGateTransition,
 } from "./ClientConnectionCoordinator.ts";
+import { CloudUsageCache } from "./cloudUsageLimits.ts";
 
 interface KiteportRuntimeConfig {
   readonly homeDir: string;
@@ -36,6 +39,12 @@ export interface CloudRuntime {
   resolveEnvironmentId(): Promise<string>;
   /** Pause the gateway while no T3 client is connected (server mode only; CLI stays unpaused). */
   enableClientPauseGate(): ClientGateTransition | undefined;
+  /** Cached usage limits for provider snapshots; reads local state without making requests. */
+  readUsageLimits(checkedAt: string): ServerProviderUsageLimits;
+  observeRateLimitEvent(event: CloudEventEnvelope): void;
+  /** Politely refresh cached usage limits, returning whether the reported windows changed. */
+  refreshUsageLimits(options?: { readonly fresh?: boolean }): Promise<boolean>;
+  onUsageLimitsChanged(listener: () => void): () => void;
   close(): void;
 }
 
@@ -131,6 +140,15 @@ export function summarizeRequestLog(homeDir: string, nowMs = Date.now()): Reques
   };
 }
 
+function latestUsageSessionId(store: CloudStore): string | undefined {
+  const sessions = store.listSessions();
+  const withUsageInfo = sessions.find((session) =>
+    session.metadataJson?.includes('"rate_limit_info"'),
+  );
+  const active = sessions.find((session) => !session.archived);
+  return (withUsageInfo ?? active ?? sessions[0])?.sessionId;
+}
+
 function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.env): CloudRuntime {
   const config = readKiteportRuntimeConfig(baseDir, env);
   const store = new CloudStore({ path: config.storePath });
@@ -142,6 +160,18 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     onRequest: (entry) => appendRequestLog(config.homeDir, entry),
   });
   const coordinator = getClientConnectionCoordinator(config.homeDir);
+  const usage = new CloudUsageCache();
+  const usageListeners = new Set<() => void>();
+  const nowIso = () => new Date().toISOString();
+  const notifyUsageChanged = () => {
+    for (const listener of usageListeners) {
+      try {
+        listener();
+      } catch {
+        // A snapshot listener must not break event ingestion.
+      }
+    }
+  };
 
   const resolveEnvironmentId = async (): Promise<string> => {
     if (config.environmentId !== undefined) return config.environmentId;
@@ -165,6 +195,38 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     coordinator,
     resolveEnvironmentId,
     enableClientPauseGate: () => coordinator.attachGate(client),
+    readUsageLimits: (checkedAt) => {
+      usage.syncFromStore(store);
+      return usage.snapshot(checkedAt);
+    },
+    observeRateLimitEvent: (event) => {
+      if (usage.observeRateLimitEvent(event, nowIso())) notifyUsageChanged();
+    },
+    refreshUsageLimits: async (options = {}) => {
+      const nowMs = Date.now();
+      const checkedAt = new Date(nowMs).toISOString();
+      let changed = usage.syncFromStore(store);
+      if (!client.accountStatus().authenticated) return changed;
+      const sessionId = latestUsageSessionId(store);
+      if (sessionId === undefined) return changed;
+      const metadataChanged = await usage.refreshMetadata({
+        fresh: options.fresh === true,
+        nowMs,
+        checkedAt,
+        read: async () => {
+          const session = await client.getSession(sessionId, { fresh: true });
+          return session.externalMetadata?.rate_limit_info;
+        },
+      });
+      changed = metadataChanged || changed;
+      return changed;
+    },
+    onUsageLimitsChanged: (listener) => {
+      usageListeners.add(listener);
+      return () => {
+        usageListeners.delete(listener);
+      };
+    },
     close: () => {
       coordinator.detachGate(client);
       store.close();

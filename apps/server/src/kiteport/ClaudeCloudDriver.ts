@@ -214,6 +214,7 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
             ...(planLabel !== undefined ? { label: planLabel, type: account.plan } : {}),
           },
           ...(message !== undefined ? { message } : {}),
+          usageLimits: runtime.readUsageLimits(checkedAt),
         },
       });
       return stampIdentity(draft);
@@ -236,10 +237,22 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
         Effect.succeed({ provider: DRIVER_KIND, packageName: null, update: null }),
       getSnapshot: Ref.get(currentSnapshot),
       refresh: refreshSnapshot,
-      refreshUsage: () => Effect.void,
+      refreshUsage: (options) =>
+        Effect.promise(() => runtime.refreshUsageLimits({ fresh: options?.fresh === true })).pipe(
+          Effect.flatMap((changed) => (changed ? Effect.asVoid(refreshSnapshot) : Effect.void)),
+        ),
       streamChanges: Stream.fromPubSub(snapshotChanges),
       applyUsageLimits: () => Effect.void,
     };
+    const runSnapshot = Effect.runSyncWith(yield* Effect.context<never>());
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        runtime.onUsageLimitsChanged(() => {
+          runSnapshot(refreshSnapshot);
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
 
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,

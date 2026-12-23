@@ -81,6 +81,23 @@ describe("CloudStore", () => {
     store.close();
   });
 
+  it("returns recent events of one type across sessions", () => {
+    const store = new CloudStore({ path: ":memory:", now: () => 1 });
+    store.ingestEvents("cse_a", [
+      event(1, { type: "rate_limit_event", rate_limit_info: { status: "allowed" } }),
+      event(2),
+    ]);
+    store.ingestEvents("cse_b", [
+      event(1, { type: "rate_limit_event", rate_limit_info: { status: "allowed" } }),
+    ]);
+    expect(store.getRecentEventsByType("rate_limit_event").map((item) => item.eventType)).toEqual([
+      "rate_limit_event",
+      "rate_limit_event",
+    ]);
+    expect(store.getRecentEventsByType("rate_limit_event", 1)).toHaveLength(1);
+    store.close();
+  });
+
   it("persists events and session links to disk across opens", async () => {
     const fs = await import("node:fs");
     const dir = `${process.env.TMPDIR ?? "/tmp"}/kiteport-store-test-${Date.now()}-${Math.random()}`;

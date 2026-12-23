@@ -247,6 +247,14 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
         coordinator: new ClientConnectionCoordinator(),
         resolveEnvironmentId: async () => "env_test",
         enableClientPauseGate: () => undefined,
+        readUsageLimits: () => ({
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        }),
+        observeRateLimitEvent: () => undefined,
+        refreshUsageLimits: () => Promise.resolve(false),
+        onUsageLimitsChanged: () => () => undefined,
         close: () => store.close(),
       };
 

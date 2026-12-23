@@ -232,6 +232,29 @@ A cloud turn that spawns a `general-purpose` Agent subagent emits:
 Resumed subagents can emit a `task_started` whose `tool_use_id` is the SendMessage call while child
 frames still reference the original launch call.
 
+### Usage-limit mapping (`rate_limit_event` and session `rate_limit_info`)
+
+Live `rate_limit_event` payloads carry `rate_limit_info.unifiedWindows.{five_hour,seven_day}` with
+`utilization` as a **0–1 fraction**, `resetsAt` as **epoch seconds** and `status`
+(`allowed`/`allowed_warning`/`rejected`). Older or partial payloads may only have top-level
+`rateLimitType` / `utilization` / `resetsAt`, and session
+`external_metadata.rate_limit_info` can repeat the active window (`rateLimitType`, `resetsAt`,
+`status`) without a percentage. The provider snapshot maps them as follows:
+
+- `unifiedWindows.five_hour` → window id `five_hour`, kind `session`, label `Session`,
+  `windowDurationMins: 300`.
+- `unifiedWindows.seven_day` → window id `seven_day`, kind `weekly`, label `Weekly`,
+  `windowDurationMins: 10080`.
+- `usedPercent` = `clamp(utilization * 100)`; `resetsAt` = ISO timestamp from epoch seconds.
+- Checked-at is the event's `created_at` (or the metadata read time); no window without a numeric
+  `utilization` is invented, and an empty cache reports `unavailable.reason: "probeFailed"`.
+- `usageScopes`, overage flags, tokens, e-mails and session/account ids stay out of the snapshot.
+
+The runtime caches windows in memory, seeds them from stored `rate_limit_event` rows and stored
+session `external_metadata.rate_limit_info`, updates them immediately from live event pollers, and
+re-reads `GET /v1/code/sessions/{id}` metadata at most once per 60 s (a user refresh skips the TTL).
+Failed metadata reads keep the last windows and count against the TTL.
+
 ## Source / git behaviour observed live
 
 - With `sources: [{type:"git_repository", url:"https://github.com/kiteport/kiteport",
