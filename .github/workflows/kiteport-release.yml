@@ -225,4 +225,4 @@ jobs:
       - name: Publish npm package (trusted publishing)
         shell: bash
         working-directory: dist-npm/kiteport
-        run: npm publish --provenance --access public
+        run: npm publish --tag latest --provenance --access public
