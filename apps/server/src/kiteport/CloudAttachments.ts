@@ -13,7 +13,7 @@ import type {
 /** Per-file text attachments larger than this are truncated in the cloud prompt. */
 export const CLOUD_MAX_INLINE_TEXT_ATTACHMENT_BYTES = 512 * 1024;
 /** Total text attachment bytes inlined into one cloud user message. */
-export const CLOUD_MAX_INLINE_TEXT_TOTAL_BYTES = 1024 * 1024;
+const CLOUD_MAX_INLINE_TEXT_TOTAL_BYTES = 1024 * 1024;
 
 export interface CloudAttachmentMappingOptions {
   /**
