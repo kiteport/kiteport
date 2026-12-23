@@ -58,8 +58,21 @@ kept outside git (`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`, mirrored to the
 facts (header names/values, endpoint paths, app version/build, SHA-256) and the updated fixture were
 committed; `git diff --name-only v0.1.17..HEAD` still contains text files only.
 
+## Addendum (2026-12-23, after Android APK analysis)
+
+The latest Google Play Android app (`com.anthropic.claude` `1.261221.19`, versionCode `26122119`)
+was downloaded after the iOS analysis: base APK plus the `config.arm64_v8a` and `config.xxhdpi`
+splits (Goopdl via the anonymous Aurora dispenser; base APK also matched with `apkeep 1.1.0`). The
+APK set, extracted files, `jadx` decompilation (470 MB, ~69k source files), `strings` dumps and
+`analysis.json` were kept outside git (`~/kiteport/tmp/mobile-apps/android/1.261221.19/`, mirrored
+to `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261221.19/`). Only derived
+facts (header names/values, user-agent format, auth model, endpoint paths, version/versionCode,
+hashes) and the updated fixture (plus a small golden-shapes version field) were committed;
+`git diff --name-only v0.1.17..HEAD` remains text files only.
+
 ## Follow-up (Android static analysis)
 
-Download the IPA/APK with the probe or manually into `KITEPORT_MOBILE_ARTIFACT_DIR` / `tmp/`, copy
-to the NAS `data/kiteport/mobile-apps/`, keep dumps there, and commit only derived facts (headers,
-version, endpoint/behavior notes) and redacted fixtures.
+Completed 2026-12-23: see the addendum above. Future app releases follow the same rule: download
+with the probe or manually into `KITEPORT_MOBILE_ARTIFACT_DIR` / `tmp/`, copy to the NAS
+`data/kiteport/mobile-apps/`, keep dumps there, and commit only derived facts (headers, version,
+endpoint/behavior notes) and redacted fixtures.

@@ -19,6 +19,7 @@ and [decisions/](./decisions/).
 - [x] **Mobile-first verified live (iOS headers)**: full loop (re-verified with the headers derived from the 1.261218.19 IPA); session origin `ios`; no attestation.
 - [x] GitHub source clone works (`sources: [{type:"git_repository", url, revision:"refs/heads/<branch>"}]`); VM push-back needs the Claude GitHub App (observed 403).
 - [x] **iOS IPA static analysis** (1.261218.19): derived client headers, endpoints, streaming, auth, attestation, deep links → `docs/mobile-transport.md`; artifacts on NAS/tmp; profile tightened.
+- [x] **Android APK static analysis** (1.261221.19): base + split APKs, Kotlin/Compose app, derived client headers, auth, endpoints, deep links → `docs/mobile-transport.md`; artifacts on NAS/tmp; android profile tightened and verified live (origin `android`).
 
 ### Phase 1 — `claude-cloud` client library + `kiteport probe`
 

@@ -5,6 +5,13 @@ import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CloudStore } from "../src/store.ts";
+import {
+  ANDROID_CLIENT_BUILD,
+  ANDROID_CLIENT_VERSION,
+  ANDROID_EMULATED_OS_VERSION,
+  IOS_CLIENT_BUILD,
+  IOS_CLIENT_VERSION,
+} from "../src/transport.ts";
 import { normalizeEnvironment, normalizeEvent, normalizeSession } from "../src/types.ts";
 
 const fixturesDir = NodePath.join(
@@ -135,5 +142,28 @@ describe("golden fixtures (shape drift detection)", () => {
     expect(ingested.gap).toBe(false);
     expect(store.getEvents("session_abc").length).toBe(10);
     store.close();
+  });
+
+  it("mobile app version fixture matches the emulated client identity", () => {
+    const fixture = readJson("mobile-app-versions.json") as {
+      ios: Record<string, unknown>;
+      android: Record<string, unknown>;
+    };
+    expect(fixture.ios.emulatedClientVersion).toBe(IOS_CLIENT_VERSION);
+    expect(fixture.ios.emulatedClientBuild).toBe(IOS_CLIENT_BUILD);
+    expect(fixture.ios.verifiedLive).toBe(true);
+    expect(fixture.android.version).toBe(ANDROID_CLIENT_VERSION);
+    expect(fixture.android.emulatedClientVersion).toBe(ANDROID_CLIENT_VERSION);
+    expect(fixture.android.emulatedClientBuild).toBe(ANDROID_CLIENT_BUILD);
+    expect(fixture.android.emulatedOsVersion).toBe(ANDROID_EMULATED_OS_VERSION);
+    expect(fixture.android.verifiedLive).toBe(true);
+    expect(fixture.android.derivedClientHeaders).toContain("anthropic-client-timezone");
+    expect(fixture.android.derivedClientHeaders).not.toContain("Anthropic-Client-Form-Factor");
+  });
+
+  it("golden shapes track the emulated mobile versions", () => {
+    const golden = readJson("golden-shapes.json") as { mobile: Record<string, unknown> };
+    expect(golden.mobile.iosVersion).toBe(IOS_CLIENT_VERSION);
+    expect(golden.mobile.androidVersion).toBe(ANDROID_CLIENT_VERSION);
   });
 });

@@ -174,31 +174,92 @@ async function checkMobileVersionsAndArtifacts() {
     );
   }
 
-  // Android: optional APK refresh via apkeep (never written inside the repo).
+  // Android: optional APK refresh (never written inside the repo). goopdl is preferred because it
+  // fetches the split APK set; apkeep only fetches the base APK and needs a Play auth token.
   try {
     const androidDir = path.join(artifactDir, "android", mobile.android ?? "latest");
-    const hasApkeep = spawnSync("apkeep", ["--version"], { encoding: "utf8" }).status === 0;
     const artifact = {
       platform: "android",
       version: mobile.android,
       checkedAt,
       path: androidDir,
-      source: "Google Play (com.anthropic.claude) via apkeep/Aurora token",
+      source: "Google Play (com.anthropic.claude)",
       status: "pending-download",
     };
-    const androidArtifactsPresent =
-      fs.existsSync(androidDir) && fs.readdirSync(androidDir).length > 0;
+    const apkFiles = () =>
+      fs.existsSync(androidDir)
+        ? fs
+            .readdirSync(androidDir)
+            .filter((name) => name.endsWith(".apk"))
+            .sort()
+            .map((name) => {
+              const file = path.join(androidDir, name);
+              const bytes = fs.statSync(file).size;
+              const sha256 = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+              return { name, bytes, sha256 };
+            })
+        : [];
+    const androidArtifactsPresent = apkFiles().length > 0;
     if (androidArtifactsPresent) {
       artifact.status = "present";
-    } else if (process.env.KITEPORT_DOWNLOAD_ANDROID_APK === "1" && hasApkeep) {
+      artifact.files = apkFiles();
+    } else if (process.env.KITEPORT_DOWNLOAD_ANDROID_APK === "1") {
       fs.mkdirSync(androidDir, { recursive: true });
-      const downloaded = spawnSync(
-        "apkeep",
-        ["-a", "com.anthropic.claude", "-d", "GooglePlay", androidDir],
-        { encoding: "utf8", timeout: 240_000 },
-      );
-      artifact.status =
-        downloaded.status === 0 ? "downloaded" : `download-failed-exit-${downloaded.status}`;
+      const hasGoopdl = spawnSync("goopdl", ["--help"], { encoding: "utf8" }).status === 0;
+      if (hasGoopdl) {
+        const downloaded = spawnSync(
+          "goopdl",
+          ["download", "com.anthropic.claude", "--splits", "-o", androidDir],
+          { encoding: "utf8", timeout: 300_000 },
+        );
+        artifact.status =
+          downloaded.status === 0 ? "downloaded" : `download-failed-exit-${downloaded.status}`;
+        artifact.source =
+          "Google Play (com.anthropic.claude) via goopdl (base + split APKs; anonymous Aurora dispenser)";
+      } else {
+        const hasApkeep = spawnSync("apkeep", ["--version"], { encoding: "utf8" }).status === 0;
+        if (!hasApkeep) {
+          artifact.status = "pending-download-no-downloader";
+        } else {
+          // apkeep 1.1+ requires a Play auth token (or email/AAS token) and --accept-tos.
+          let authToken = process.env.KITEPORT_GOOGLE_PLAY_AUTH_TOKEN?.trim() ?? "";
+          if (authToken.length === 0) {
+            try {
+              const dispensed = await fetch("https://auroraoss.com/api/auth", {
+                headers: { "user-agent": "com.aurora.store" },
+              });
+              if (dispensed.ok) {
+                const body = await dispensed.json();
+                if (typeof body.auth === "string") authToken = body.auth;
+              }
+            } catch {
+              // apkeep reports the missing credentials below
+            }
+          }
+          const apkeepArgs = [
+            "-a",
+            "com.anthropic.claude",
+            "-d",
+            "google-play",
+            "--accept-tos",
+            "-r",
+            "1",
+          ];
+          if (authToken.length > 0) apkeepArgs.push("--auth-token", authToken);
+          apkeepArgs.push(androidDir);
+          const downloaded = spawnSync("apkeep", apkeepArgs, {
+            encoding: "utf8",
+            timeout: 300_000,
+          });
+          artifact.status =
+            downloaded.status === 0
+              ? "downloaded-base-only"
+              : `download-failed-exit-${downloaded.status}`;
+          artifact.source =
+            "Google Play (com.anthropic.claude) via apkeep + Aurora dispenser (base APK only; use goopdl for split APKs)";
+        }
+      }
+      if (apkFiles().length > 0) artifact.files = apkFiles();
     }
     manifest.artifacts = [
       ...(manifest.artifacts ?? []).filter((entry) => entry.platform !== "android"),
