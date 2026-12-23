@@ -313,8 +313,8 @@ large verbatim string extracts, no raw HARs, no third-party icons or screenshots
 
 - **Study artifacts go outside the repo**: on the NAS under `data/kiteport/mobile-apps/` (with
   `DATA.md`) or in gitignored `tmp/`. The mobile probe also writes refreshed artifacts to
-  `~/.kiteport/mobile-apps/` (or `KITEPORT_MOBILE_ARTIFACT_DIR`), which CI uploads as a workflow
-  artifact.
+  `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`; the T3 Code sentinel uses
+  `~/kiteport/tmp/mobile-apps/`).
 - **Audit history, not just HEAD** before pushing. If a proprietary artifact ever slips in, strip it
   from history, rewrite the branch and `git push --force-with-lease`.
 - Fixtures committed to the repo are redacted shape samples we wrote ourselves (no app binary
@@ -338,25 +338,30 @@ large verbatim string extracts, no raw HARs, no third-party icons or screenshots
 
 ## Daily agent hook
 
-`.github/workflows/kiteport-compat.yml` (`claude-probe` job) runs two commands daily:
+The T3 Code compatibility sentinel (see `docs/operations.md` "T3 Code compatibility sentinel") runs
+two commands daily in `scripts/kiteport/compat-agent-prompt.md`:
 `node scripts/kiteport/compat-probe.mjs --json` runs one smoke session on the default transport,
 diffs observed response/event shapes against `golden-shapes.json`, archives the session and reports
-drift; `node scripts/kiteport/compat-probe.mjs --check-mobile --json` compares the App Store version
-with the fixture and refreshes mobile artifacts **outside the repo**:
+drift; `node scripts/kiteport/compat-probe.mjs --check-mobile --json` compares the App Store and
+Google Play versions with the fixture and refreshes mobile artifacts **outside the repo**:
 
-- Writes the latest App Store lookup JSON and `manifest.json` under
-  `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`).
+- Writes the latest App Store lookup JSON, Play Store lookup JSON and `manifest.json` under
+  `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`; the sentinel uses
+  `~/kiteport/tmp/mobile-apps/`).
 - If the latest IPA is missing, downloads it by default from
   `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (override with
   `KITEPORT_IOS_IPA_URL`) into `<artifact-dir>/ios/<version>/Claude-<version>.ipa`, records bytes
   and SHA-256; if the mirror returns a different version than the App Store, both are recorded.
+- Parses the Google Play listing for the latest Android version; a Play lookup failure is reported
+  as drift.
 - If `KITEPORT_DOWNLOAD_ANDROID_APK=1`, downloads the Android APK set into
   `<artifact-dir>/android/<version>/`: `goopdl` is preferred (fetches base + split APKs via the
   anonymous Aurora dispenser); `apkeep` is a fallback for the base APK only (it needs a Play auth
   token, taken from `KITEPORT_GOOGLE_PLAY_AUTH_TOKEN` or the Aurora dispenser, plus
   `--accept-tos`). File bytes and SHA-256 are recorded in `manifest.json`; otherwise records
   `pending-download`.
-- Never writes downloaded binaries into the git workspace. The workflow uploads the artifact
-  directory as a GitHub Actions artifact; sync it to the NAS with `rsync` when it should be kept.
-- A version bump is reported as drift (exit 2) so the compat agent refreshes the fixture, re-runs the
-  static analysis if needed, and bumps the emulated version only after the probe passes.
+- Never writes downloaded binaries into the git workspace. The sentinel syncs new artifacts to the
+  NAS with `rsync`; no GitHub Actions artifact is uploaded.
+- A version bump is reported as drift (exit 2) so the compat agent downloads and reverse-engineers
+  the new binary, refreshes the fixture and docs, re-runs the live transport smoke, and bumps the
+  emulated version only after a probe passes. A failed probe still archives any session it created.

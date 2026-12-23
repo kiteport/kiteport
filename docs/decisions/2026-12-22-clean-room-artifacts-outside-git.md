@@ -15,7 +15,9 @@ repo holds only our clean reimplementation, own notes, redacted API-call fixture
   class-dump dumps, extracted bundles, large string extracts, raw HARs or third-party icons/screenshots.
 - `scripts/kiteport/compat-probe.mjs --check-mobile` downloads refreshed mobile artifacts to
   `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`) and records bytes + SHA-256 in
-  a manifest outside the repo; CI uploads it as the `kiteport-mobile-artifacts` workflow artifact.
+  a manifest outside the repo. (Amended 2026-12-23: the daily sentinel now runs in T3 Code and
+  stores artifacts under `~/kiteport/tmp/mobile-apps/`, archiving new versions to the NAS; the
+  GitHub Actions workflow and its `kiteport-mobile-artifacts` upload were removed.)
 - Audit history (not just HEAD) before pushing. If an artifact slips in, strip it, rewrite the branch
   and `git push --force-with-lease`. When rewriting, carry the final blob into every later commit's
   tree as well — later commits hold the older blob and silently revert the change.

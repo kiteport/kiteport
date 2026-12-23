@@ -76,3 +76,12 @@ Completed 2026-12-23: see the addendum above. Future app releases follow the sam
 with the probe or manually into `KITEPORT_MOBILE_ARTIFACT_DIR` / `tmp/`, copy to the NAS
 `data/kiteport/mobile-apps/`, keep dumps there, and commit only derived facts (headers, version,
 endpoint/behavior notes) and redacted fixtures.
+
+## Addendum (2026-12-23, T3 Code sentinel)
+
+The daily compatibility sentinel moved from the scheduled GitHub Actions workflow to a T3 Code
+scheduled task on the always-on Mac (superseding the workflow-artifact upload noted above; the
+`kiteport-compat.yml` workflow was removed). The probe now writes into
+`~/kiteport/tmp/mobile-apps/` in the T3 sentinel run (gitignored in the main checkout, outside the
+task worktree), and the sentinel agent archives new versions to the NAS. Downloaded binaries and
+dumps remain outside git; the clean-room rule is unchanged.

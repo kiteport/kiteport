@@ -44,14 +44,15 @@ copies at `~/kiteport/tmp/mobile-apps/ios/1.261218.19/` and
 `~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
 
 The mobile probe (`scripts/kiteport/compat-probe.mjs --check-mobile`) writes refreshed artifacts to
-`KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`) and never into the repo: the App
-Store lookup JSON, a `manifest.json`, the decrypted IPA (downloaded by default from
+`KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`; the T3 Code sentinel sets
+`~/kiteport/tmp/mobile-apps/`) and never into the repo: the App Store and Play Store lookup JSON, a
+`manifest.json`, the decrypted IPA (downloaded by default from
 `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`, override with
 `KITEPORT_IOS_IPA_URL`; bytes + SHA-256 recorded), and Android APKs when
 `KITEPORT_DOWNLOAD_ANDROID_APK=1` — `goopdl` preferred for the base + split APK set, `apkeep`
 fallback for the base APK only (with an Aurora/Google Play auth token and `--accept-tos`); file
-bytes + SHA-256 are recorded in `manifest.json`. CI uploads that directory as the
-`kiteport-mobile-artifacts` workflow artifact.
+bytes + SHA-256 are recorded in `manifest.json`. The T3 Code sentinel archives new artifact
+directories to the NAS; no GitHub Actions artifact is uploaded.
 
 Fetch/store with rsync over SSH:
 

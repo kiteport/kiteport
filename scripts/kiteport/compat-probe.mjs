@@ -39,7 +39,15 @@ const mobileFixture = JSON.parse(
 const keys = (value) => (value && typeof value === "object" ? Object.keys(value).sort() : []);
 const missing = (expected, actual) => (expected ?? []).filter((key) => !actual.includes(key));
 
-const report = { ok: true, drift: [], sessionId: null, events: 0, requestCounts: {}, mobile: null };
+const report = {
+  ok: true,
+  drift: [],
+  sessionId: null,
+  archived: false,
+  events: 0,
+  requestCounts: {},
+  mobile: null,
+};
 
 function mobileArtifactDir() {
   const configured = process.env.KITEPORT_MOBILE_ARTIFACT_DIR?.trim();
@@ -53,6 +61,14 @@ function writeJson(file, value) {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+function parsePlayVersion(html) {
+  for (const pattern of [/\[\["(\d+\.\d+\.\d+)"\]\]/, /\[\[\["(\d+\.\d+\.\d+)"\]\]\]/]) {
+    const version = pattern.exec(html)?.[1];
+    if (version !== undefined) return version;
+  }
+  return null;
+}
+
 async function checkMobileVersionsAndArtifacts() {
   const artifactDir = mobileArtifactDir();
   fs.mkdirSync(artifactDir, { recursive: true });
@@ -64,6 +80,7 @@ async function checkMobileVersionsAndArtifacts() {
     // first run
   }
   const checkedAt = new Date().toISOString();
+  const androidFixtureVersion = mobileFixture.android?.version ?? null;
   const mobile = {
     checkedAt,
     artifactDir,
@@ -71,8 +88,10 @@ async function checkMobileVersionsAndArtifacts() {
     iosFixtureVersion: mobileFixture.ios?.version ?? null,
     iosChanged: false,
     iosArtifact: null,
-    android: mobileFixture.android?.version ?? null,
-    androidFixtureVersion: mobileFixture.android?.version ?? null,
+    android: null,
+    androidLatest: null,
+    androidFixtureVersion,
+    androidChanged: false,
     androidArtifact: null,
   };
 
@@ -174,13 +193,48 @@ async function checkMobileVersionsAndArtifacts() {
     );
   }
 
-  // Android: optional APK refresh (never written inside the repo). goopdl is preferred because it
-  // fetches the split APK set; apkeep only fetches the base APK and needs a Play auth token.
+  // Android: Play version lookup + optional APK refresh (never written inside the repo). goopdl is
+  // preferred because it fetches the split APK set; apkeep only fetches the base APK and needs a
+  // Play auth token.
+  let androidVersion = androidFixtureVersion;
   try {
-    const androidDir = path.join(artifactDir, "android", mobile.android ?? "latest");
+    const lookup = await fetch(
+      "https://play.google.com/store/apps/details?id=com.anthropic.claude&hl=en&gl=US",
+      {
+        headers: {
+          "user-agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0 Safari/537.36",
+        },
+      },
+    );
+    if (!lookup.ok) throw new Error(`Play Store lookup returned HTTP ${lookup.status}`);
+    const version = parsePlayVersion(await lookup.text());
+    if (version === null) throw new Error("Play Store lookup returned no version");
+    androidVersion = version;
+    mobile.android = version;
+    mobile.androidLatest = version;
+    writeJson(path.join(artifactDir, `android-lookup-${version}.json`), {
+      checkedAt,
+      source: "https://play.google.com/store/apps/details?id=com.anthropic.claude",
+      version,
+    });
+    if (androidFixtureVersion !== null && version !== androidFixtureVersion) {
+      mobile.androidChanged = true;
+      report.drift.push(
+        `Android app version changed: fixture ${androidFixtureVersion} -> latest ${version} (refresh fixture, then bump emulated version after the probe passes)`,
+      );
+    }
+  } catch (error) {
+    report.drift.push(
+      `Android Play Store check failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  try {
+    const androidDir = path.join(artifactDir, "android", androidVersion ?? "latest");
     const artifact = {
       platform: "android",
-      version: mobile.android,
+      version: androidVersion,
       checkedAt,
       path: androidDir,
       source: "Google Play (com.anthropic.claude)",
@@ -289,7 +343,7 @@ if (checkMobile) {
   try {
     const environments = await client.listEnvironments();
     const goldenEnvKeys = golden.environments ?? [];
-    const envDrift = missing(goldenEnvKeys, keys(environments[0]));
+    const envDrift = missing(goldenEnvKeys, keys(environments[0]?.raw));
     if (goldenEnvKeys.length > 0 && environments.length > 0 && envDrift.length > 0) {
       report.drift.push(`environment fields missing: ${envDrift.join(", ")}`);
     }
@@ -302,7 +356,20 @@ if (checkMobile) {
       tags: ["kiteport", "compat-probe"],
     });
     report.sessionId = session.id;
-    const sessionDrift = missing(golden.session ?? [], keys(session.raw));
+    // POST /v1/sessions returns a create response; GET session metadata carries the full shape.
+    const detailResponse = await client.gateway.request({
+      method: "GET",
+      path: `/v1/code/sessions/${encodeURIComponent(session.id)}`,
+      label: "sessions.get",
+    });
+    const envelopeDrift = missing(golden.sessionDetailEnvelope ?? [], keys(detailResponse.body));
+    if ((golden.sessionDetailEnvelope ?? []).length > 0 && envelopeDrift.length > 0) {
+      report.drift.push(`session detail envelope fields missing: ${envelopeDrift.join(", ")}`);
+    }
+    const detail = detailResponse.body.response_shape;
+    const detailSource =
+      detail !== null && typeof detail === "object" ? detail : detailResponse.body;
+    const sessionDrift = missing(golden.session ?? [], keys(detailSource));
     if ((golden.session ?? []).length > 0 && sessionDrift.length > 0) {
       report.drift.push(`session fields missing: ${sessionDrift.join(", ")}`);
     }
@@ -330,12 +397,21 @@ if (checkMobile) {
     for (const essential of golden.essentialEventTypes ?? []) {
       if (!seenTypes.has(essential)) report.drift.push(`event type missing: ${essential}`);
     }
-    await client.archiveSession(session.id).catch(() => undefined);
-    report.requestCounts = client.stats().byLabel;
+    report.archived = await client.archiveSession(session.id).then(
+      () => true,
+      () => false,
+    );
   } catch (error) {
     report.ok = false;
     report.drift.push(error instanceof Error ? error.message : String(error));
   } finally {
+    if (report.sessionId !== null && !report.archived) {
+      report.archived = await client.archiveSession(report.sessionId).then(
+        () => true,
+        () => false,
+      );
+    }
+    report.requestCounts = client.stats().byLabel;
     client.close();
     fs.rmSync(home, { recursive: true, force: true });
   }

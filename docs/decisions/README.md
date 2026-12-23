@@ -13,3 +13,4 @@ Short architecture decision records. Newest decisions are appended as `YYYY-MM-D
 | [0006 — npm `kiteport` launcher + GitHub Releases; own update surface; version scheme](./0006-packaging-updates-and-identity.md)                   | accepted                              |
 | [2026-12-22 — iOS client header profile from the 1.261218.19 IPA; undecoded headers omitted](./2026-12-22-ios-client-header-profile.md)            | accepted                              |
 | [2026-12-22 — Mobile app study artifacts outside git; only derived facts committed](./2026-12-22-clean-room-artifacts-outside-git.md)              | accepted (user constraint)            |
+| [2026-12-23 — Compatibility sentinel runs as a T3 Code scheduled task on the always-on Mac](./2026-12-23-compatibility-sentinel-in-t3-code.md)     | accepted (user decision)              |
