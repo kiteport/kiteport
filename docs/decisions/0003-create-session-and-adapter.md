@@ -31,4 +31,9 @@ needs no TTY or browser.
 
 - Very small adapter surface to maintain; upstream adapter improvements arrive via rebase.
 - Cloud events are message-complete (no token-level deltas); streaming cadence is poll-based.
-- MCP tool callbacks and local subagent transcript lookups are stubs (return empty/null).
+- Subagent launch-tool and model lookups read the stored cloud event log (no local transcript
+  files). MCP control requests (`mcp_status`, `mcp_reconnect`, `mcp_read_resource`,
+  `list_permission_rules`, `mcp_call`) round-trip through cloud `control_request`/`control_response`
+  events; the cloud events API rejects direct `mcp_call` for cloud-provided MCP servers
+  (`direct_execution_not_accepted`), so `supportsDynamicToolCallbacks` is declared off while cloud
+  turns still use those MCP tools and `mcp_status` reports them.
