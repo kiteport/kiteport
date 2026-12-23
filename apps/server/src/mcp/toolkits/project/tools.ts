@@ -257,9 +257,39 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const CloudSessionImportTool = Tool.make("t3_cloud_session_import", {
+  ...shared,
+  description:
+    "Import an existing Claude Code cloud session as a thread in a project, with its transcript. Repeating the import returns the same thread.",
+  parameters: Schema.Struct({
+    projectId: ProjectId,
+    cloudSessionId: TrimmedNonEmptyString,
+    title: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    projectId: ProjectId,
+    cloudSessionId: TrimmedNonEmptyString,
+    title: TrimmedNonEmptyString,
+    created: Schema.Boolean,
+    transcriptEntries: NonNegativeInt,
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    ServerConfig.ServerConfig,
+    ThreadLaunchService.ThreadLaunchService,
+    ThreadImportService.ThreadImportService,
+  ],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  // A CLI or API import runs outside a thread.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
+  CloudSessionImportTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

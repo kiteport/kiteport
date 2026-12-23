@@ -6,17 +6,19 @@ import * as NodeReadlinePromises from "node:readline/promises";
 
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as CliError from "effect/cli/CliError";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as CliService from "../cli/service.ts";
 import { runCloudCommand } from "../cli/connect.ts";
+import { printJson, reportThreadErrors, resolveProject, withThreadTools } from "../cli/thread.ts";
 import { readSetup, setUp } from "../cli/up.ts";
 import * as ServerConfig from "../config.ts";
 import { runBrowserLogin, type BrowserLoginResult } from "./browserLogin.ts";
@@ -779,6 +781,117 @@ function extractProbeText(payload: Record<string, unknown>): string {
   if (typeof payload.result === "string") return payload.result;
   return "";
 }
+
+// import
+
+const CloudSessionImportResult = Schema.Struct({
+  threadId: Schema.String,
+  projectId: Schema.String,
+  cloudSessionId: Schema.String,
+  title: Schema.String,
+  created: Schema.Boolean,
+  transcriptEntries: Schema.Number,
+});
+
+export const kiteportImportCommand = Command.make("import", {
+  ...projectLocationFlags,
+  sessionId: Argument.String("session").pipe(
+    Argument.withDescription("Claude Code cloud session id (session_… or cse_…)."),
+    Argument.optional,
+  ),
+  project: Flag.String("project").pipe(
+    Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
+    Flag.withDefault("."),
+  ),
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print the result as JSON."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Import an existing Claude Code cloud session as a T3 thread in a project, with its transcript. The next turn continues the same cloud session.",
+  ),
+  Command.withExamples([
+    {
+      command: "kiteport import session_abc123 --project .",
+      description: "Import a cloud session into the current project.",
+    },
+    {
+      command: "kiteport import",
+      description: "Pick a recent active cloud session interactively.",
+    },
+  ]),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.import")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: flags.json,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      let sessionId = Option.getOrUndefined(flags.sessionId)?.trim() || undefined;
+      if (sessionId === undefined) {
+        const listed = yield* Effect.tryPromise({
+          try: async () => {
+            const page = await runtime.client.listSessions({
+              statuses: "active",
+              limit: 20,
+              fresh: true,
+            });
+            return page.sessions.filter((session) => session.environmentKind === "anthropic_cloud");
+          },
+          catch: (cause) =>
+            fail(
+              `Could not list Claude cloud sessions: ${cause instanceof Error ? cause.message : String(cause)}`,
+            ),
+        });
+        if (listed.length === 0) {
+          return yield* fail("No active Claude Code cloud sessions found.");
+        }
+        if (flags.json || !process.stdin.isTTY) {
+          const choices = listed
+            .map(
+              (session, index) =>
+                `  ${index + 1}. ${session.id}${session.title !== undefined ? `  -  ${session.title}` : ""}`,
+            )
+            .join("\n");
+          return yield* fail(
+            `Pass a cloud session id (session_… or cse_…). Active cloud sessions:\n${choices}`,
+          );
+        }
+        yield* Console.log("Active Claude Code cloud sessions:");
+        listed.forEach((session, index) => {
+          process.stdout.write(
+            `  ${index + 1}. ${session.id}${session.title !== undefined ? `  -  ${session.title}` : ""}\n`,
+          );
+        });
+        const answer = yield* Effect.promise(() => promptLine(`Select 1-${listed.length} [1]: `));
+        const index = answer.length === 0 ? 0 : Number(answer) - 1;
+        const chosen =
+          listed[Number.isInteger(index) && index >= 0 && index < listed.length ? index : 0]!;
+        sessionId = chosen.id;
+      }
+      const chosenSessionId = sessionId;
+      yield* withThreadTools(
+        { baseDir: flags.baseDir, json: flags.json, clientLabel: "kiteport import" },
+        Effect.fn("kiteport.cli.import.session")(function* (tools) {
+          const project = yield* resolveProject(tools, flags.project);
+          const result = yield* tools.call(
+            "t3_cloud_session_import",
+            { projectId: project.id, cloudSessionId: chosenSessionId },
+            CloudSessionImportResult,
+          );
+          if (flags.json) {
+            yield* printJson(result);
+          } else {
+            yield* Console.log(
+              `${result.created ? "Imported" : "Already imported"} ${result.cloudSessionId} as thread ${result.threadId} in project "${project.title}" (${result.transcriptEntries} transcript entries).`,
+            );
+          }
+        }),
+      ).pipe(reportThreadErrors);
+    }),
+  ),
+);
 
 // cleanup
 

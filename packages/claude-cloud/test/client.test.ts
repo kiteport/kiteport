@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ClaudeCloudClient, parsePollProfile, POLL_PROFILES } from "../src/client.ts";
+import {
+  ClaudeCloudClient,
+  CloudSessionImportError,
+  normalizeCloudSessionId,
+  parsePollProfile,
+  POLL_PROFILES,
+  transcriptFromEvents,
+} from "../src/client.ts";
 import { CloudStore } from "../src/store.ts";
+import { normalizeEvent } from "../src/types.ts";
 
 interface Recorded {
   readonly method: string;
@@ -299,6 +307,220 @@ describe("ClaudeCloudClient", () => {
     expect(client.pollIntervalMs({ workerStatus: "requires_action" })).toBe(2_500);
     expect(client.pollIntervalMs({ workerStatus: "idle" })).toBe(10_000);
     expect(client.pollIntervalMs({ workerStatus: "idle", idleSettled: true })).toBe(60_000);
+  });
+
+  it("maps historical events into user, assistant, reasoning and tool transcript entries", () => {
+    const rawEvents: Array<Record<string, unknown>> = [
+      {
+        sequence_num: "1",
+        event_type: "user",
+        source: "client",
+        created_at: "2026-12-22T00:00:01.000Z",
+        payload: {
+          type: "user",
+          message: { role: "user", content: [{ type: "text", text: "Run echo hello" }] },
+        },
+      },
+      {
+        sequence_num: "2",
+        event_type: "system",
+        source: "worker",
+        created_at: "2026-12-22T00:00:02.000Z",
+        payload: {
+          type: "system",
+          subtype: "init",
+          session_id: "11111111-1111-4111-8111-111111111111",
+        },
+      },
+      {
+        sequence_num: "3",
+        event_type: "assistant",
+        source: "worker",
+        created_at: "2026-12-22T00:00:03.000Z",
+        payload: {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "Need a command." },
+              { type: "text", text: "Running it." },
+              {
+                type: "tool_use",
+                id: "toolu_01",
+                name: "Bash",
+                input: { command: "echo hello" },
+              },
+              {
+                type: "tool_use",
+                id: "toolu_02",
+                name: "Read",
+                input: { file_path: "/tmp/a" },
+              },
+            ],
+          },
+        },
+      },
+      {
+        sequence_num: "4",
+        event_type: "user",
+        source: "worker",
+        created_at: "2026-12-22T00:00:04.000Z",
+        payload: {
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "toolu_01", content: "hello", is_error: false },
+              { type: "tool_result", tool_use_id: "toolu_02", content: "nope", is_error: true },
+            ],
+          },
+        },
+      },
+      {
+        sequence_num: "5",
+        event_type: "assistant",
+        source: "worker",
+        created_at: "2026-12-22T00:00:05.000Z",
+        payload: {
+          type: "assistant",
+          parent_tool_use_id: "toolu_01",
+          message: { role: "assistant", content: [{ type: "text", text: "Subagent note" }] },
+        },
+      },
+      {
+        sequence_num: "6",
+        event_type: "result",
+        source: "worker",
+        created_at: "2026-12-22T00:00:06.000Z",
+        payload: { type: "result", subtype: "success", result: "Done." },
+      },
+    ];
+    const events = rawEvents
+      .map(normalizeEvent)
+      .filter((event): event is NonNullable<typeof event> => event !== undefined);
+    expect(transcriptFromEvents(events)).toEqual({
+      nativeSessionId: "11111111-1111-4111-8111-111111111111",
+      entries: [
+        { type: "user", text: "Run echo hello", createdAt: "2026-12-22T00:00:01.000Z" },
+        { type: "reasoning", text: "Need a command.", createdAt: "2026-12-22T00:00:03.000Z" },
+        { type: "assistant", text: "Running it.", createdAt: "2026-12-22T00:00:03.000Z" },
+        {
+          type: "tool",
+          toolUseId: "toolu_01",
+          toolName: "Bash",
+          input: { command: "echo hello" },
+          output: "hello",
+          isError: false,
+          createdAt: "2026-12-22T00:00:03.000Z",
+          completedAt: "2026-12-22T00:00:04.000Z",
+        },
+        {
+          type: "tool",
+          toolUseId: "toolu_02",
+          toolName: "Read",
+          input: { file_path: "/tmp/a" },
+          output: "nope",
+          isError: true,
+          createdAt: "2026-12-22T00:00:03.000Z",
+          completedAt: "2026-12-22T00:00:04.000Z",
+        },
+      ],
+    });
+  });
+
+  it("paginates and ingests session history for import", async () => {
+    const store = new CloudStore({ path: ":memory:" });
+    const allEvents = [
+      {
+        sequence_num: "1",
+        event_id: "e1",
+        event_type: "user",
+        payload: {
+          type: "user",
+          message: { role: "user", content: [{ type: "text", text: "One" }] },
+        },
+      },
+      {
+        sequence_num: "2",
+        event_id: "e2",
+        event_type: "assistant",
+        payload: {
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: "Two" }] },
+        },
+      },
+      {
+        sequence_num: "3",
+        event_id: "e3",
+        event_type: "assistant",
+        payload: {
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: "Three" }] },
+        },
+      },
+    ];
+    const { client, requests } = makeClient(
+      (request) => {
+        if (request.url.includes("/events")) {
+          const url = new URL(request.url);
+          const cursor = Number(url.searchParams.get("cursor") ?? "0");
+          const limit = Number(url.searchParams.get("limit") ?? "200");
+          const page = allEvents
+            .filter((event) => Number(event.sequence_num) > cursor)
+            .slice(0, limit);
+          return json({ data: page });
+        }
+        return json({
+          response_shape: {
+            id: "cse_abc",
+            status: "active",
+            environment_kind: "anthropic_cloud",
+            title: "Imported",
+            config: { model: "claude-sonnet-5-5" },
+          },
+        });
+      },
+      { store },
+    );
+    const imported = await client.loadSessionForImport("cse_abc", { limit: 2 });
+    expect(imported.sessionId).toBe("session_abc");
+    expect(imported.session.title).toBe("Imported");
+    expect(imported.events.map((event) => event.sequenceNum)).toEqual(["1", "2", "3"]);
+    expect(
+      imported.transcript.map((entry) => (entry.type === "tool" ? entry.toolName : entry.text)),
+    ).toEqual(["One", "Two", "Three"]);
+    expect(store.eventCount("session_abc")).toBe(3);
+    expect(requests.filter((request) => request.url.includes("/events")).length).toBe(2);
+    store.close();
+  });
+
+  it("reports clear import errors for missing, archived and non-cloud sessions", async () => {
+    expect(normalizeCloudSessionId("cse_abc123")).toBe("session_abc123");
+    expect(normalizeCloudSessionId("session_abc123")).toBe("session_abc123");
+    const errors: Array<CloudSessionImportError> = [];
+    for (const [status, body] of [
+      [404, { error: { type: "not_found_error", message: "missing" } }],
+      [200, { response_shape: { id: "cse_arch", status: "archived" } }],
+      [
+        200,
+        {
+          response_shape: {
+            id: "cse_bridge",
+            status: "active",
+            environment_kind: "bridge",
+          },
+        },
+      ],
+    ] as const) {
+      const { client } = makeClient(() => json(body, status));
+      errors.push(await client.getSessionForImport("cse_x").catch((error) => error));
+    }
+    expect(errors.map((error) => error.code)).toEqual(["missing", "archived", "not_cloud"]);
+    expect(errors.map((error) => error.message)).toEqual([
+      "Cloud session session_x was not found.",
+      "Cloud session session_arch is archived. Unarchive it in Claude before importing.",
+      "Session session_bridge is not a Claude Code cloud session (environment kind: bridge).",
+    ]);
   });
 
   it("archives and renames sessions", async () => {

@@ -58,9 +58,13 @@ scripts.
   on; conversation rollback/fork limited.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
   claude.ai/code (used by `kiteport login`/`up`).
-- **`cli.ts`**: `kiteport up | login | logout | status | doctor | probe | cleanup`; other commands
-  (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI commands with
-  Kiteport defaults and branding.
+- **`CloudSessionImport.ts`**: imports an existing Claude Code cloud session (by id or from
+  `GET /v1/code/sessions`) as a T3 thread with its user/assistant/thinking/tool transcript. The
+  cloud id is linked in SQLite, history is ingested so reopening does not refetch it, and re-import
+  returns the existing thread. Exposed through the `t3_cloud_session_import` MCP tool.
+- **`cli.ts`**: `kiteport up | login | logout | status | doctor | import | probe | cleanup`; other
+  commands (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI
+  commands with Kiteport defaults and branding.
 
 ### Upstream fork surface
 
