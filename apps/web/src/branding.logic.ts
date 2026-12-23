@@ -23,8 +23,9 @@ export function resolveWebAppStageLabel(input: {
   readonly development: boolean;
 }): string {
   return (
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
-    resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Beta")
+    resolveHostedAppChannelLabel(input.hostedAppChannel) ??
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stage label, part of the product name
+    (input.development ? "Dev" : "Unofficial")
   );
 }
 

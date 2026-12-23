@@ -35,4 +35,5 @@
   download a runtime or the app Update button can be tested end-to-end against a published release.
 - npm trusted publishing must be configured for `kiteport/kiteport` + workflow
   `kiteport-release.yml` (or a user-provided token).
-- Web-client branding inside `apps/web` is minimal (environment label comes from the server).
+- Web-client branding inside `apps/web` is minimal: Kiteport naming and the unofficial note, while
+  upstream T3 Code copy and icons remain (issue #16).
