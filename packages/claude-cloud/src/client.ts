@@ -155,6 +155,71 @@ export function defaultKiteportHome(env: NodeJS.ProcessEnv = process.env): strin
 
 const aborted = (signal?: AbortSignal): boolean => signal?.aborted === true;
 
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Sleep that resolves early when the stream is aborted. */
+function abortableStreamSleep(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (ms <= 0 || aborted(signal)) return Promise.resolve();
+  if (signal === undefined) return sleep(ms);
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const onAbort = () => done();
+    signal.addEventListener("abort", onAbort, { once: true });
+    sleep(ms).then(done, done);
+  });
+}
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Parse a per-session event-stream frame. Only `client_event` frames carry persisted events; the
+ * payload is the event envelope, or an envelope wrapped under `event`/`client_event`/`data`.
+ */
+export function parseStreamEventFrame(frame: SseFrame): CloudEventEnvelope | undefined {
+  if (frame.event !== "client_event") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(frame.data) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!record(parsed)) return undefined;
+  const candidates = [parsed];
+  for (const key of ["event", "client_event", "data"]) {
+    const nested = parsed[key];
+    if (record(nested)) candidates.push(nested);
+  }
+  for (const candidate of candidates) {
+    const event = normalizeEvent(candidate);
+    if (event !== undefined) return event;
+  }
+  return undefined;
+}
+
+export interface SessionEventStreamOptions {
+  readonly fromSequenceNum: number;
+  readonly signal?: AbortSignal;
+  readonly controlOnly?: boolean;
+  /**
+   * Extra connection attempts after the stream closes or fails with a retryable error. Default
+   * `Infinity`; pass `0` to consume one connection attempt and let the caller decide.
+   */
+  readonly maxReconnects?: number;
+  /** Base reconnect delay in ms (doubles per attempt, capped at 30 s). Default 1000. */
+  readonly reconnectDelayMs?: number;
+}
+
 export class ClaudeCloudClient {
   readonly gateway: ClaudeCloudGateway;
   readonly profile: TransportProfile;
@@ -163,6 +228,7 @@ export class ClaudeCloudClient {
   readonly homeDir: string;
   private readonly tokenProvider: ClaudeCloudClientOptions["tokenProvider"];
   private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(options: ClaudeCloudClientOptions = {}) {
     this.homeDir = options.homeDir ?? defaultKiteportHome();
@@ -173,6 +239,7 @@ export class ClaudeCloudClient {
     });
     this.tokenProvider = options.tokenProvider;
     this.now = options.now ?? Date.now;
+    this.sleep = options.sleep ?? defaultSleep;
     this.pollProfile = POLL_PROFILES[parsePollProfile(options.pollProfile)];
     this.gateway = new ClaudeCloudGateway({
       profile: this.profile,
@@ -181,7 +248,7 @@ export class ClaudeCloudClient {
       ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
       ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
-      ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
+      sleep: this.sleep,
       ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
       ...(options.minSpacingMs !== undefined ? { minSpacingMs: options.minSpacingMs } : {}),
       ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
@@ -643,16 +710,27 @@ export class ClaudeCloudClient {
     }
   }
 
-  /** Per-session event stream. Replays events after `fromSequenceNum`, then follows live. */
+  /**
+   * Per-session event stream (raw SSE frames). Replays persisted events after `fromSequenceNum`,
+   * then follows live. Reconnects after close/retryable errors using the last seen sequence number
+   * as `from_sequence_num` and `Last-Event-ID`; rejects immediately on non-retryable HTTP errors.
+   */
   async *streamSessionEvents(
     sessionId: string,
-    options: {
-      readonly fromSequenceNum: number;
-      readonly signal?: AbortSignal;
-      readonly controlOnly?: boolean;
-    },
+    options: SessionEventStreamOptions,
   ): AsyncGenerator<SseFrame, void, void> {
+    const maxReconnects = options.maxReconnects ?? Number.POSITIVE_INFINITY;
+    const reconnectDelayMs = options.reconnectDelayMs ?? 1_000;
     let from = options.fromSequenceNum;
+    let lastEventId = String(from);
+    let reconnects = 0;
+    const retryDelay = (error?: unknown): number => {
+      if (error instanceof ClaudeCloudError && error.retryAfterMs !== undefined) {
+        return error.retryAfterMs;
+      }
+      return Math.min(reconnectDelayMs * 2 ** Math.min(reconnects, 5), 30_000);
+    };
+
     while (!aborted(options.signal)) {
       let response: Response;
       try {
@@ -663,40 +741,73 @@ export class ClaudeCloudClient {
               from_sequence_num: from,
               ...(options.controlOnly === true ? { control_only: 1 } : {}),
             },
-            headers: { "last-event-id": String(from) },
+            headers: { "last-event-id": lastEventId },
             label: "events.stream",
             ...(options.signal !== undefined ? { signal: options.signal } : {}),
           },
         );
       } catch (error) {
         if (aborted(options.signal)) return;
-        if (error instanceof ClaudeCloudError && (error.status === 404 || error.status === 410)) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        if (error instanceof ClaudeCloudError && !error.retryable) throw error;
+        if (reconnects >= maxReconnects) throw error;
+        const delay = retryDelay(error);
+        reconnects += 1;
+        await abortableStreamSleep(this.sleep, delay, options.signal);
         continue;
       }
+      let streamError: unknown;
       try {
         for await (const frame of parseSse(
           response.body as ReadableStream<Uint8Array>,
           options.signal,
         )) {
+          if (frame.id !== undefined && frame.id.length > 0) {
+            lastEventId = frame.id;
+          }
           if (frame.event === "client_event") {
-            try {
-              const parsed = JSON.parse(frame.data) as Record<string, unknown>;
-              const seq = Number(parsed.sequence_num);
-              if (Number.isFinite(seq) && seq > from) from = seq;
-            } catch {
-              // keep the previous cursor
+            const event = parseStreamEventFrame(frame);
+            if (event !== undefined) {
+              const seq = Number(event.sequenceNum);
+              if (Number.isFinite(seq) && seq > from) {
+                from = seq;
+                if (frame.id === undefined || frame.id.length === 0) {
+                  lastEventId = String(seq);
+                }
+              }
             }
           }
           yield frame;
         }
-      } catch {
-        if (aborted(options.signal)) return;
+      } catch (error) {
+        streamError = error;
       }
       if (aborted(options.signal)) return;
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      if (reconnects >= maxReconnects) {
+        if (streamError !== undefined) throw streamError;
+        return;
+      }
+      const delay = retryDelay(streamError);
+      reconnects += 1;
+      await abortableStreamSleep(this.sleep, delay, options.signal);
+    }
+  }
+
+  /**
+   * Consume the per-session SSE stream as normalized persisted `client_event` envelopes in
+   * ascending sequence order. Reconnect replays already seen sequences are skipped.
+   */
+  async *streamSessionEventEnvelopes(
+    sessionId: string,
+    options: SessionEventStreamOptions,
+  ): AsyncGenerator<CloudEventEnvelope, void, void> {
+    let lastSeq = options.fromSequenceNum;
+    for await (const frame of this.streamSessionEvents(sessionId, options)) {
+      const event = parseStreamEventFrame(frame);
+      if (event === undefined) continue;
+      const seq = Number(event.sequenceNum);
+      if (!Number.isFinite(seq) || seq <= lastSeq) continue;
+      lastSeq = seq;
+      yield event;
     }
   }
 
