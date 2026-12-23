@@ -181,5 +181,4 @@ environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
   turns can still call those MCP tools themselves, and `mcp_status` works.
 - T3's own MCP server and user MCP config injection into the cloud VM; transcript-only subagent
   details such as effort.
-- Reading/writing `~/.t3` or requiring the `t3` CLI/package (one upstream exception under sudo in
-  `kiteport browser setup`, issue #19).
+- Reading/writing `~/.t3` or requiring the `t3` CLI/package.

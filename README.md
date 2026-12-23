@@ -129,8 +129,7 @@ Honest status for each T3 Code capability. This table is updated as features lan
 | Environment label | machine name   | **Kiteport**                                            |
 
 Kiteport keeps its state in `~/.kiteport`, never shells out to `t3`, and ignores inherited `T3CODE_*`
-variables for its own defaults. One upstream fallback (`kiteport browser setup` under sudo) still
-resolves `$SUDO_USER`'s `~/.t3` (#19). Both servers appear in the T3 Code app as separate environments.
+variables for its own defaults. Both servers appear in the T3 Code app as separate environments.
 
 ## Configuration
 
