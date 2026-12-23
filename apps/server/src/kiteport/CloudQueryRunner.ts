@@ -36,6 +36,8 @@ interface OpenState {
   apiCursor: number;
   wake: (() => void) | undefined;
   fiber: Fiber.Fiber<void, never> | undefined;
+  readonly pollAbort: AbortController;
+  unsubscribeCoordinator: (() => void) | undefined;
   readonly abortControllers: Map<string, AbortController>;
 }
 
@@ -260,8 +262,19 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         apiCursor: highestStored,
         wake: undefined,
         fiber: undefined,
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- plain async fetchEvents takes an AbortSignal that outlives one Effect step
+        pollAbort: new AbortController(),
+        unsubscribeCoordinator: undefined,
         abortControllers: new Map(),
       };
+      const coordinator = runtime.coordinator;
+      let coordinatorPaused = coordinator.paused;
+      state.unsubscribeCoordinator = coordinator.subscribe((next) => {
+        if (next.paused !== coordinatorPaused) {
+          coordinatorPaused = next.paused;
+          wakePoller(state);
+        }
+      });
 
       // Apply the requested model controls to a freshly created session before the first prompt.
       if (resolved.created) {
@@ -326,6 +339,7 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         for (let page = 0; page < 8; page++) {
           const fetched = await client.fetchEvents(state.cloudSessionId, state.apiCursor, {
             limit: 200,
+            signal: state.pollAbort.signal,
           });
           if (fetched.events.length === 0) return;
           const ingested = store.ingestEvents(state.cloudSessionId, fetched.events);
@@ -346,11 +360,28 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
 
       const pollLoop = Effect.gen(function* () {
         while (!state.closed) {
-          yield* Effect.tryPromise({
-            try: pollOnce,
-            catch: (cause) => runnerError("poll", cause),
-          }).pipe(Effect.ignore);
+          if (!coordinator.paused) {
+            yield* Effect.tryPromise({
+              try: pollOnce,
+              catch: (cause) => runnerError("poll", cause),
+            }).pipe(Effect.ignore);
+          }
           if (state.closed) break;
+          if (coordinator.paused) {
+            yield* Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  state.wake = resolve;
+                  // Re-check after registering the wake hook so a transition cannot be missed.
+                  if (!coordinator.paused || state.closed) {
+                    state.wake = undefined;
+                    resolve();
+                  }
+                }),
+            ).pipe(Effect.ignore);
+            state.wake = undefined;
+            continue;
+          }
           const interval = client.pollIntervalMs({
             workerStatus: state.workerStatus,
             idleSettled: state.settled,
@@ -490,6 +521,9 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         close: Effect.gen(function* () {
           if (state.closed) return;
           state.closed = true;
+          state.unsubscribeCoordinator?.();
+          state.unsubscribeCoordinator = undefined;
+          state.pollAbort.abort();
           for (const controller of state.abortControllers.values()) controller.abort();
           state.abortControllers.clear();
           wakePoller(state);

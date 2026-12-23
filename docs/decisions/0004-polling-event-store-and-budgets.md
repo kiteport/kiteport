@@ -25,4 +25,7 @@
 - The gateway pause gate and tests exist; wiring the "T3 clients connected → resume" coordinator to
   actually pause between clients is the remaining server step. The query poller only runs while a
   provider session/thread is open, so an idle server with no open threads already makes no calls.
+  _Amendment 2026-12-23:_ the pause coordinator is now wired (`ClientConnectionCoordinator` +
+  `ws.ts`); zero connected T3 clients pause the gateway and stop the query poller, and connecting
+  resumes discovery/traffic.
 - `events/stream` replacement for polling is implemented in the client but not yet the default.

@@ -34,6 +34,7 @@ import {
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
 import { ProviderDriverError } from "../provider/Errors.ts";
 import * as ServerConfig from "../config.ts";
+import { formatClientGateTransition } from "./ClientConnectionCoordinator.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
 import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 
@@ -104,6 +105,13 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
   }) {
     const serverConfig = yield* ServerConfig.ServerConfig;
     const runtime = getCloudRuntime(serverConfig.baseDir);
+    const gateTransition = runtime.enableClientPauseGate();
+    if (gateTransition !== undefined) {
+      yield* Effect.logInfo(formatClientGateTransition(gateTransition), {
+        connectedClients: gateTransition.connectedClients,
+        paused: gateTransition.paused,
+      });
+    }
     const cloudRunner = makeCloudQueryRunner(runtime);
     const continuationGroupKey = `claude-cloud:${instanceId}`;
 

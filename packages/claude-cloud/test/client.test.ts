@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- pause test observes a held request with a tiny wait
 import { describe, expect, it } from "vite-plus/test";
 
 import { ClaudeCloudClient, parsePollProfile, POLL_PROFILES } from "../src/client.ts";
@@ -299,6 +300,29 @@ describe("ClaudeCloudClient", () => {
     expect(client.pollIntervalMs({ workerStatus: "requires_action" })).toBe(2_500);
     expect(client.pollIntervalMs({ workerStatus: "idle" })).toBe(10_000);
     expect(client.pollIntervalMs({ workerStatus: "idle", idleSettled: true })).toBe(60_000);
+  });
+
+  it("pauses all requests with pause() until resume()", async () => {
+    const { client, requests } = makeClient(() => json({ data: [], resume_token: "resume" }));
+    expect(client.isPaused).toBe(false);
+    client.pause();
+    expect(client.isPaused).toBe(true);
+    expect(client.stats().paused).toBe(true);
+
+    let settled = false;
+    const pending = client.listSessions({ fresh: true }).then((result) => {
+      settled = true;
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(settled).toBe(false);
+    expect(requests).toHaveLength(0);
+
+    client.resume();
+    await pending;
+    expect(settled).toBe(true);
+    expect(client.isPaused).toBe(false);
+    expect(requests).toHaveLength(1);
   });
 
   it("archives and renames sessions", async () => {
