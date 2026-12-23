@@ -1,5 +1,7 @@
 /** Wire types observed from api.anthropic.com (Dec 2026). Kept loose: the API is undocumented. */
 
+import { ClaudeCloudError } from "./errors.ts";
+
 export interface CloudEnvironment {
   readonly id: string;
   readonly name: string;
@@ -79,8 +81,54 @@ export interface CloudEventAck {
   readonly duplicate: boolean;
 }
 
-/** A stream-json user message payload, as posted to /v1/code/sessions/{id}/events. */
-export type CloudMessageContent = ReadonlyArray<Record<string, unknown>>;
+export const CLOUD_SUPPORTED_IMAGE_MEDIA_TYPES = [
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const;
+export type CloudSupportedImageMediaType = (typeof CLOUD_SUPPORTED_IMAGE_MEDIA_TYPES)[number];
+
+const cloudSupportedImageMediaTypes = new Set<string>(CLOUD_SUPPORTED_IMAGE_MEDIA_TYPES);
+
+/**
+ * A cloud user-event content block. The cloud worker accepts text, image and tool_result blocks
+ * (document blocks are silently ignored and PDFs must be sent as text when needed).
+ */
+export interface CloudTextContentBlock {
+  readonly type: "text";
+  readonly text: string;
+}
+
+export interface CloudImageSource {
+  readonly type: "base64";
+  readonly media_type: CloudSupportedImageMediaType;
+  readonly data: string;
+}
+
+export interface CloudImageContentBlock {
+  readonly type: "image";
+  readonly source: CloudImageSource;
+}
+
+export type CloudToolResultContent =
+  | string
+  | ReadonlyArray<CloudTextContentBlock | CloudImageContentBlock>;
+
+export interface CloudToolResultContentBlock {
+  readonly type: "tool_result";
+  readonly tool_use_id: string;
+  readonly content?: CloudToolResultContent;
+  readonly is_error?: boolean;
+}
+
+export type CloudContentBlock =
+  | CloudTextContentBlock
+  | CloudImageContentBlock
+  | CloudToolResultContentBlock;
+
+/** A stream-json user message payload content array, as posted to /v1/code/sessions/{id}/events. */
+export type CloudMessageContent = ReadonlyArray<CloudContentBlock>;
 
 export interface CloudUserPayload {
   readonly type: "user";
@@ -94,10 +142,105 @@ export interface CloudUserPayload {
   readonly [key: string]: unknown;
 }
 
-export interface CloudContentBlock {
-  readonly type: string;
-  readonly text?: string;
-  readonly [key: string]: unknown;
+function normalizeCloudContentBlock(raw: unknown, index: number): CloudContentBlock {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ClaudeCloudError("protocol", `Cloud user content block ${index} must be an object.`);
+  }
+  const block = raw as Record<string, unknown>;
+  switch (block.type) {
+    case "text": {
+      if (typeof block.text !== "string") {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Cloud user content block ${index} (text) is missing a text string.`,
+        );
+      }
+      return { type: "text", text: block.text };
+    }
+    case "image": {
+      const source = block.source;
+      if (source === null || typeof source !== "object" || Array.isArray(source)) {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Cloud image content block ${index} is missing a base64 source.`,
+        );
+      }
+      const imageSource = source as Record<string, unknown>;
+      const mediaType =
+        typeof imageSource.media_type === "string"
+          ? imageSource.media_type.toLowerCase()
+          : undefined;
+      if (imageSource.type !== "base64" || mediaType === undefined) {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Cloud image content block ${index} must use a base64 source with a media_type.`,
+        );
+      }
+      if (!cloudSupportedImageMediaTypes.has(mediaType)) {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Unsupported cloud image media type '${imageSource.media_type}'. Supported types: ${CLOUD_SUPPORTED_IMAGE_MEDIA_TYPES.map((type) => type.slice("image/".length)).join(", ")}.`,
+        );
+      }
+      if (typeof imageSource.data !== "string" || imageSource.data.length === 0) {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Cloud image content block ${index} is missing base64 data.`,
+        );
+      }
+      if (imageSource.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageSource.data)) {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Cloud image content block ${index} has invalid base64 data.`,
+        );
+      }
+      return {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: mediaType as CloudSupportedImageMediaType,
+          data: imageSource.data,
+        },
+      };
+    }
+    case "tool_result": {
+      if (typeof block.tool_use_id !== "string" || block.tool_use_id.length === 0) {
+        throw new ClaudeCloudError(
+          "protocol",
+          `Cloud tool_result content block ${index} is missing tool_use_id.`,
+        );
+      }
+      return {
+        type: "tool_result",
+        tool_use_id: block.tool_use_id,
+        ...(typeof block.content === "string" ||
+        (Array.isArray(block.content) &&
+          block.content.every(
+            (entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry),
+          ))
+          ? { content: block.content as CloudToolResultContent }
+          : {}),
+        ...(typeof block.is_error === "boolean" ? { is_error: block.is_error } : {}),
+      };
+    }
+    default:
+      throw new ClaudeCloudError(
+        "protocol",
+        `Unsupported cloud user content block type '${String(block.type)}'. Supported types: text, image, tool_result.`,
+      );
+  }
+}
+
+/** Normalize SDK/API user-message content into the cloud worker's accepted content blocks. */
+export function normalizeCloudMessageContent(content: unknown): CloudMessageContent {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  if (!Array.isArray(content)) {
+    throw new ClaudeCloudError(
+      "protocol",
+      "Cloud user message content must be a string or an array of content blocks.",
+    );
+  }
+  return content.map((block, index) => normalizeCloudContentBlock(block, index));
 }
 
 export interface CreateCloudSessionInput {

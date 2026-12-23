@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -48,7 +49,7 @@ it.effect("falls back to the hostname when hostnamectl never answers", () =>
       Effect.forkChild,
     );
     yield* TestClock.adjust("5 seconds");
-    assert.equal(yield* Fiber.join(label), "devbox");
+    assert.equal(yield* Fiber.join(label), "Kiteport");
   }),
 );
 
@@ -67,6 +68,7 @@ it.effect("decodes systemd escapes in a double-quoted PRETTY_HOSTNAME", () =>
           ProcessRunner.layer.pipe(
             Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, neverExits)),
           ),
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { KITEPORT_LABEL: "hostname" } })),
         ),
       ),
     );

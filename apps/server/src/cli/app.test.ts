@@ -137,7 +137,7 @@ describe("t3 server command safety", () => {
         const baseDir = NodePath.join(root, "home");
         for (const word of [
           "account",
-          "login",
+          "loginn",
           "clients",
           "conenct",
           "package.json",

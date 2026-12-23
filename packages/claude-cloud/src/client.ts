@@ -30,6 +30,7 @@ import {
   type TransportSetting,
 } from "./transport.ts";
 import {
+  normalizeCloudMessageContent,
   normalizeEnvironment,
   normalizeEvent,
   normalizeSession,
@@ -37,6 +38,7 @@ import {
   type CloudEnvironment,
   type CloudEventAck,
   type CloudEventEnvelope,
+  type CloudMessageContent,
   type CloudSession,
   type CloudUserPayload,
   type CreateCloudSessionInput,
@@ -940,17 +942,16 @@ export class ClaudeCloudClient {
 
   async sendUserMessage(
     sessionId: string,
-    content: string | ReadonlyArray<Record<string, unknown>>,
+    content: string | CloudMessageContent,
     options: { uuid?: string; parentToolUseId?: string | null } = {},
   ): Promise<ReadonlyArray<CloudEventAck>> {
     const uuid = options.uuid ?? NodeCrypto.randomUUID();
-    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : [...content];
     const payload: CloudUserPayload = {
       type: "user",
       uuid,
       message: {
         role: "user",
-        content: blocks as unknown as ReadonlyArray<Record<string, unknown>>,
+        content: normalizeCloudMessageContent(content),
       },
       parent_tool_use_id: options.parentToolUseId ?? null,
     };
@@ -962,10 +963,19 @@ export class ClaudeCloudClient {
     sessionId: string,
     message: Record<string, unknown>,
   ): Promise<ReadonlyArray<CloudEventAck>> {
+    const rawMessage = message.message;
+    if (rawMessage === null || typeof rawMessage !== "object" || Array.isArray(rawMessage)) {
+      throw new ClaudeCloudError("protocol", "Agent SDK user message has no message object.");
+    }
+    const sdkMessage = rawMessage as Record<string, unknown>;
     const payload: Record<string, unknown> = {
       type: "user",
       uuid: typeof message.uuid === "string" ? message.uuid : NodeCrypto.randomUUID(),
-      message: message.message,
+      message: {
+        ...sdkMessage,
+        role: "user",
+        content: normalizeCloudMessageContent(sdkMessage.content),
+      },
     };
     if (typeof message.parent_tool_use_id === "string" || message.parent_tool_use_id === null) {
       payload.parent_tool_use_id = message.parent_tool_use_id;
