@@ -32,6 +32,7 @@
     "apps/server/src/cloud/bootService.ts",
     "apps/server/src/cloud/npmRelease.ts",
     "apps/server/src/cloud/pinnedRuntime.ts",
+    "apps/server/src/cloud/pinnedRuntime.test.ts",
     "apps/server/src/cloud/selfUpdate.ts",
     "apps/server/src/config.ts",
     "apps/server/src/environment/ServerEnvironmentLabel.ts",
