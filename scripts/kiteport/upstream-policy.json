@@ -20,6 +20,7 @@
     "apps/server/src/bin.ts",
     "apps/server/src/binCli.ts",
     "apps/server/src/binCli.test.ts",
+    "apps/server/src/cli/browser.test.ts",
     "apps/server/src/cli/browser.ts",
     "apps/server/src/cli/config.ts",
     "apps/server/src/cli/config.test.ts",
@@ -71,7 +72,8 @@
     "packages/shared/src/t3McpToolPresentation.ts",
     "pnpm-lock.yaml",
     "scripts/build-cli-archive.ts",
-    "scripts/smoke-cli-archive.ts"
+    "scripts/smoke-cli-archive.ts",
+    "vite.config.ts"
   ],
   "contextKeyRenameRoots": ["apps/server/src/", "apps/server/testkit/"],
   "contextKeyRenameLine": "^(\\+|-).*(\"(t3|kiteport)/|T3CODE_|KITEPORT_)"

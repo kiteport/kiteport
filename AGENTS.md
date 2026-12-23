@@ -14,7 +14,7 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 
 ## Rules
 
-- Port 3774, home `~/.kiteport`, label `Kiteport`, prefix `KITEPORT_*`; never read/write `~/.t3` (exception: `kiteport browser setup` under sudo still resolves `$SUDO_USER`'s `~/.t3`, issue #19) and never require the `t3` CLI/package. Coexistence with a real t3 on 3773 is required.
+- Port 3774, home `~/.kiteport`, label `Kiteport`, prefix `KITEPORT_*`; never read/write `~/.t3` and never require the `t3` CLI/package. Coexistence with a real t3 on 3773 is required.
 - Keep the Claude API polite: every request goes through `ClaudeCloudGateway`; respect the budgets and `polite` poll profile in `docs/api-etiquette.md`.
 - **Clean-room:** the repo and its entire git history hold only our code, notes, redacted API fixtures and derived facts — never IPA/APK binaries, decompiler dumps, extracted bundles, large string extracts, raw HARs or third-party images. Study artifacts go to gitignored `tmp/` or NAS `data/kiteport/mobile-apps/` (see `docs/clean-room-audit.md`, `docs/DATA.md`). Audit history before pushing; if an artifact slips in, strip it, rewrite history and force-push with lease.
 - Never log or commit tokens, cookies, pairing codes or browser-profile contents. Credentials live in the OS keychain and `~/.kiteport` (see `docs/operations.md`).

@@ -27,8 +27,7 @@
   build number, and a rebase onto a newer T3 base publishes a new base version.
 - **Independence**: own port 3774, home `~/.kiteport`, service units (`dev.kiteport.server`,
   `kiteport.service`, `Kiteport` task), `KITEPORT_*` env vars, runtime cache, environment id. Never
-  shells out to `t3`, never reads/writes `~/.t3` (open exception: `kiteport browser setup` under
-  sudo, issue #19).
+  shells out to `t3`, never reads/writes `~/.t3`.
 
 ## Open follow-ups
 
