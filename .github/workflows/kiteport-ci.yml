@@ -47,3 +47,10 @@ jobs:
           export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
           cd packages/claude-cloud
           vp test run --config ../../vite.config.ts --dir .
+
+      - name: Protocol E2E (live Claude when KITEPORT_CLAUDE_ACCESS_TOKEN is set)
+        shell: bash
+        env:
+          KITEPORT_CLAUDE_ACCESS_TOKEN: ${{ secrets.KITEPORT_CLAUDE_ACCESS_TOKEN }}
+          KITEPORT_CLAUDE_ORG_UUID: ${{ secrets.KITEPORT_CLAUDE_ORG_UUID }}
+        run: node scripts/kiteport/e2e.ts

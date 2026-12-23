@@ -31,3 +31,7 @@ behaviour by trial and error.
   updater/build scripts are patched to Kiteport's release identity.
 - **Reopen trigger:** if the WS-RPC census shows normal Kiteport flows use only ≤ ~25–35 distinct
   RPC methods/subscriptions (vs ~280 upstream), revisit building the environment from scratch.
+- **Census update (2026-12-23):** the automated WS-RPC/CLI normal-flow E2E in
+  `scripts/kiteport/e2e.ts` uses 7 distinct WS-RPC methods/subscriptions (3 requests, 4
+  subscriptions; recorded in `docs/t3-compatibility.md`), below the ~25–35 reopen threshold. The
+  trigger is not met for the recorded core flow; the census does not cover optional panels/features.

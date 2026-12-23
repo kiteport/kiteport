@@ -20,16 +20,67 @@ Driven against the Kiteport server from source (`node apps/server/src/bin.ts ser
 | Second thread with worktree + GitHub source | `thread start --worktree main --branch kiteport/e2e-test`                                                  | Branch pushed, cloud session cloned `kiteport/kiteport`, Bash tool ran, `hello.txt` committed in the VM (push back failed without Claude GitHub App) |
 | Cloud session events ingested               | SQLite store                                                                                               | 19 events for turn 1; 35 events for turn 2 (env_manager_log, system init, assistant tool_use, user tool_result, result)                              |
 
-The full RPC census with a WS logger against the real desktop app was not completed in this build
-session (the desktop app is not installed on the agent host); the CLI/E2E above exercises the core
-thread path. Remaining census and E2E work is tracked in issues #10 and #2.
+The core flow is now automated over WS-RPC and CLI by `scripts/kiteport/e2e.ts` (next section); the
+real desktop app run and its full UI-path census remain tracked in issue #2.
+
+## Automated WS-RPC/CLI E2E and RPC census (2026-12-23)
+
+`node scripts/kiteport/e2e.ts` starts the server from source on a scratch `--base-dir` outside the
+repo, creates a scratch git repository, mints a one-time pairing token with `kiteport pair`, exchanges
+it for a bearer token, connects to `/ws` with a short-lived RPC ticket, and drives the normal flow
+over WS-RPC: server config snapshot, probe, server lifecycle, shell snapshot, project create,
+thread launch with the prompt `Reply with exactly one word: pong`, and thread subscription until the
+reply `pong` is committed. It verifies the transcript both from the WS thread events and with
+`kiteport thread show --json`, then archives the cloud session with `kiteport cleanup`. It exits
+non-zero on failure, kills only the server PID it started, and removes its scratch dir (unless
+`--keep`). Output never includes tokens; the server log tail on failure is redacted. Bounded cost:
+one tiny cloud turn, a 120 s turn timeout and a 240 s overall deadline. Set `KITEPORT_E2E_MODEL` to
+override the model slug (defaults to `claude-sonnet-5-5` when advertised, else the first non-legacy
+model).
+
+In Kiteport CI (`.github/workflows/kiteport-ci.yml`) the step runs when
+`KITEPORT_CLAUDE_ACCESS_TOKEN` (and optional `KITEPORT_CLAUDE_ORG_UUID`) is configured; without the
+secret it prints a clear skipped line and exits 0.
+
+WS-RPC methods/subscriptions actually used by that normal flow (7 distinct):
+
+| Kind         | Method / subscription           | Purpose                                                                |
+| ------------ | ------------------------------- | ---------------------------------------------------------------------- |
+| Subscription | `subscribeServerConfig`         | Server config snapshot: environment, auth, providers and model catalog |
+| Request      | `server.probe`                  | Connection liveness/clock probe                                        |
+| Subscription | `subscribeServerLifecycle`      | Welcome/ready lifecycle                                                |
+| Subscription | `orchestration.subscribeShell`  | Project/thread shell snapshot and live project update                  |
+| Request      | `projects.mutate`               | Add the scratch project (`project.create`)                             |
+| Request      | `orchestration.launchThread`    | Create the thread and send the initial prompt                          |
+| Subscription | `orchestration.subscribeThread` | Thread snapshot and run/message events until completion                |
+
+CLI/HTTP path in the same harness (not WS-RPC): `GET /.well-known/t3/environment`, `pair` mint,
+`POST /oauth/token`, `POST /api/auth/websocket-ticket/rpc`, `thread show --json` (MCP read) and
+`cleanup` (cloud archive).
+
+**Count vs from-scratch reopen trigger:** 7 distinct WS-RPC methods/subscriptions (3 requests, 4
+subscriptions) are used by the core normal flow (environment discovery, project add, new thread,
+prompt, transcript). That is well below the `≤ ~25–35` RPC reopen threshold in
+[decisions/0001-fork-and-standalone-repo.md](./decisions/0001-fork-and-standalone-repo.md). The count
+is scoped to these recorded flows and does not include optional panels/features (terminal, preview,
+Git/PR/diff, approvals, mobile, settings), so the reopen trigger is not met on this evidence.
 
 ## Protocol-level E2E without the app
 
-Run the server from source against a scratch home **outside this git repo** (a home inside the repo
-logs `Threads without a project are off...` and disables no-project/scratch threads with
-`ScratchUnavailableError`), then drive it with T3's own CLI (Node 26 runs the `.ts` entry directly;
-`vp i` must have been run once):
+Automated:
+
+```sh
+node scripts/kiteport/e2e.ts            # WS-RPC + CLI flow; skips clearly without Claude credentials
+node scripts/kiteport/e2e.ts --keep     # keep the scratch base dir and server log for debugging
+```
+
+Run live runs under the `claude-live` claim
+(`node scripts/kiteport/claim.mjs claude-live -- node scripts/kiteport/e2e.ts`).
+
+Manual fallback: run the server from source against a scratch home **outside this git repo** (a home
+inside the repo logs `Threads without a project are off...` and disables no-project/scratch threads
+with `ScratchUnavailableError`), then drive it with T3's own CLI (Node 26 runs the `.ts` entry
+directly; `vp i` must have been run once):
 
 ```sh
 mkdir -p /tmp/kp-scratch/project && cd /tmp/kp-scratch/project && git init -q -b main && echo "# test" > README.md && git add . && git -c user.email=a@b.c -c user.name=t commit -qm init
