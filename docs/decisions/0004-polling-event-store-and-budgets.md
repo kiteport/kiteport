@@ -26,3 +26,11 @@
   actually pause between clients is the remaining server step. The query poller only runs while a
   provider session/thread is open, so an idle server with no open threads already makes no calls.
 - `events/stream` replacement for polling is implemented in the client but not yet the default.
+
+## Amendment (2026-12-23)
+
+- Viewed threads now prefer `GET /v1/code/sessions/{id}/events/stream` in `CloudQueryRunner`
+  (`client_event` envelopes persisted through the same SQLite store and gap-free cursor,
+  `from_sequence_num` + `Last-Event-ID` reconnect). Rejection or close of the stream falls back to
+  the adaptive `/events` poller and retries the stream with 5 s→60 s backoff; polling stays the
+  reliable fallback baseline.

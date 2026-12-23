@@ -48,8 +48,16 @@ interface OpenState {
   apiCursor: number;
   wake: (() => void) | undefined;
   fiber: Fiber.Fiber<void, never> | undefined;
+  streamAbort: AbortController | undefined;
   readonly abortControllers: Map<string, AbortController>;
   readonly pendingControlRequests: Map<string, PendingControlRequest>;
+}
+
+export interface CloudQueryRunnerOptions {
+  /** First delay before retrying `/events/stream` after it closes or rejects. Default 5 s. */
+  readonly streamRetryBaseMs?: number;
+  /** Upper bound for the stream retry backoff. Default 60 s. */
+  readonly streamRetryMaxMs?: number;
 }
 
 const YIELDED_TYPES = new Set([
@@ -219,7 +227,7 @@ export function decodeCloudMcpServerStatuses(
   });
 }
 
-export function decodeCloudPermissionRules(response: unknown): ReadonlyArray<ClaudePermissionRule> {
+function decodeCloudPermissionRules(response: unknown): ReadonlyArray<ClaudePermissionRule> {
   const state = asRecord(asRecord(response)?.state);
   if (state === undefined) throw new Error("Cloud list_permission_rules response had no state");
   if (Array.isArray(state.errors) && state.errors.length > 0) {
@@ -247,7 +255,7 @@ export function decodeCloudPermissionRules(response: unknown): ReadonlyArray<Cla
   });
 }
 
-export function decodeCloudMcpResource(response: unknown): {
+function decodeCloudMcpResource(response: unknown): {
   readonly contents: ReadonlyArray<unknown>;
 } {
   const contents = asRecord(response)?.contents;
@@ -257,7 +265,7 @@ export function decodeCloudMcpResource(response: unknown): {
   return { contents };
 }
 
-export function decodeCloudMcpAuthenticate(response: unknown): string | null {
+function decodeCloudMcpAuthenticate(response: unknown): string | null {
   const reply = asRecord(response);
   return reply?.requiresUserAction === true && typeof reply.authUrl === "string"
     ? reply.authUrl
@@ -327,8 +335,13 @@ async function resolveCloudSources(
   return [{ type: "git_repository", url, revision: `refs/heads/${branch}` }];
 }
 
-export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQueryRunnerShape {
+export function makeCloudQueryRunner(
+  runtime: CloudRuntime,
+  options: CloudQueryRunnerOptions = {},
+): ClaudeAgentSdkQueryRunnerShape {
   const { client, store, config } = runtime;
+  const streamRetryBaseMs = Math.max(1, options.streamRetryBaseMs ?? 5_000);
+  const streamRetryMaxMs = Math.max(streamRetryBaseMs, options.streamRetryMaxMs ?? 60_000);
   // Older links (or a removed transcript cache) need their resume marker before the first turn
   // after a server restart, because resume preflight runs before any cloud query opens.
   for (const session of store.listSessions()) {
@@ -484,6 +497,7 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         apiCursor: highestStored,
         wake: undefined,
         fiber: undefined,
+        streamAbort: undefined,
         abortControllers: new Map(),
         pendingControlRequests: new Map(),
       };
@@ -601,53 +615,104 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         Queue.offerUnsafe(queue, { _tag: "message", message: payload as unknown as SDKMessage });
       };
 
+      /** Deliver the gap-free stored prefix after `apiCursor` in sequence order. */
+      const emitStored = async (): Promise<void> => {
+        const cursor = store.getCursor(state.cloudSessionId);
+        if (cursor <= state.apiCursor) return;
+        const events = store.getEvents(state.cloudSessionId, state.apiCursor);
+        for (const event of events) {
+          if (state.closed) return;
+          const seq = Number(event.sequenceNum);
+          if (!Number.isFinite(seq)) continue;
+          if (seq > cursor) break;
+          if (seq <= state.apiCursor) continue;
+          if (seq !== state.apiCursor + 1) break;
+          state.apiCursor = seq;
+          await handleEvent(event);
+        }
+      };
+
+      const ingestAndEmit = async (incoming: ReadonlyArray<CloudEventEnvelope>): Promise<void> => {
+        if (incoming.length === 0) return;
+        const ingested = store.ingestEvents(state.cloudSessionId, incoming);
+        if (ingested.gap) {
+          await client.reconcileEvents(state.cloudSessionId).catch(() => undefined);
+        }
+        await emitStored();
+      };
+
       const pollOnce = async (): Promise<void> => {
         for (let page = 0; page < 8; page++) {
-          const fetched = await client.fetchEvents(state.cloudSessionId, state.apiCursor, {
-            limit: 200,
-          });
+          const cursor = store.getCursor(state.cloudSessionId);
+          const fetched = await client.fetchEvents(state.cloudSessionId, cursor, { limit: 200 });
           if (fetched.events.length === 0) return;
-          const ingested = store.ingestEvents(state.cloudSessionId, fetched.events);
-          if (ingested.gap) {
-            await client.reconcileEvents(state.cloudSessionId).catch(() => undefined);
-          }
-          let advanced = false;
-          for (const event of fetched.events) {
-            const seq = Number(event.sequenceNum);
-            if (!Number.isFinite(seq) || seq <= state.apiCursor) continue;
-            state.apiCursor = seq;
-            advanced = true;
-            await handleEvent(event);
-          }
+          await ingestAndEmit(fetched.events);
+          const advanced = store.getCursor(state.cloudSessionId) > cursor;
           if (!advanced || fetched.events.length < 200) return;
         }
       };
 
-      const pollLoop = Effect.gen(function* () {
+      /** Consume one `/events/stream` connection; resolves on close, throws on rejection/error. */
+      const streamOnce = async (): Promise<void> => {
+        const abort = new AbortController();
+        state.streamAbort = abort;
+        try {
+          for await (const event of client.streamSessionEventEnvelopes(state.cloudSessionId, {
+            fromSequenceNum: store.getCursor(state.cloudSessionId),
+            signal: abort.signal,
+            maxReconnects: 0,
+          })) {
+            if (state.closed) break;
+            await ingestAndEmit([event]);
+          }
+        } finally {
+          if (state.streamAbort === abort) state.streamAbort = undefined;
+        }
+      };
+
+      const eventLoop = Effect.gen(function* () {
+        let retryDelayMs = streamRetryBaseMs;
         while (!state.closed) {
-          yield* Effect.tryPromise({
-            try: pollOnce,
-            catch: (cause) => runnerError("poll", cause),
-          }).pipe(Effect.ignore);
-          if (state.closed) break;
-          const baseInterval = client.pollIntervalMs({
-            workerStatus: state.workerStatus,
-            idleSettled: state.settled,
-          });
-          const interval =
-            state.pendingControlRequests.size > 0 ? Math.min(baseInterval, 1_000) : baseInterval;
-          const wakeSignal = Effect.promise(
-            () =>
-              new Promise<void>((resolve) => {
-                state.wake = resolve;
-              }),
+          const streamOk = yield* Effect.isSuccess(
+            Effect.tryPromise({
+              try: streamOnce,
+              catch: (cause) => runnerError("stream", cause),
+            }),
           );
-          yield* Effect.race(Effect.sleep(interval), wakeSignal).pipe(Effect.ignore);
-          state.wake = undefined;
+          if (state.closed) break;
+          const remainingWait = streamOk ? streamRetryBaseMs : retryDelayMs;
+          retryDelayMs = streamOk
+            ? streamRetryBaseMs
+            : Math.min(retryDelayMs * 2, streamRetryMaxMs);
+          // The stream is unavailable or ended: fall back to adaptive polling, then retry it.
+          let remainingMs = remainingWait;
+          while (!state.closed && remainingMs > 0) {
+            yield* Effect.tryPromise({
+              try: pollOnce,
+              catch: (cause) => runnerError("poll", cause),
+            }).pipe(Effect.ignore);
+            if (state.closed) break;
+            const baseInterval = client.pollIntervalMs({
+              workerStatus: state.workerStatus,
+              idleSettled: state.settled,
+            });
+            const interval =
+              state.pendingControlRequests.size > 0 ? Math.min(baseInterval, 1_000) : baseInterval;
+            const waitMs = Math.max(1, Math.min(interval, remainingMs));
+            const wakeSignal = Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  state.wake = resolve;
+                }),
+            );
+            yield* Effect.race(Effect.sleep(waitMs), wakeSignal).pipe(Effect.ignore);
+            state.wake = undefined;
+            remainingMs -= waitMs;
+          }
         }
       });
 
-      const fiber = yield* Effect.forkDetach(pollLoop);
+      const fiber = yield* Effect.forkDetach(eventLoop);
       state.fiber = fiber;
 
       const error = (method: string) => (cause: unknown) => runnerError(method, cause);
@@ -828,6 +893,8 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         close: Effect.gen(function* () {
           if (state.closed) return;
           state.closed = true;
+          state.streamAbort?.abort();
+          state.streamAbort = undefined;
           for (const controller of state.abortControllers.values()) controller.abort();
           state.abortControllers.clear();
           for (const pending of state.pendingControlRequests.values()) {

@@ -99,7 +99,7 @@ Honest status for each T3 Code capability. This table is updated as features lan
 | Environment descriptor / coexistence       | works         | Label `Kiteport`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                                                                       |
 | Provider snapshot: Claude Code ready       | works         | `claudeAgent` driver is the only provider; shows login e-mail and plan; no local Claude Code install needed                                                                                   |
 | New thread                                 | works         | Creates a fresh Claude Code cloud session (new VM) per thread                                                                                                                                 |
-| Streaming transcript (text/thinking/tools) | works         | Cloud `stream-json` events mapped by T3's Claude adapter; adaptive cursor polling (2 s running, slower idle)                                                                                  |
+| Streaming transcript (text/thinking/tools) | works         | Cloud `stream-json` events mapped by T3's Claude adapter; live `/events/stream` SSE with cursor-based polling fallback                                                                        |
 | Tool calls & results                       | works         | Verified with Bash; tool calls and results appear in the transcript                                                                                                                           |
 | MCP tools / callbacks                      | partial       | Cloud-provided MCP tools run in turns and `mcp_status` works; cloud API rejects direct `mcp_call` (`direct_execution_not_accepted`), so dynamic callbacks / MCP Apps actions are declared off |
 | Approvals / questions                      | works         | Worker `control_request` (incl. `AskUserQuestion`) → T3 card → `control_response` (verified live at API level)                                                                                |
@@ -163,8 +163,9 @@ resolves `$SUDO_USER`'s `~/.t3` (#19). Both servers appear in the T3 Code app as
   with `kiteport up --environment <env_id>` or `KITEPORT_ENVIRONMENT_ID`.
 - **Poll budget profiles:** see [docs/api-etiquette.md](docs/api-etiquette.md). Default is
   `polite`; budget targets are no T3 clients → ~0 requests, clients idle → ≤ 1–2 req/min, viewing an
-  idle thread ≤ ~12 req/min, viewing a running thread ≤ ~40 req/min. In this build the per-thread
-  event poller is wired; account-wide watch/list polling and pause wiring are still open issues.
+  idle thread ≤ ~12 req/min, viewing a running thread ≤ ~40 req/min. In this build the viewed
+  thread prefers the per-session event SSE with adaptive polling fallback; account-wide watch/list
+  polling and pause wiring are still open issues.
 - **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
   links the environment through T3's relay (configured from upstream; end-to-end verification is
   still open).
