@@ -1,11 +1,15 @@
-// oxlint-disable effecttsgo/node-builtin-import -- plain runtime module writes shadow transcripts and runs git probes
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- plain runtime module writes shadow transcripts and runs git probes
 import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- session ids come from Node's CSPRNG
 import * as NodeCrypto from "node:crypto";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- resume markers live on the host Claude home
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- resume markers live on the host Claude home
 import * as NodePath from "node:path";
 
 import type {
   CanUseTool,
+  McpServerStatus as ClaudeMcpServerStatus,
   PermissionResult,
   SDKMessage,
   SDKUserMessage,
@@ -22,12 +26,19 @@ import {
   type ClaudeAgentSdkQueryOpenInput,
   type ClaudeAgentSdkQueryRunnerShape,
   type ClaudeAgentSdkQuerySession,
+  type ClaudeAgentSdkSubagentLookupInput,
+  type ClaudePermissionRule,
 } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 
 type StreamEntry =
   | { readonly _tag: "message"; readonly message: SDKMessage }
   | { readonly _tag: "end" };
+
+interface PendingControlRequest {
+  readonly resolve: (response: unknown) => void;
+  readonly reject: (cause: Error) => void;
+}
 
 interface OpenState {
   closed: boolean;
@@ -38,6 +49,7 @@ interface OpenState {
   wake: (() => void) | undefined;
   fiber: Fiber.Fiber<void, never> | undefined;
   readonly abortControllers: Map<string, AbortController>;
+  readonly pendingControlRequests: Map<string, PendingControlRequest>;
 }
 
 const YIELDED_TYPES = new Set([
@@ -48,6 +60,9 @@ const YIELDED_TYPES = new Set([
   "stream_event",
   "rate_limit_event",
 ]);
+
+const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000;
+const CLOUD_MCP_STATUSES = new Set(["connected", "failed", "needs-auth", "pending", "disabled"]);
 
 const runnerError = (method: string, cause: unknown) =>
   new ClaudeAgentSdkQueryRunnerError({ method, cause });
@@ -84,6 +99,169 @@ export function ensureCloudTranscript(homeDir: string, nativeSessionId: string):
   } catch {
     // A missing marker only falls back to upstream's fresh-session handoff.
   }
+}
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+/**
+ * Recover a cloud subagent's launch tool_use id from the session event log. Subagent frames
+ * carry `agent_id` (the task id) and `parent_tool_use_id` (the launch call), like the local
+ * CLI transcript's first subagent message. A resume's task_started names SendMessage, so
+ * prefer the first agent message's parent over task_started when both exist.
+ */
+export function cloudSubagentLaunchToolUseId(
+  events: ReadonlyArray<CloudEventEnvelope>,
+  agentId: string,
+): string | null {
+  let taskStartedToolUseId: string | undefined;
+  for (const event of events) {
+    const payload = event.payload;
+    if (
+      payload.type === "system" &&
+      payload.subtype === "task_started" &&
+      payload.task_id === agentId &&
+      typeof payload.tool_use_id === "string"
+    ) {
+      taskStartedToolUseId ??= payload.tool_use_id;
+    }
+    if (payload.agent_id === agentId && typeof payload.parent_tool_use_id === "string") {
+      return payload.parent_tool_use_id;
+    }
+  }
+  return taskStartedToolUseId ?? null;
+}
+
+/**
+ * The model a cloud subagent ran on, from its streamed frames or the Agent tool_result's
+ * `resolvedModel` (the cloud worker emits that even when the child produced no assistant frame).
+ */
+export function cloudSubagentModel(
+  events: ReadonlyArray<CloudEventEnvelope>,
+  agentId: string,
+): string | null {
+  let frameModel: string | undefined;
+  let resolvedModel: string | undefined;
+  for (const event of events) {
+    const payload = event.payload;
+    if (payload.type === "assistant" && payload.agent_id === agentId) {
+      const message = asRecord(payload.message);
+      const model = typeof message?.model === "string" ? message.model.trim() : "";
+      if (model.length > 0 && model !== "<synthetic>") frameModel = model;
+    }
+    if (payload.type === "user") {
+      const result = asRecord(payload.tool_use_result);
+      if (result?.agentId === agentId) {
+        const model = typeof result.resolvedModel === "string" ? result.resolvedModel.trim() : "";
+        if (model.length > 0 && model !== "<synthetic>") resolvedModel = model;
+      }
+    }
+  }
+  return frameModel ?? resolvedModel ?? null;
+}
+
+/** Map the cloud worker's `mcp_status` rows onto the SDK's `McpServerStatus` shape. */
+export function decodeCloudMcpServerStatuses(
+  response: unknown,
+): ReadonlyArray<ClaudeMcpServerStatus> {
+  const servers = asRecord(response)?.mcpServers;
+  if (!Array.isArray(servers)) return [];
+  return servers.flatMap((rawServer): Array<ClaudeMcpServerStatus> => {
+    const server = asRecord(rawServer);
+    if (server === undefined || typeof server.name !== "string") return [];
+    const status =
+      typeof server.status === "string" && CLOUD_MCP_STATUSES.has(server.status)
+        ? (server.status as ClaudeMcpServerStatus["status"])
+        : "failed";
+    const serverInfo = asRecord(server.serverInfo);
+    const tools = Array.isArray(server.tools)
+      ? server.tools.flatMap((rawTool) => {
+          const tool = asRecord(rawTool);
+          if (tool === undefined || typeof tool.name !== "string") return [];
+          const annotations = asRecord(tool.annotations);
+          const booleanField = (key: string) =>
+            typeof annotations?.[key] === "boolean" ? { [key]: annotations[key] as boolean } : {};
+          const filteredAnnotations = {
+            ...booleanField("readOnly"),
+            ...booleanField("destructive"),
+            ...booleanField("openWorld"),
+          };
+          const meta = asRecord(tool._meta);
+          return [
+            {
+              name: tool.name,
+              ...(typeof tool.description === "string" ? { description: tool.description } : {}),
+              ...(Object.keys(filteredAnnotations).length > 0
+                ? { annotations: filteredAnnotations }
+                : {}),
+              ...(meta === undefined ? {} : { _meta: meta }),
+            },
+          ];
+        })
+      : undefined;
+    return [
+      {
+        name: server.name,
+        status,
+        ...(serverInfo !== undefined &&
+        typeof serverInfo.name === "string" &&
+        typeof serverInfo.version === "string"
+          ? { serverInfo: { name: serverInfo.name, version: serverInfo.version } }
+          : {}),
+        ...(typeof server.error === "string" ? { error: server.error } : {}),
+        ...(typeof server.scope === "string" ? { scope: server.scope } : {}),
+        ...(typeof server.source === "string" ? { source: server.source } : {}),
+        ...(tools === undefined ? {} : { tools }),
+      },
+    ];
+  });
+}
+
+export function decodeCloudPermissionRules(response: unknown): ReadonlyArray<ClaudePermissionRule> {
+  const state = asRecord(asRecord(response)?.state);
+  if (state === undefined) throw new Error("Cloud list_permission_rules response had no state");
+  if (Array.isArray(state.errors) && state.errors.length > 0) {
+    throw new Error(`Claude skipped ${state.errors.length} settings file(s)`);
+  }
+  if (!Array.isArray(state.rules)) {
+    throw new Error("Cloud permission rules response had no rules");
+  }
+  return state.rules.flatMap((rawRule): Array<ClaudePermissionRule> => {
+    const rule = asRecord(rawRule);
+    if (
+      rule === undefined ||
+      typeof rule.rule !== "string" ||
+      (rule.behavior !== "allow" && rule.behavior !== "deny" && rule.behavior !== "ask")
+    ) {
+      return [];
+    }
+    return [
+      {
+        behavior: rule.behavior,
+        rule: rule.rule,
+        ...(typeof rule.notInEffect === "boolean" ? { notInEffect: rule.notInEffect } : {}),
+      },
+    ];
+  });
+}
+
+export function decodeCloudMcpResource(response: unknown): {
+  readonly contents: ReadonlyArray<unknown>;
+} {
+  const contents = asRecord(response)?.contents;
+  if (!Array.isArray(contents)) {
+    throw new Error("Cloud mcp_read_resource response had no contents");
+  }
+  return { contents };
+}
+
+export function decodeCloudMcpAuthenticate(response: unknown): string | null {
+  const reply = asRecord(response);
+  return reply?.requiresUserAction === true && typeof reply.authUrl === "string"
+    ? reply.authUrl
+    : null;
 }
 
 function wakePoller(state: OpenState): void {
@@ -159,10 +337,10 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
     }
   }
 
-  const findCloudSessionId = async (
+  const findCloudSessionId = (
     nativeSessionId: string,
     threadId: string | undefined,
-  ): Promise<string | undefined> => {
+  ): string | undefined => {
     const byNative = store.getSessionByNativeId(nativeSessionId);
     if (byNative !== undefined) return byNative.sessionId;
     if (threadId !== undefined) {
@@ -182,7 +360,7 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
   ): Promise<{ cloudSessionId: string; created: boolean }> => {
     const options = input.options;
     const nativeSessionId = options.resume ?? options.sessionId ?? NodeCrypto.randomUUID();
-    const existing = await findCloudSessionId(nativeSessionId, input.threadId);
+    const existing = findCloudSessionId(nativeSessionId, input.threadId);
     if (existing !== undefined) {
       ensureCloudTranscript(config.homeDir, nativeSessionId);
       return { cloudSessionId: existing, created: false };
@@ -307,6 +485,39 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         wake: undefined,
         fiber: undefined,
         abortControllers: new Map(),
+        pendingControlRequests: new Map(),
+      };
+
+      const requestCloudControl = async (
+        request: Record<string, unknown>,
+        timeoutMs = CLOUD_CONTROL_REQUEST_TIMEOUT_MS,
+      ): Promise<unknown> => {
+        if (state.closed) throw new Error("Cloud session is closed");
+        const requestId = NodeCrypto.randomUUID();
+        const reply = new Promise<unknown>((resolve, reject) => {
+          state.pendingControlRequests.set(requestId, { resolve, reject });
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          // oxlint-disable-next-line effecttsgo/global-timers -- wait on a polled cloud event reply.
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `Cloud control request ${String(request.subtype ?? "unknown")} timed out after ${timeoutMs}ms`,
+                ),
+              ),
+            timeoutMs,
+          );
+        });
+        try {
+          await client.sendControlRequest(state.cloudSessionId, request, requestId);
+          wakePoller(state);
+          return await Promise.race([reply, timeout]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+          state.pendingControlRequests.delete(requestId);
+        }
       };
 
       // Apply the requested model controls to a freshly created session before the first prompt.
@@ -346,12 +557,34 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
           return;
         }
         if (type === "control_response" || type === "control_cancel_request") {
-          const response = (payload.response ?? {}) as Record<string, unknown>;
-          const requestId = typeof payload.request_id === "string" ? payload.request_id : undefined;
-          if (type === "control_cancel_request" && requestId !== undefined) {
+          const response = asRecord(payload.response) ?? {};
+          const requestId =
+            type === "control_cancel_request"
+              ? typeof payload.request_id === "string"
+                ? payload.request_id
+                : typeof response.request_id === "string"
+                  ? response.request_id
+                  : undefined
+              : typeof response.request_id === "string"
+                ? response.request_id
+                : undefined;
+          if (requestId !== undefined) {
             state.abortControllers.get(requestId)?.abort();
-          } else if (typeof response.request_id === "string") {
-            state.abortControllers.get(response.request_id)?.abort();
+            const pending = state.pendingControlRequests.get(requestId);
+            if (pending !== undefined) {
+              state.pendingControlRequests.delete(requestId);
+              if (type === "control_cancel_request") {
+                pending.reject(new Error("Cloud control request was cancelled"));
+              } else if (response.subtype === "success") {
+                pending.resolve(response.response);
+              } else {
+                const detail =
+                  typeof response.error === "string"
+                    ? response.error
+                    : "Cloud control request failed";
+                pending.reject(new Error(detail));
+              }
+            }
           }
           if (type === "control_response") wakePoller(state);
           return;
@@ -397,10 +630,12 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
             catch: (cause) => runnerError("poll", cause),
           }).pipe(Effect.ignore);
           if (state.closed) break;
-          const interval = client.pollIntervalMs({
+          const baseInterval = client.pollIntervalMs({
             workerStatus: state.workerStatus,
             idleSettled: state.settled,
           });
+          const interval =
+            state.pendingControlRequests.size > 0 ? Math.min(baseInterval, 1_000) : baseInterval;
           const wakeSignal = Effect.promise(
             () =>
               new Promise<void>((resolve) => {
@@ -504,26 +739,83 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
             catch: error("backgroundTasks"),
           }),
 
-        mcpServerStatus: Effect.succeed([]),
+        mcpServerStatus: Effect.tryPromise({
+          try: async () =>
+            decodeCloudMcpServerStatuses(await requestCloudControl({ subtype: "mcp_status" })),
+          catch: error("mcpServerStatus"),
+        }),
 
-        readMcpResource: () => Effect.succeed({ contents: [] }),
+        readMcpResource: ({ server, uri }) =>
+          Effect.tryPromise({
+            try: async () =>
+              decodeCloudMcpResource(
+                await requestCloudControl({
+                  subtype: "mcp_read_resource",
+                  serverName: server,
+                  uri,
+                }),
+              ),
+            catch: error("readMcpResource"),
+          }),
 
-        mcpAuthenticate: () => Effect.succeed(null),
+        mcpAuthenticate: (server) =>
+          Effect.tryPromise({
+            try: async () =>
+              decodeCloudMcpAuthenticate(
+                await requestCloudControl({
+                  subtype: "mcp_authenticate",
+                  serverName: server,
+                }),
+              ),
+            catch: error("mcpAuthenticate"),
+          }),
 
-        mcpSubmitOAuthCallbackUrl: () => Effect.void,
+        mcpSubmitOAuthCallbackUrl: ({ server, callbackUrl }) =>
+          Effect.tryPromise({
+            try: async () => {
+              await requestCloudControl({
+                subtype: "mcp_oauth_callback_url",
+                serverName: server,
+                callbackUrl,
+              });
+            },
+            catch: error("mcpSubmitOAuthCallbackUrl"),
+          }),
 
-        reconnectMcpServer: () => Effect.void,
+        reconnectMcpServer: (server) =>
+          Effect.tryPromise({
+            try: async () => {
+              await requestCloudControl({
+                subtype: "mcp_reconnect",
+                serverName: server,
+              });
+            },
+            catch: error("reconnectMcpServer"),
+          }),
 
-        callMcpTool: () =>
-          Effect.fail(
-            runnerError("callMcpTool", new Error("MCP tools are not available in cloud sessions")),
-          ),
+        callMcpTool: (call) =>
+          Effect.tryPromise({
+            try: async () =>
+              requestCloudControl({
+                subtype: "mcp_call",
+                tool: call.tool,
+                arguments: call.arguments,
+                result_not_for_model: true,
+              }),
+            catch: error("callMcpTool"),
+          }),
 
         autoCompactThreshold: Effect.undefined,
 
         claimBackgroundCompaction: Effect.succeed(false),
 
-        listPermissionRules: Effect.succeed([]),
+        listPermissionRules: Effect.tryPromise({
+          try: async () =>
+            decodeCloudPermissionRules(
+              await requestCloudControl({ subtype: "list_permission_rules" }),
+            ),
+          catch: error("listPermissionRules"),
+        }),
 
         interrupt: Effect.tryPromise({
           try: async () => {
@@ -538,6 +830,10 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
           state.closed = true;
           for (const controller of state.abortControllers.values()) controller.abort();
           state.abortControllers.clear();
+          for (const pending of state.pendingControlRequests.values()) {
+            pending.reject(new Error("Cloud session is closed"));
+          }
+          state.pendingControlRequests.clear();
           wakePoller(state);
           if (state.fiber !== undefined) yield* Fiber.interrupt(state.fiber);
           Queue.offerUnsafe(queue, { _tag: "end" });
@@ -557,9 +853,25 @@ export function makeCloudQueryRunner(runtime: CloudRuntime): ClaudeAgentSdkQuery
         return { sessionId };
       }),
 
-    subagentLaunchToolUseId: () => Effect.succeed(null),
+    subagentLaunchToolUseId: (input: ClaudeAgentSdkSubagentLookupInput) =>
+      Effect.try({
+        try: () => {
+          const cloudSessionId = findCloudSessionId(input.sessionId, input.threadId);
+          if (cloudSessionId === undefined) return null;
+          return cloudSubagentLaunchToolUseId(store.getEvents(cloudSessionId), input.agentId);
+        },
+        catch: (cause) => runnerError("subagentLaunchToolUseId", cause),
+      }),
 
-    subagentModel: () => Effect.succeed(null),
+    subagentModel: (input: ClaudeAgentSdkSubagentLookupInput) =>
+      Effect.try({
+        try: () => {
+          const cloudSessionId = findCloudSessionId(input.sessionId, input.threadId);
+          if (cloudSessionId === undefined) return null;
+          return cloudSubagentModel(store.getEvents(cloudSessionId), input.agentId);
+        },
+        catch: (cause) => runnerError("subagentModel", cause),
+      }),
 
     assertComplete: Effect.void,
   };
