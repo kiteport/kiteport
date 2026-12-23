@@ -60,6 +60,9 @@ scripts.
   same request/response control channel; subagent launch/model lookups read the stored cloud event
   log instead of local transcripts. Cloud limitations (`supportsDynamicToolCallbacks: false`, no
   rollback/fork-from-turn, checkpoint rollback off) stay declared on the loaded adapter and session.
+  `CloudAttachments.ts` maps T3 attachments into cloud content blocks (base64 images, inlined text
+  files with truncation notes, PDF/binary degradation) because the cloud VM cannot read the host's
+  attachment paths.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog and an
   honest message when not logged in. Capabilities: steering, interrupt, resume and queued messages

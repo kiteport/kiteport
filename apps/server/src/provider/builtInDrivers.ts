@@ -1,13 +1,13 @@
 import type { AcpRegistryDriverEnv } from "@t3tools/provider-acp-registry/server/driver";
-import type { AntigravityDriver, AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
-import type { ClaudeDriver, ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
-import type { CodexDriver, CodexDriverEnv } from "./Drivers/CodexDriver.ts";
-import type { CursorDriver, CursorDriverEnv } from "@t3tools/provider-cursor/server";
+import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
+import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
+import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
+import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
 import type { FxDriverEnv } from "@t3tools/provider-fx/server";
 import type { KiroDriverEnv } from "@t3tools/provider-kiro/server";
-import type { MuseDriver, MuseDriverEnv } from "@t3tools/provider-muse/server/driver";
-import type { OpenCodeDriver, OpenCodeDriverEnv } from "@t3tools/provider-opencode/server/driver";
-import type { PiDriver, PiDriverEnv } from "@t3tools/provider-pi/server/driver";
+import { MuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server/driver";
+import { OpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server/driver";
+import { PiDriver, type PiDriverEnv } from "@t3tools/provider-pi/server/driver";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,
@@ -46,4 +46,12 @@ export type BuiltInUsageReadersEnv =
 /** Order matters: aggregation keeps the first duplicate record. */
 export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
-> = [ClaudeCloudDriver];
+> = [
+  ClaudeDriver,
+  CodexDriver,
+  PiDriver,
+  OpenCodeDriver,
+  MuseDriver,
+  AntigravityDriver,
+  CursorDriver,
+];

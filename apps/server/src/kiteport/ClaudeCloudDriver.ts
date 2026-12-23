@@ -177,7 +177,9 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
         paused: gateTransition.paused,
       });
     }
-    const cloudRunner = makeCloudQueryRunner(runtime);
+    const cloudRunner = makeCloudQueryRunner(runtime, {
+      attachmentsDir: serverConfig.attachmentsDir,
+    });
     const continuationGroupKey = `claude-cloud:${instanceId}`;
 
     const stampIdentity = withInstanceIdentity({
