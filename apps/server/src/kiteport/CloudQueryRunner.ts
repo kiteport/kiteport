@@ -579,6 +579,7 @@ export function makeCloudQueryRunner(
       const handleEvent = async (event: CloudEventEnvelope): Promise<void> => {
         const payload = event.payload;
         const type = typeof payload.type === "string" ? payload.type : "";
+        if (type === "rate_limit_event") runtime.observeRateLimitEvent(event);
         if (type === "control_request") {
           if (event.source === "worker") {
             void handleWorkerControlRequest(

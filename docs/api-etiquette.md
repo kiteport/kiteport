@@ -76,7 +76,9 @@ viewing-running profiles against the coordinator, client and gateway, counting e
 - **Send path**: optimistic local echo is handled by T3's orchestration; the user event `uuid` makes
   retries idempotent (`duplicate: true` acks).
 - **Caches**: environments 10 min, model catalog bundled (no request), account/login state read
-  locally, session detail 3 s, session list 15 s.
+  locally, session detail 3 s, session list 15 s. Usage-limit windows come from the local event
+  store and live pollers; session-metadata re-reads are limited to one per 60 s (a user refresh
+  skips the TTL), so opening or refreshing the snapshot never hammers the API.
 - **`shared` scope (default, only mode in v1)**: the account is watched; another Kiteport instance or
   claude.ai using the same account is tolerated. `KITEPORT_SESSION_SCOPE=owned` is reserved as a thin
   policy seam (validated in config; same data path).
