@@ -87,4 +87,5 @@ environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
 - Local Claude Code CLI, Codex and other upstream providers (catalog entries exist in code but only
   `ClaudeCloudDriver` is registered; the provider picker shows Claude only).
 - Cloud-session conversation rollback/fork from the provider side.
-- Reading/writing `~/.t3` or requiring the `t3` CLI/package.
+- Reading/writing `~/.t3` or requiring the `t3` CLI/package (one upstream exception under sudo in
+  `kiteport browser setup`, issue #19).
