@@ -6,7 +6,7 @@
     "apps/server/src/kiteport/",
     "scripts/kiteport/",
     "scripts/kiteport-launcher/",
-    ".github/workflows/kiteport-",
+    ".github/workflows/",
     "README.md",
     "LICENSE",
     "LICENSE-t3code",
