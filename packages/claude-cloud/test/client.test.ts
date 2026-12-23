@@ -1,6 +1,15 @@
+// oxlint-disable effecttsgo/node-builtin-import -- tests use temporary homes
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ClaudeCloudClient, parsePollProfile, POLL_PROFILES } from "../src/client.ts";
+import {
+  readBrowserOAuthRecord,
+  writeBrowserOAuthRecord,
+  type BrowserOAuthRecord,
+} from "../src/oauth.ts";
 import { CloudStore } from "../src/store.ts";
 
 interface Recorded {
@@ -425,5 +434,191 @@ describe("ClaudeCloudClient", () => {
     expect(requests[0]!.body).toEqual({ title: "New title" });
     expect(requests[1]!.method).toBe("POST");
     expect(requests[1]!.url).toContain("/v1/code/sessions/cse_abc/archive");
+  });
+});
+
+describe("ClaudeCloudClient auth sources", () => {
+  const NO_CLI_HOME = "/nonexistent-kiteport-client-test-home";
+  const TEST_NOW = 1_800_000_000_000;
+
+  function browserRecord(expiresAt: number, refreshToken?: string): BrowserOAuthRecord {
+    return {
+      credentials: {
+        accessToken: "browser-token",
+        ...(refreshToken !== undefined ? { refreshToken } : {}),
+        expiresAt,
+        subscriptionType: "max",
+        organizationUuid: "org-browser",
+        accountUuid: "account-browser",
+        source: "browser",
+      },
+      account: {
+        emailAddress: "browser@example.com",
+        organizationName: "Browser Org",
+        organizationUuid: "org-browser",
+        subscriptionType: "max",
+      },
+    };
+  }
+
+  async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kiteport-client-test-"));
+    try {
+      await run(home);
+    } finally {
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  it("reports browser-derived auth, account and plan without CLI credentials", async () => {
+    await withTempHome(async (home) => {
+      writeBrowserOAuthRecord(home, browserRecord(TEST_NOW + 3_600_000, "refresh-token"));
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: (async () => json({})) as typeof fetch,
+        now: () => TEST_NOW,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(true);
+      expect(status.expired).toBe(false);
+      expect(status.source).toBe("browser");
+      expect(status.email).toBe("browser@example.com");
+      expect(status.plan).toBe("Max");
+      expect(status.organizationUuid).toBe("org-browser");
+      expect(status.organizationName).toBe("Browser Org");
+    });
+  });
+
+  it("reports a missing login and rejects API calls with an auth error", async () => {
+    await withTempHome(async (home) => {
+      let calls = 0;
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: (async () => {
+          calls += 1;
+          return json({});
+        }) as typeof fetch,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(false);
+      expect(status.expired).toBe(false);
+      expect(status.source).toBe("none");
+      await expect(client.listEnvironments()).rejects.toMatchObject({ kind: "auth" });
+      expect(calls).toBe(0);
+    });
+  });
+
+  it("reports an expired browser login without a refresh token and rejects API calls", async () => {
+    await withTempHome(async (home) => {
+      writeBrowserOAuthRecord(home, browserRecord(TEST_NOW - 600_000));
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: (async () => json({})) as typeof fetch,
+        now: () => TEST_NOW,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(false);
+      expect(status.expired).toBe(true);
+      expect(status.source).toBe("browser");
+      await expect(client.listEnvironments()).rejects.toThrow(/login has expired/i);
+    });
+  });
+
+  it("refreshes an expired browser login before the next API request and persists it", async () => {
+    await withTempHome(async (home) => {
+      const now = 1_800_000_000_000;
+      writeBrowserOAuthRecord(home, browserRecord(now - 600_000, "old-refresh-token"));
+      const requests: Array<{ url: string; headers: Headers; body: unknown }> = [];
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        requests.push({ url, headers, body });
+        if (url === "https://platform.claude.com/v1/oauth/token") {
+          return json({
+            access_token: "refreshed-token",
+            refresh_token: "rotated-refresh-token",
+            expires_in: 28_800,
+            scope: "user:profile user:sessions:claude_code",
+            organization: { uuid: "org-browser", name: "Browser Org" },
+            account: { uuid: "account-browser", email_address: "browser@example.com" },
+          });
+        }
+        if (url.includes("/v1/environments")) return json({ data: [] });
+        return json({}, 404);
+      }) as typeof fetch;
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: fetchImpl,
+        now: () => now,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      expect(client.accountStatus().authenticated).toBe(true);
+      await client.listEnvironments({ fresh: true });
+      expect(requests.length).toBe(2);
+      expect(requests[0]!.url).toBe("https://platform.claude.com/v1/oauth/token");
+      expect(requests[0]!.body).toMatchObject({
+        grant_type: "refresh_token",
+        refresh_token: "old-refresh-token",
+      });
+      expect(requests[1]!.headers.get("authorization")).toBe("Bearer refreshed-token");
+      expect(requests[1]!.headers.get("x-organization-uuid")).toBe("org-browser");
+      const stored = readBrowserOAuthRecord(home);
+      expect(stored?.credentials.accessToken).toBe("refreshed-token");
+      expect(stored?.credentials.refreshToken).toBe("rotated-refresh-token");
+      expect(stored?.credentials.expiresAt).toBe(now + 28_800_000);
+      expect(stored?.account.emailAddress).toBe("browser@example.com");
+    });
+  });
+
+  it("keeps a valid CLI keychain login ahead of browser-derived credentials", async () => {
+    await withTempHome(async (home) => {
+      writeBrowserOAuthRecord(home, browserRecord(TEST_NOW + 3_600_000, "refresh-token"));
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: {
+          platform: "darwin",
+          env: {},
+          homedir: NO_CLI_HOME,
+          readKeychain: () =>
+            JSON.stringify({
+              claudeAiOauth: {
+                accessToken: "keychain-token",
+                expiresAt: TEST_NOW + 3_600_000,
+                subscriptionType: "pro",
+              },
+            }),
+        },
+        fetch: (async () => json({})) as typeof fetch,
+        now: () => TEST_NOW,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(true);
+      expect(status.source).toBe("keychain");
+      expect(status.plan).toBe("Pro");
+    });
   });
 });

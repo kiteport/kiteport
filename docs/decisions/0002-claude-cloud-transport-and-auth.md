@@ -1,18 +1,24 @@
-# 0002 — Mobile-first transport; CLI OAuth bearer for API calls
+# 0002 — Mobile-first transport; OAuth bearer for API calls
 
-**Status:** accepted (2026-12-22). Browser-login-derived API auth is the remaining gap.
+**Status:** accepted (2026-12-22); amended 2026-12-23 — browser login now yields a working API login.
 
 ## Decision
 
 - Default transport profile is **`ios`** (`KITEPORT_TRANSPORT=auto` → `ios`, with `android`, `web`,
   and `cli-oauth` selectable). Each profile owns one consistent identity (headers, UA, emulated
   client version) and never mixes cookies from another profile.
-- Auth for API requests comes from the **Claude Code CLI OAuth login** (keychain
-  `Claude Code-credentials` / `~/.claude/.credentials.json`, org UUID from `~/.claude.json`), read
-  per request and never logged. `KITEPORT_CLAUDE_ACCESS_TOKEN` (+ optional
-  `KITEPORT_CLAUDE_ORG_UUID`) is an optional env override read before the keychain/file.
-- The persistent Playwright profile (`~/.kiteport/browser`) is the claude.ai login window/fallback
-  used by `kiteport login`/`up`; today its cookie is not exchanged for an API bearer token.
+- API requests authenticate with a **Claude Code OAuth bearer**, never logged. Credential precedence:
+  1. `KITEPORT_CLAUDE_ACCESS_TOKEN` (+ optional `KITEPORT_CLAUDE_ORG_UUID`) env override.
+  2. A valid **Claude Code CLI OAuth login** (macOS keychain `Claude Code-credentials` /
+     `~/.claude/.credentials.json`, org/account from `~/.claude.json`). Kiteport only reads it.
+  3. A valid **browser-derived OAuth login** (`~/.kiteport/oauth.json`, 0600) created by
+     `kiteport login` / `up`: the persistent Playwright profile (`~/.kiteport/browser`) signs in to
+     claude.ai, then Kiteport runs Claude Code's OAuth authorization-code + PKCE flow in that
+     browser session (`claude.ai/oauth/authorize` → `platform.claude.com/v1/oauth/token`) and stores
+     the access/refresh tokens and account profile locally. Kiteport owns this grant and refreshes
+     it on the next API request when the access token expires.
+  4. Expired entries are still reported by `status`/`doctor` (CLI before browser), so an old login
+     is distinguishable from no login.
 
 ## Evidence
 
@@ -22,11 +28,18 @@ poll to `result`, archive) and the created session reported `origin: ios`. The i
 were confirmed and extended by static analysis of the `1.261218.19` IPA
 (`docs/decisions/2026-12-22-ios-client-header-profile.md`). No device attestation was requested on
 the routes used. The binary also shows the app itself authenticates with a claude.ai `sessionKey`
-stored in the keychain plus a device-bound session proof, which is why browser-only logins still need
-the CLI login today.
+stored in the keychain plus a device-bound session proof; Kiteport exchanges the browser's
+`sessionKey` login for a Claude Code OAuth grant instead of replaying the app's device-bound
+proof. The authorize and token endpoints and client ID are the same ones the Claude Code CLI
+(`2.1.356`) uses; the authorize endpoint redirects `claude.com/cai/oauth/authorize` to
+`claude.ai/oauth/authorize`, which accepts the persistent profile's claude.ai session cookie.
 
 ## Consequences
 
-- Users with only a browser login need `claude` logged in once (or `claude auth login`) until a
-  browser→OAuth token exchange is added.
+- Browser-only users no longer need `claude` logged in: `kiteport login` + `kiteport probe` works
+  with only the persistent browser profile.
+- CLI OAuth still works unchanged when present and takes precedence over browser-derived tokens;
+  Kiteport never refreshes or rotates the CLI's refresh token.
+- `kiteport logout` clears the browser profile, `~/.kiteport/oauth.json` and the environment pick;
+  the Claude Code CLI login stays managed by `claude`.
 - `KITEPORT_TRANSPORT=cli-oauth` or `web` are quick fallbacks if mobile routes start being gated.

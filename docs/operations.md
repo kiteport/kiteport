@@ -10,10 +10,13 @@ npx kiteport pair        # print pairing URL + t3code://pair link + QR at any ti
 What `kiteport up` does:
 
 1. **Login check** — reads the Claude Code CLI OAuth login (macOS keychain `Claude Code-credentials`
-   or `~/.claude/.credentials.json`) and the account record from `~/.claude.json`. If no login is
-   found and a browser is available, it opens claude.ai/code in the persistent profile
-   (`~/.kiteport/browser`). The Claude API transport currently authenticates with the CLI OAuth
-   bearer; run `claude` once (or `claude auth login`) if you only logged in through the browser.
+   or `~/.claude/.credentials.json`) and the account record from `~/.claude.json`. If no valid login
+   is found and a browser is available, it opens claude.ai/code in the persistent profile
+   (`~/.kiteport/browser`), then completes Claude Code's OAuth authorization in that browser session
+   and saves the browser-derived token grant (with account e-mail/plan/org) to
+   `~/.kiteport/oauth.json` (0600). Precedence: `KITEPORT_CLAUDE_ACCESS_TOKEN` env override → valid
+   CLI login → valid browser-derived login. Kiteport refreshes its own browser token on use and
+   leaves the CLI login alone.
 2. **Cloud environment** — lists `GET /v1/environments` (beta `environments-2025-11-01`) and picks
    `--environment <id>`, the only active environment, or asks. The pick is stored in
    `~/.kiteport/cloud/state.sqlite` (`default-environment-id`). `KITEPORT_ENVIRONMENT_ID` overrides it.
@@ -34,7 +37,7 @@ depending on the `--lan` setting and how the server was reached.
 | `kiteport up [--environment id] [--port n] [--lan/--no-lan] [--connect/--no-connect] [--yes] [--no-browser]` | First-time setup + service install + pairing                                                               |
 | `kiteport pair [--json] [--base-dir dir]`                                                                    | Mint a one-time pairing code on the running server                                                         |
 | `kiteport serve [--port n] [--base-dir dir] [--lan] [--no-browser]`                                          | Run the environment in the foreground                                                                      |
-| `kiteport login [--no-browser]` / `kiteport logout`                                                          | Browser profile login / clear Kiteport's stored login and environment pick                                 |
+| `kiteport login [--no-browser]` / `kiteport logout`                                                          | Browser login + Claude API authorization / clear Kiteport's stored browser login, oauth grant and env pick |
 | `kiteport status [--json] [--api-stats]`                                                                     | Login, cloud environment, transport, poll profile, server, service, access, request stats                  |
 | `kiteport doctor [--json]`                                                                                   | Checks: login, Claude API reachability, cloud environment, service, server port, real T3 on 3773, state DB |
 | `kiteport service install\|status\|restart\|uninstall\|update`                                               | Background service management                                                                              |
@@ -56,6 +59,7 @@ depending on the `--lan` setting and how the server was reached.
   cloud/requests.log          bounded JSONL request log (status --api-stats)
   device-id                   random UUID sent as anthropic-device-id (0600)
   browser/                    persistent Playwright profile for claude.ai (0700)
+  oauth.json                  browser-derived Claude OAuth token grant + account profile (0600)
   runtime/versions/<v>/kiteport   downloaded runtime (launcher/service)
   runtime/launcher/kiteport   service launcher copy
   service.env                 service environment (e.g. KITEPORT_PORT, KITEPORT_LAN)
@@ -136,33 +140,35 @@ therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
-client tests on push/PR), `kiteport-release.yml` (tag `v*`: 5 platform archives, SHA256SUMS, GitHub
-Release, npm publish via trusted publishing) and `kiteport-compat.yml` (daily 05:17 UTC + manual:
-upstream watcher and Claude/mobile probe). Inherited upstream T3 workflows remain in
+client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR),
+`kiteport-release.yml` (tag `v*`: 5 platform archives, SHA256SUMS, GitHub Release, npm publish via
+trusted publishing) and `kiteport-compat.yml` (daily 05:17 UTC + manual: upstream watcher and
+Claude/mobile probe). The CI protocol E2E step is `node scripts/kiteport/e2e.ts`; it skips clearly
+when no Claude credentials are configured. Inherited upstream T3 workflows remain in
 `.github/workflows/` for reference but are neutralised to manual `workflow_dispatch` only: upstream
 jobs target Blacksmith runners, `t3` package filters and upstream secrets, so they would queue or
 fail on this repo.
 
-| Kind     | Name                           | Used by                                           | Notes                                                                                                                        |
-| -------- | ------------------------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Secret   | `OPENCODE_API_KEY`             | `kiteport-compat.yml` agent step                  | Step is skipped when unset. Model/variant come from the vars below.                                                          |
-| Secret   | `KITEPORT_CLAUDE_ACCESS_TOKEN` | `kiteport-compat.yml` Claude probe + mobile check | Claude OAuth bearer for CI; optional env override read by `packages/claude-cloud/src/oauth.ts`. Probe steps skip when unset. |
-| Secret   | `KITEPORT_CLAUDE_ORG_UUID`     | same                                              | Organization UUID paired with the token.                                                                                     |
-| Variable | `KITEPORT_COMPAT_MODEL`        | compat agent                                      | Default `xiurouter/deepseek-v4.1-flash-1214-uncensored`; set to a newer `deepseek-*` checkpoint when available.              |
-| Variable | `KITEPORT_COMPAT_VARIANT`      | compat agent                                      | Default `high`.                                                                                                              |
-| Variable | `KITEPORT_IOS_IPA_URL`         | compat mobile check                               | Optional override; default is `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (probe code).          |
+| Kind     | Name                           | Used by                                                                            | Notes                                                                                                                  |
+| -------- | ------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Secret   | `OPENCODE_API_KEY`             | `kiteport-compat.yml` agent step                                                   | Step is skipped when unset. Model/variant come from the vars below.                                                    |
+| Secret   | `KITEPORT_CLAUDE_ACCESS_TOKEN` | `kiteport-ci.yml` protocol E2E + `kiteport-compat.yml` Claude probe + mobile check | Claude OAuth bearer for CI; optional env override read by `packages/claude-cloud/src/oauth.ts`. Steps skip when unset. |
+| Secret   | `KITEPORT_CLAUDE_ORG_UUID`     | same                                                                               | Organization UUID paired with the token.                                                                               |
+| Variable | `KITEPORT_COMPAT_MODEL`        | compat agent                                                                       | Default `xiurouter/deepseek-v4.1-flash-1214-uncensored`; set to a newer `deepseek-*` checkpoint when available.        |
+| Variable | `KITEPORT_COMPAT_VARIANT`      | compat agent                                                                       | Default `high`.                                                                                                        |
+| Variable | `KITEPORT_IOS_IPA_URL`         | compat mobile check                                                                | Optional override; default is `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (probe code).    |
 
 The Claude probe writes refreshed iOS/Android artifacts to the runner temp dir and uploads them as the
 `kiteport-mobile-artifacts` workflow artifact; it never commits app binaries. See `docs/DATA.md`.
 
 ## Troubleshooting
 
-| Symptom                                               | Fix                                                                                                                                 |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `No Claude login found` / 401                         | Run `kiteport login`, or log in with `claude` (Claude Code CLI). `kiteport status` shows login source/expiry.                       |
-| No cloud environments                                 | Enable Claude Code cloud sessions on claude.ai/code, then `kiteport up --environment env_…`.                                        |
-| Pairing says no running server                        | `kiteport service status` / `kiteport service restart`; check `boot-service.log`.                                                   |
-| Service exits with "runtime is missing or incomplete" | The pinned runtime download failed; run `kiteport service install` again or `kiteport update`.                                      |
-| Cloud VM cannot push                                  | Install the Claude GitHub App on the repo or connect a GitHub token with `/web-setup` on claude.ai/code.                            |
-| 429 / slow API                                        | `kiteport status --api-stats`; keep `KITEPORT_POLL_PROFILE=polite`.                                                                 |
-| Reset                                                 | `kiteport logout` (browser profile + env pick), delete `~/.kiteport/browser` for a fresh login, delete `~/.kiteport` to start over. |
+| Symptom                                               | Fix                                                                                                                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `No Claude login found` / 401                         | Run `kiteport login` (browser sign-in + API authorization), or log in with `claude` (Claude Code CLI). `kiteport status` shows login source/expiry. |
+| No cloud environments                                 | Enable Claude Code cloud sessions on claude.ai/code, then `kiteport up --environment env_…`.                                                        |
+| Pairing says no running server                        | `kiteport service status` / `kiteport service restart`; check `boot-service.log`.                                                                   |
+| Service exits with "runtime is missing or incomplete" | The pinned runtime download failed; run `kiteport service install` again or `kiteport update`.                                                      |
+| Cloud VM cannot push                                  | Install the Claude GitHub App on the repo or connect a GitHub token with `/web-setup` on claude.ai/code.                                            |
+| 429 / slow API                                        | `kiteport status --api-stats`; keep `KITEPORT_POLL_PROFILE=polite`.                                                                                 |
+| Reset                                                 | `kiteport logout` (browser profile + `oauth.json` + env pick), delete `~/.kiteport/browser` for a fresh login, delete `~/.kiteport` to start over.  |
