@@ -274,9 +274,9 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
-      const command = throughAlias ? path.join(root, "t3") : launcher;
-      if (throughAlias) yield* fs.symlink("bin/t3", command);
-      const script = path.join(root, "bin/t3-script");
+      const command = throughAlias ? path.join(root, "kiteport") : launcher;
+      if (throughAlias) yield* fs.symlink("bin/kiteport", command);
+      const script = path.join(root, "bin/kiteport-script");
       yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
       yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${script}\n`);
 
@@ -287,7 +287,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       });
 
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
-      if (throughAlias) assert.equal(yield* fs.readLink(command), "bin/t3");
+      if (throughAlias) assert.equal(yield* fs.readLink(command), "bin/kiteport");
       for (const file of [launcher, script]) {
         assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
       }
@@ -687,7 +687,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           }
           // A target's --version always answers, whatever its database support.
           return input.args?.includes("--version") === true
-            ? Effect.succeed(preflightOutput(`t3 v${targetVersion}\n`))
+            ? Effect.succeed(preflightOutput(`kiteport v${targetVersion}\n`))
             : unrelatedLsof.run(input);
         },
       });

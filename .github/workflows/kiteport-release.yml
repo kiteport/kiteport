@@ -22,50 +22,21 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Releasing kiteport ${version}"
 
-  build:
-    name: Build ${{ matrix.key }}
+  bundle:
+    name: Build web client & server bundle
     needs: preflight
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - key: darwin-arm64
-            platform: mac
-            arch: arm64
-            runner: macos-latest
-            target: darwin-arm64
-          - key: linux-x64
-            platform: linux
-            arch: x64
-            runner: ubuntu-latest
-            target: ""
-          - key: linux-arm64
-            platform: linux
-            arch: arm64
-            runner: ubuntu-24.04-arm
-            target: ""
-          - key: win32-x64
-            platform: win
-            arch: x64
-            runner: windows-latest
-            target: ""
-          - key: win32-arm64
-            platform: win
-            arch: arm64
-            runner: windows-latest
-            target: win32-arm64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up Node 26
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "26.15.0"
+          node-version-file: package.json
 
       - name: Install Vite+
         shell: bash
@@ -77,22 +48,113 @@ jobs:
           export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
           vp i
 
-      - name: Build web client
+      - name: Build web client and server bundle
         shell: bash
         run: |
           export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
           vp run --filter @t3tools/web build
+          node apps/server/scripts/cli.ts build
+
+      # The client's .vite/manifest.json is hidden; include it for the archive smoke test.
+      - name: Upload web client
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-client
+          path: apps/server/dist/client
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  build:
+    name: Build ${{ matrix.key }}
+    needs: [preflight, bundle]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Build each archive on the matching native runner: build-exe uses the host
+          # Node.js, and the resource monitor links against the host platform.
+          - key: darwin-arm64
+            platform: mac
+            arch: arm64
+            runner: macos-latest
+          - key: linux-x64
+            platform: linux
+            arch: x64
+            runner: ubuntu-latest
+          - key: linux-arm64
+            platform: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+          - key: win32-x64
+            platform: win
+            arch: x64
+            runner: windows-latest
+          - key: win32-arm64
+            platform: win
+            arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+
+      - name: Install Vite+
+        shell: bash
+        run: curl -fsSL https://vite.plus | bash
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          vp i
+
+      - name: Download web client
+        uses: actions/download-artifact@v4
+        with:
+          name: web-client
+          path: apps/server/dist/client
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+
+      - name: Build resource monitor
+        shell: bash
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+
+      - name: Stage resource monitor for archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="t3-resource-monitor"
+          if [[ "${{ matrix.platform }}" == "win" ]]; then
+            binary="${binary}.exe"
+          fi
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/${{ matrix.key }}"
+          mkdir -p "$target_dir"
+          cp "native/resource-monitor/target/release/${binary}" "$target_dir/${binary}"
+
+      - name: Install Linux archive tools
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y patchelf libatomic1
 
       - name: Build server executable
         shell: bash
         working-directory: apps/server
         run: |
           export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
-          if [ -n "${{ matrix.target }}" ]; then
-            node scripts/cli.ts build-exe --target "${{ matrix.target }}"
-          else
-            node scripts/cli.ts build-exe
-          fi
+          node scripts/cli.ts build-exe
 
       - name: Package CLI archive
         shell: bash
@@ -102,7 +164,16 @@ jobs:
             --platform "${{ matrix.platform }}" \
             --arch "${{ matrix.arch }}" \
             --version "${{ needs.preflight.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
             --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
+          node scripts/smoke-cli-archive.ts \
+            --archive release-cli/* \
+            --expect-version "${{ needs.preflight.outputs.version }}"
 
       - name: Upload archive
         uses: actions/upload-artifact@v4
@@ -123,10 +194,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Node 26
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "26.15.0"
+          node-version-file: package.json
           registry-url: "https://registry.npmjs.org"
 
       - name: Download archives

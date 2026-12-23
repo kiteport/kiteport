@@ -103,7 +103,7 @@ the T3 Code app as separate environments.
 ## Updating
 
 - `kiteport update` uses the upstream pinned-runtime flow: resolves the newest stable release via
-  the GitHub releases of `kiteport/kiteport` (assets `kiteport-<version>-<platform>.tar.gz` /
+  the GitHub releases of `kiteport/kiteport` (assets `kiteport-<version>-<platformKey>.tar.gz` /
   `.zip` and `SHA256SUMS`), installs it under `runtime/versions/<version>/kiteport`, preflights and
   switches the launcher/service. `KITEPORT_RELEASE_BASE_URL` overrides the download base (tests).
 - The T3 Code app's Update button: the server advertises `npmReleaseLookup` (and `serverSelfUpdate`
@@ -137,17 +137,50 @@ printf '%s\n' "$version" > "$dir/.install-complete"
 requires JSON with `status: "ready"`, matching `version` and the launcher protocol. The wrapper must
 therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src/bin.ts` directly).
 
+## Releasing
+
+1. `main` must contain the release commit and `apps/server/package.json` must carry the release
+   version (`0.1.17-kiteport.<build>`; `scripts/kiteport-launcher/build.mjs` uses the same version).
+2. **One-time npm bootstrap.** npm cannot attach a trusted publisher to a package name that has
+   never been published. Before the first tag, create the `kiteport` package once from your machine
+   with your npm login and 2FA:
+
+   ```sh
+   node scripts/kiteport-launcher/build.mjs --version 0.0.0 --output-dir tmp/npm-bootstrap
+   (cd tmp/npm-bootstrap/kiteport && npm publish --access public)
+   ```
+
+   Then on npmjs.com → `kiteport` → Settings → Trusted publishing add GitHub Actions with
+   organization/user `kiteport`, repository `kiteport`, workflow filename `kiteport-release.yml`,
+   environment blank, and **allow `npm publish`** (new connections only allow `npm stage publish`
+   by default and expire after 2 days if unused). After that, release workflows publish via OIDC
+   with provenance and need no npm token.
+
+3. Push tag `v0.1.17-kiteport.0` (or the next build tag). `.github/workflows/kiteport-release.yml`
+   builds the web client/server bundle once, then on native runners for darwin-arm64, linux-x64,
+   linux-arm64, win32-x64 and win32-arm64 builds the resource monitor, single executable and
+   archive, smoke-tests each archive (`--version` and a live `serve`), creates the GitHub Release
+   with `SHA256SUMS`, and stages/publishes `kiteport@<version>` to npm via trusted publishing.
+4. Verify the published paths:
+   - On a clean home (`KITEPORT_HOME` in a scratch dir, unused port), `npx kiteport up` downloads
+     the runtime, installs the service and prints a working pairing link.
+   - `kiteport update` switches to a staged newer release: publish or serve
+     `0.1.17-kiteport.1` assets under `KITEPORT_RELEASE_BASE_URL`, then run
+     `kiteport update 0.1.17-kiteport.1 --yes` and confirm the launcher/service restarts on it.
+   - The T3 Code app's Update button stages a newer release via `server.getNpmRelease` /
+     `server.updateServer` and reconnects.
+
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
 client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR) and
-`kiteport-release.yml` (tag `v*`: 5 platform archives, SHA256SUMS, GitHub Release, npm publish via
-trusted publishing). The CI protocol E2E step is `node scripts/kiteport/e2e.ts`; it skips clearly
-when no Claude credentials are configured. The daily compatibility sentinel is not a GitHub Actions
-workflow; it runs in T3 Code (see below). Inherited upstream T3 workflows remain in
-`.github/workflows/` for reference but are neutralised to manual `workflow_dispatch` only: upstream
-jobs target Blacksmith runners, `t3` package filters and upstream secrets, so they would queue or
-fail on this repo.
+`kiteport-release.yml` (tag `v*`: builds, smoke-tests and archives 5 platforms, writes SHA256SUMS,
+creates the GitHub Release and publishes npm via trusted publishing). The CI protocol E2E step is
+`node scripts/kiteport/e2e.ts`; it skips clearly when no Claude credentials are configured. The
+daily compatibility sentinel is not a GitHub Actions workflow; it runs in T3 Code (see below).
+Inherited upstream T3 workflows remain in `.github/workflows/` for reference but are neutralised to
+manual `workflow_dispatch` only: upstream jobs target Blacksmith runners, `t3` package filters and
+upstream secrets, so they would queue or fail on this repo.
 
 | Kind   | Name                           | Used by                    | Notes                                                                                                                  |
 | ------ | ------------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
