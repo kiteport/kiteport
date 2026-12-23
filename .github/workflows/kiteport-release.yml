@@ -33,25 +33,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Vite+ and Node.js
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
-
-      - name: Install Vite+
-        shell: bash
-        run: curl -fsSL https://vite.plus | bash
+          cache: false
+          run-install: false
 
       - name: Install dependencies
         shell: bash
-        run: |
-          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
-          vp i
+        run: vp install
 
       - name: Build web client and server bundle
         shell: bash
         run: |
-          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
           vp run --filter @t3tools/web build
           node apps/server/scripts/cli.ts build
 
@@ -102,20 +97,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Vite+ and Node.js
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
-
-      - name: Install Vite+
-        shell: bash
-        run: curl -fsSL https://vite.plus | bash
+          cache: false
+          run-install: false
 
       - name: Install dependencies
         shell: bash
-        run: |
-          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
-          vp i
+        run: vp install
 
       - name: Download web client
         uses: actions/download-artifact@v4
@@ -152,14 +143,11 @@ jobs:
       - name: Build server executable
         shell: bash
         working-directory: apps/server
-        run: |
-          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
-          node scripts/cli.ts build-exe
+        run: node scripts/cli.ts build-exe
 
       - name: Package CLI archive
         shell: bash
         run: |
-          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
           node scripts/build-cli-archive.ts \
             --platform "${{ matrix.platform }}" \
             --arch "${{ matrix.arch }}" \
@@ -170,7 +158,6 @@ jobs:
       - name: Smoke-test CLI archive
         shell: bash
         run: |
-          export PATH="$HOME/.local/share/vite-plus/bin:$PATH"
           node scripts/smoke-cli-archive.ts \
             --archive release-cli/* \
             --expect-version "${{ needs.preflight.outputs.version }}"
@@ -238,6 +225,4 @@ jobs:
       - name: Publish npm package (trusted publishing)
         shell: bash
         working-directory: dist-npm/kiteport
-        run: |
-          npm install -g npm@latest
-          npm publish --provenance --access public
+        run: npm publish --provenance --access public
