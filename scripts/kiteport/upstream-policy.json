@@ -36,6 +36,9 @@
     "apps/server/src/config.ts",
     "apps/server/src/environment/ServerEnvironmentLabel.ts",
     "apps/server/src/environment/ServerEnvironmentMachine.ts",
+    "apps/server/src/mcp/toolkits/project/handlers.ts",
+    "apps/server/src/mcp/toolkits/project/tools.ts",
+    "apps/server/src/orchestration-v2/ThreadImportService.ts",
     "apps/server/src/os-jank.ts",
     "apps/server/src/provider/builtInDrivers.ts",
     "apps/server/src/serviceLauncher.ts",
@@ -45,6 +48,7 @@
     "packages/shared/src/devHome.ts",
     "packages/shared/src/otelEnvironment.test.ts",
     "packages/shared/src/otelEnvironment.ts",
+    "packages/shared/src/t3McpToolPresentation.ts",
     "pnpm-lock.yaml",
     "scripts/build-cli-archive.ts",
     "scripts/smoke-cli-archive.ts"

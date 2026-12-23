@@ -81,16 +81,24 @@ describe("CloudStore", () => {
     store.close();
   });
 
-  it("persists to disk across opens", async () => {
+  it("persists events and session links to disk across opens", async () => {
     const fs = await import("node:fs");
     const dir = `${process.env.TMPDIR ?? "/tmp"}/kiteport-store-test-${Date.now()}-${Math.random()}`;
     const path = `${dir}/state.sqlite`;
     const first = new CloudStore({ path });
-    first.ingestEvents("cse_persist", [event(1), event(2)]);
+    first.linkSession("native-persist", "session_persist", "thread-persist");
+    first.ingestEvents("session_persist", [event(1), event(2)]);
     first.close();
     const second = new CloudStore({ path });
-    expect(second.getCursor("cse_persist")).toBe(2);
-    expect(second.getEvents("cse_persist").length).toBe(2);
+    expect(second.getCursor("session_persist")).toBe(2);
+    expect(second.getEvents("session_persist").length).toBe(2);
+    expect(second.getSessionByNativeId("native-persist")).toMatchObject({
+      sessionId: "session_persist",
+      nativeSessionId: "native-persist",
+      threadId: "thread-persist",
+      lastSeq: 2,
+    });
+    expect(second.getSessionByThreadId("thread-persist")?.sessionId).toBe("session_persist");
     second.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
