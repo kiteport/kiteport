@@ -9,20 +9,32 @@ on Anthropic's side.
 
 | Client                            | Binary RE done?                                                                                                                                                    | Live API verified?                                                                                                                | What exists today                                                                                                                                                                    |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261218.19` (App Store latest on 2026-12-22) unpacked and statically analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) | **Yes** — full cloud-session loop with the derived iOS headers + CLI OAuth bearer; session `origin` = `ios`                       | `ios` profile sends the decoded app identity headers (platform, app, version, build, OS version, form factor, device id, IANA timezone)                                              |
+| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261221.19` (App Store latest on 2026-12-23) unpacked and statically analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) | **Yes** — full cloud-session loop with the derived iOS headers + CLI OAuth bearer; session `origin` = `ios`                       | `ios` profile sends the decoded app identity headers (platform, app, version, build, OS version, form factor, device id, IANA timezone)                                              |
 | **Android**                       | **Yes** — Google Play APK `1.261221.19` (base + 2 config splits) unpacked and statically analyzed (`jadx`, `strings`)                                              | **Yes** — full cloud-session loop with the derived Android headers + CLI OAuth bearer; session `origin` = `android`               | `android` profile sends the decoded app identity headers (platform, app, version, build=versionCode, OS version=API level, device id, IANA timezone)                                 |
 | **Web** (claude.ai/code)          | **No** — no HAR capture of the frontend                                                                                                                            | Partly: `api.anthropic.com` endpoints with `web_claude_ai` headers work; website endpoints are Cloudflare-protected (403 to curl) | `web` transport profile (platform header + Chrome UA) as a fallback; the persistent browser profile's claude.ai login is exchanged for a Claude Code OAuth grant by `kiteport login` |
 | **Claude Code CLI** (`cli-oauth`) | Not needed — OAuth login read from the keychain / credentials file                                                                                                 | **Yes** — original black-box probe path                                                                                           | `cli-oauth` profile + the OAuth bearer used by every transport profile today                                                                                                         |
 
-## iOS app analysis (Claude `1.261218.19`, build `50433805564`)
+## iOS app analysis (Claude `1.261221.19`, build `50957381539`)
 
-**Artifact.** Decrypted IPA, 68,518,418 bytes, SHA-256
-`2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`, downloaded on 2026-12-22 from
-`https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (filename
-`Claude by Anthropic_1.261218.19_ios_decrypted.ipa`; same version as the App Store listing).
-Minimum iOS 18.0, arm64. The main executable is 83,408,784 bytes (~201k `strings` entries) and is a
-**native Swift/SwiftUI app** (many `ClaudePackage_*` bundles; no React Native/JS bundle).
-Analysis artifacts live outside git (see below).
+**Artifact.** Decrypted IPA, 68,374,835 bytes, SHA-256
+`9e4357d0035f6488256468b5e94e29597f4a349a39355c38718fcf8a1de2a6b0`, downloaded on 2026-12-23 from
+`https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (saved as
+`Claude-1.261221.19.ipa`; same version as the App Store listing, App Store
+`currentVersionReleaseDate` 2026-12-22). Minimum iOS 18.0, arm64. The main executable is
+84,605,440 bytes (318,291 `strings -a` entries; 325,122 in `1.261218.19` by the same measure) and is
+a **native Swift/SwiftUI app** (many `ClaudePackage_*` bundles; no React Native/JS bundle). Analysis
+artifacts live outside git (see below).
+
+**Changes from `1.261218.19`** (re-analyzed 2026-12-23): `CFBundleShortVersionString` changed to
+`1.261221.19` and `CFBundleVersion` to `50957381539`; `MinimumOSVersion` stayed `18.0` and the
+executable grew by ~1.2 MB. No change was found in the identity header names and their value
+derivations (same `CFBundleShortVersionString` / `CFBundleVersion` lookups,
+`TimeZone.current.identifier`, form-factor literals, platform/app bundle values), auth model,
+entitlements or the cloud-session protocol surface Kiteport uses. App-side string/path churn exists
+outside that surface (e.g. `Anthropic-Auto-Stops-Dictation` appears in the string table but was not
+traced as an HTTP header, `CCR_SESSION_REPLY` became `CCR_SESSION_MESSAGE_REPLY`,
+`/mobile/whats-new/notes` became `/mobile/whats-new/issue`, and new non-cloud paths
+`api/frame/gallery/search` and `api/frame/profiles/~follows` appear).
 
 ### Client identity headers
 
@@ -32,8 +44,8 @@ The binary builds an Anthropic client-header set (`ClaudeNetworkingCommon`), inc
 | ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------- |
 | `Anthropic-Client-Platform`    | `ios`                                                      | header name in binary; `ios` accepted live and yields `origin: ios`   |
 | `Anthropic-Client-App`         | `com.anthropic.claude`                                     | code reads `Bundle.main` identifier and puts it in this header        |
-| `Anthropic-Client-Version`     | `CFBundleShortVersionString` → `1.261218.19`               | disassembly of the header builder (`CFBundleShortVersionString`)      |
-| `Anthropic-Client-Build`       | `CFBundleVersion` → `50433805564`                          | disassembly (`CFBundleVersion`)                                       |
+| `Anthropic-Client-Version`     | `CFBundleShortVersionString` → `1.261221.19`               | disassembly of the header builder (`CFBundleShortVersionString`)      |
+| `Anthropic-Client-Build`       | `CFBundleVersion` → `50957381539`                          | disassembly (`CFBundleVersion`)                                       |
 | `Anthropic-Client-OS-Version`  | current iOS version                                        | header builder; Kiteport emulates `26.2`                              |
 | `Anthropic-Client-Form-Factor` | `phone`, `tablet`, or `computer`                           | decoded string literals in the form-factor function                   |
 | `Anthropic-Device-ID`          | persistent random device UUID                              | header name in binary; same name used by Kiteport                     |
@@ -253,14 +265,14 @@ path `/v1/code/<id>/onepassword/callback`.
 |                    | iOS                                                                                                                                                        | Android                                                                                                                                  |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | App                | Claude by Anthropic, App Store id `6473753684`, bundle `com.anthropic.claude`                                                                              | Claude by Anthropic, `com.anthropic.claude` on Google Play                                                                               |
-| Version checked    | `1.261218.19` (build `50433805564`, released 2026-12-20; checked 2026-12-22)                                                                               | `1.261221.19` (versionCode `26122119`, minSdk 32, targetSdk 37; checked 2026-12-23)                                                      |
+| Version checked    | `1.261221.19` (build `50957381539`, released 2026-12-22; checked 2026-12-23)                                                                               | `1.261221.19` (versionCode `26122119`, minSdk 32, targetSdk 37; checked 2026-12-23)                                                      |
 | Metadata           | `https://itunes.apple.com/lookup?id=6473753684`                                                                                                            | Play listing                                                                                                                             |
 | Decrypted artifact | IPA from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us` (decrypt.day is Turnstile-gated; its free mirror lagged at `1.261211.19`) | base APK + `config.arm64_v8a` + `config.xxhdpi` split APKs from Google Play via `goopdl`/Aurora dispenser (base also via `apkeep 1.1.0`) |
-| Static analysis    | done: native SwiftUI, 83.4 MB arm64 binary, strings + disassembly; artifacts outside git                                                                   | done: native Kotlin/Compose, 8 dex (~71 MB) + 11 arm64 JNI libs in the ABI split, `jadx` + `strings`; artifacts outside git              |
+| Static analysis    | done: native SwiftUI, 84.6 MB arm64 binary, strings + disassembly; artifacts outside git                                                                   | done: native Kotlin/Compose, 8 dex (~71 MB) + 11 arm64 JNI libs in the ABI split, `jadx` + `strings`; artifacts outside git              |
 
 Metadata is tracked in `packages/claude-cloud/test/fixtures/mobile-app-versions.json`.
 
-## What was verified live (2026-12-22 iOS, 2026-12-23 Android)
+## What was verified live (2026-12-22 iOS, 2026-12-23 iOS 1.261221.19 and Android)
 
 With the iOS profile headers and the account's Claude Code OAuth bearer:
 
@@ -272,6 +284,13 @@ With the iOS profile headers and the account's Claude Code OAuth bearer:
 - Ascending event polling → `user`, `system/init`, `assistant` (`pong`), `result/success`.
 - `POST …/archive` → 200.
 - No device attestation / App Attest challenge appeared on any of these calls.
+
+With the iOS profile bumped to `1.261221.19` / build `50957381539` (2026-12-23):
+
+- `KITEPORT_TRANSPORT=ios node apps/server/src/bin.ts probe` completed a cloud turn in ~8.2 s with
+  15 requests (all 200): `environments.list`, `sessions.create`, `sessions.get`, `events.send`,
+  `events.list`, `sessions.archive`; transcript contained `user`, `system/init`, `assistant`
+  (`pong`) and `result/success`, and the session was archived.
 
 With `KITEPORT_TRANSPORT=android` and the decoded Android headers (2026-12-23):
 
@@ -322,16 +341,19 @@ large verbatim string extracts, no raw HARs, no third-party icons or screenshots
 
 ### Where this analysis lives (outside git)
 
-- `~/kiteport/tmp/mobile-apps/ios/1.261218.19/` (gitignored): `Claude-1.261218.19.ipa`, `SHA256`,
-  `analysis.json`, `extracted/Payload/Claude.app/`, `strings-main.txt`, `strings-n2.txt`,
-  `claude-arm64.dis`.
+- `~/kiteport/tmp/mobile-apps/ios/1.261221.19/` (gitignored): `Claude-1.261221.19.ipa`, `SHA256`,
+  `analysis.json`, `extracted/Payload/Claude.app/`, `strings-main.txt`, `claude-arm64.dis`,
+  `header-builder.dis`. Previous version `~/kiteport/tmp/mobile-apps/ios/1.261218.19/` is kept
+  beside it (`Claude-1.261218.19.ipa`, `SHA256`, `analysis.json`, `extracted/`, `strings-main.txt`,
+  `strings-n2.txt`, `claude-arm64.dis`).
 - `~/kiteport/tmp/mobile-apps/android/1.261221.19/` (gitignored):
   `Claude-1.261221.19-base.apk`, `Claude-1.261221.19-config.arm64_v8a.apk`,
   `Claude-1.261221.19-config.xxhdpi.apk`, `SHA256`, `analysis.json`, `extracted/`, `jadx/`,
   `strings-dex.txt`, `strings-libs.txt`.
 - NAS (canonical archives):
-  - `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/`
-    (`rsync -a ~/kiteport/tmp/mobile-apps/ios/1.261218.19/ thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/`).
+  - `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261221.19/`
+    (`rsync -a ~/kiteport/tmp/mobile-apps/ios/1.261221.19/ thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261221.19/`).
+  - `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/` (previous).
   - `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261221.19/`
     (`rsync -a ~/kiteport/tmp/mobile-apps/android/1.261221.19/ thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261221.19/`).
 - Only the derived facts above (and `analysis` metadata in the fixture) are committed.

@@ -18,12 +18,17 @@ HARs. If one ever slips in, strip it from history, rewrite and `git push --force
 
 Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/mobile-apps/`:
 
-- decrypted iOS IPA: `ios/1.261218.19/Claude-1.261218.19.ipa`
-  (`Claude by Anthropic`, App Store id `6473753684`, version `1.261218.19`, build `50433805564`,
-  68,518,418 bytes, SHA-256 `2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`,
-  downloaded 2026-12-22 from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`)
-- iOS analysis artifacts kept beside the IPA: `extracted/Payload/Claude.app/`, `strings-main.txt`,
-  `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256`
+- decrypted iOS IPA: `ios/1.261221.19/Claude-1.261221.19.ipa`
+  (`Claude by Anthropic`, App Store id `6473753684`, version `1.261221.19`, build `50957381539`,
+  68,374,835 bytes, SHA-256 `9e4357d0035f6488256468b5e94e29597f4a349a39355c38718fcf8a1de2a6b0`,
+  downloaded 2026-12-23 from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`)
+- iOS analysis artifacts kept beside the IPA: `extracted/Payload/Claude.app/`, `strings-main.txt`
+  (`strings -a`), `claude-arm64.dis`, `header-builder.dis`, `analysis.json`, `SHA256`
+- previous iOS IPA kept for history: `ios/1.261218.19/Claude-1.261218.19.ipa` (version `1.261218.19`,
+  build `50433805564`, 68,518,418 bytes, SHA-256
+  `2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`, downloaded 2026-12-22) with
+  its `strings-main.txt`, `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256` (the
+  `extracted/Payload/Claude.app/` bundle is kept in the local gitignored copy only)
 - Android APK set: `android/1.261221.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
   `1.261221.19`, versionCode `26122119`, downloaded 2026-12-23 from Google Play via `goopdl` and
   the anonymous Aurora dispenser; base also via `apkeep 1.1.0`):
@@ -38,9 +43,11 @@ Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/
 - other decompiler output / extracted bundles / string dumps / raw HARs (kept on the NAS, not in git)
 - probe-written metadata and any downloaded binaries
 
-NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/`
-and `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261221.19/`; local gitignored
-copies at `~/kiteport/tmp/mobile-apps/ios/1.261218.19/` and
+NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261221.19/`,
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/` (previous) and
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261221.19/`; local gitignored
+copies at `~/kiteport/tmp/mobile-apps/ios/1.261221.19/`,
+`~/kiteport/tmp/mobile-apps/ios/1.261218.19/` and
 `~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
 
 The mobile probe (`scripts/kiteport/compat-probe.mjs --check-mobile`) writes refreshed artifacts to
