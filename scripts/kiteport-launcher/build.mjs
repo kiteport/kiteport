@@ -39,7 +39,7 @@ const manifest = {
   license: "GPL-3.0-or-later",
   repository: {
     type: "git",
-    url: "https://github.com/kiteport/kiteport",
+    url: "git+https://github.com/kiteport/kiteport.git",
     directory: "scripts/kiteport-launcher",
   },
   homepage: "https://kiteport.dev",
@@ -53,7 +53,7 @@ const manifest = {
     "environment",
     "kiteport",
   ],
-  bin: { kiteport: "./bin/kiteport.mjs" },
+  bin: { kiteport: "bin/kiteport.mjs" },
   files: ["bin", "README.md", "LICENSE", "LICENSE-t3code"],
   engines: { node: ">=22.16" },
   // `t3code` is kept for the shared release helpers; `kiteport` is the canonical field.
