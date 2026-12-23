@@ -30,21 +30,28 @@ goes through one `ClaudeCloudGateway` (`packages/claude-cloud/src/gateway.ts`).
 | watch SSE feed                                                   | on     | on       | on    |
 
 `pollIntervalMs()` in `client.ts` implements the idle/running polling intervals (asserted in
-`test/client.test.ts`). The list-fallback, presence-heartbeat and watch rows are client capabilities;
-the server currently runs only the per-open-thread event poller (no account list/watch polls yet).
+`test/client.test.ts`). While a thread is open `CloudQueryRunner` prefers the per-session event
+SSE (`GET /v1/code/sessions/{id}/events/stream?from_sequence_num=<sqlite cursor>`, with
+`Last-Event-ID` on reconnect and `client_event` envelopes persisted through the store). SSE
+reconnects after close or retryable errors use `from_sequence_num` + `Last-Event-ID` and exponential
+backoff (1 s base, capped 30 s in the client). If the stream is rejected or ends, the runner polls
+once immediately, follows the adaptive poll table above, and retries the stream with a 5 s base
+backoff doubling to 60 s. The list-fallback, presence-heartbeat and watch rows are client
+capabilities; the server currently runs only the per-open-thread stream/poller (no account
+list/watch polls yet).
 
 ## Budget targets
 
 Counting every request including heartbeats and retries (targets; the pause coordinator and
 account-wide watch/list machinery are tracked as issues and not wired in this build):
 
-| Situation                                      | Budget            | How it is/will be met                                                                                                |
-| ---------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| No T3 client connected                         | **~0 req/min**    | target: gateway paused + coordinator stops list fallback, watch SSE and heartbeats                                   |
-| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | target: one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling |
-| Viewing an idle thread                         | **≤ ~12 req/min** | events fetch per 10 s (6/min) plus optional presence heartbeat (3/min); 1 req/min after settling to 60 s             |
-| Viewing a running thread                       | **≤ ~40 req/min** | events fetch per 2 s (30/min) + presence (3/min) + small margin for sends/controls                                   |
-| Viewing thread with live SSE (`events/stream`) | lower still       | the stream replaces polling when enabled (client supports it; polling is the default baseline)                       |
+| Situation                                      | Budget            | How it is/will be met                                                                                                                                             |
+| ---------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No T3 client connected                         | **~0 req/min**    | target: gateway paused + coordinator stops list fallback, watch SSE and heartbeats                                                                                |
+| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | target: one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling                                              |
+| Viewing an idle thread                         | **≤ ~12 req/min** | live stream: 1 connection request, no polls; if SSE unavailable: fallback polls per 10 s (6/min) + stream retries (≤4/min) ≈ 10/min; settled 60 s polls are lower |
+| Viewing a running thread                       | **≤ ~40 req/min** | live stream: 1 request per connection/turn, no polls; if SSE unavailable: fallback polls per 2 s (30/min) + stream retries (≤4/min) ≈ 34/min                      |
+| Viewing thread with live SSE (`events/stream`) | **~1 req/turn**   | the stream replaces per-thread polling while open; reconnects reuse the SQLite cursor and `Last-Event-ID` with backoff                                            |
 
 ## Behaviour in this build
 
@@ -52,9 +59,13 @@ account-wide watch/list machinery are tracked as issues and not wired in this bu
   `GET /v1/code/sessions?statuses=active&limit=100` (cursor pagination, deduped) and the `watch` SSE
   feed (`resume_token` from the list; reconnect with jittered backoff, re-list on `410`).
   `GET /v1/sessions` is never used for lists.
-- **Viewed thread only**: the `CloudQueryRunner` opens one adaptive event poller per open provider
-  session and stops it on close. Multiple viewers of a T3 thread share that single poller.
-- **Cursor**: every fetched event is appended to SQLite; a sequence gap leaves the cursor before the
+- **Viewed thread only**: the `CloudQueryRunner` opens one `/events/stream` SSE connection per open
+  provider session, starting at the persisted SQLite cursor (`from_sequence_num`, `Last-Event-ID`)
+  and persisting live `client_event` envelopes through the store. Rejecting or closing the stream
+  falls back to the adaptive event poller and retries the stream with backoff; both stop on close.
+  Multiple viewers of a T3 thread share that single stream/poller.
+- **Cursor**: every streamed or polled event is appended to SQLite with the same gap-free cursor
+  rules; duplicate replay after reconnect is ignored, a sequence gap leaves the cursor before the
   gap, is recorded, and triggers one `reconcileEvents` walk from the start of the session.
 - **Send path**: optimistic local echo is handled by T3's orchestration; the user event `uuid` makes
   retries idempotent (`duplicate: true` acks).
@@ -74,4 +85,8 @@ account-wide watch/list machinery are tracked as issues and not wired in this bu
 recorded **12–14 requests** in ~7 s across live runs: one run made 14 requests in 6.9 s
 (`environments.list=1, sessions.create=1, events.send=1, events.list=9, sessions.archive=1,
 sessions.get=1`; localhost, 2026-12-22, 2 s poll while running) and the expanded iOS-header run made
-13 in ~7.5 s. A real T3 thread turn adds roughly the same minus the environment cache hit.
+13 in ~7.5 s. The probe still exercises the polling baseline. A real T3 thread turn adds roughly
+the same minus the environment cache hit; a viewed running thread with the stream open makes one
+`events.stream` request for the turn instead of the 9 `events.list` polls (asserted in
+`apps/server/src/kiteport/CloudQueryRunner.test.ts`), with polling fallback + retries staying at
+~34 req/min under the 40 req/min budget.

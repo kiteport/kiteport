@@ -15,7 +15,11 @@ import {
   readClaudeCliAccount,
   readCliOAuthCredentials,
   readOAuthSession,
+  refreshBrowserOAuthRecord,
+  writeBrowserOAuthRecord,
   isCredentialExpired,
+  type BrowserOAuthRecord,
+  type OAuthSessionOptions,
 } from "./oauth.ts";
 import { parseSse, type SseFrame } from "./sse.ts";
 import { CloudStore, type IngestResult, type StoredSession } from "./store.ts";
@@ -102,10 +106,240 @@ export interface ClaudeCloudClientOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly baseUrl?: string;
   readonly tokenProvider?: () => Promise<GatewayAuth | undefined> | GatewayAuth | undefined;
+  /** Overrides for reading Claude credentials (tests, custom homes). */
+  readonly oauthOptions?: Omit<OAuthSessionOptions, "homeDir">;
   readonly maxConcurrent?: number;
   readonly minSpacingMs?: number;
   readonly maxRetries?: number;
   readonly onRequest?: (entry: RequestLogEntry) => void;
+}
+
+/** `session_<id>` and `cse_<id>` name the same cloud session; store and link one form. */
+export function normalizeCloudSessionId(sessionId: string): string {
+  const trimmed = sessionId.trim();
+  const match = /^(?:session|cse)_(.+)$/i.exec(trimmed);
+  return match?.[1] === undefined ? trimmed : `session_${match[1]}`;
+}
+
+export type CloudSessionImportErrorCode = "missing" | "archived" | "not_cloud";
+
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain protocol client errors are native Error subclasses
+export class CloudSessionImportError extends Error {
+  readonly code: CloudSessionImportErrorCode;
+  readonly sessionId: string;
+
+  constructor(
+    code: CloudSessionImportErrorCode,
+    sessionId: string,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "CloudSessionImportError";
+    this.code = code;
+    this.sessionId = sessionId;
+  }
+}
+
+export type CloudTranscriptEntry =
+  | {
+      readonly type: "user";
+      readonly text: string;
+      readonly createdAt: string | undefined;
+    }
+  | {
+      readonly type: "assistant";
+      readonly text: string;
+      readonly createdAt: string | undefined;
+    }
+  | {
+      readonly type: "reasoning";
+      readonly text: string;
+      readonly createdAt: string | undefined;
+    }
+  | {
+      readonly type: "tool";
+      readonly toolUseId: string;
+      readonly toolName: string;
+      readonly input: unknown;
+      readonly output: string | undefined;
+      readonly isError: boolean;
+      readonly createdAt: string | undefined;
+      readonly completedAt: string | undefined;
+    };
+
+export interface CloudSessionTranscript {
+  readonly entries: ReadonlyArray<CloudTranscriptEntry>;
+  readonly nativeSessionId: string | undefined;
+}
+
+function contentBlocks(content: unknown): ReadonlyArray<Record<string, unknown>> {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (block): block is Record<string, unknown> =>
+      block !== null && typeof block === "object" && !Array.isArray(block),
+  );
+}
+
+function joinTextBlocks(blocks: ReadonlyArray<Record<string, unknown>>): string {
+  return blocks
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text as string)
+    .join("\n")
+    .trim();
+}
+
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const parts: Array<string> = [];
+    for (const block of content) {
+      if (block === null || typeof block !== "object") continue;
+      const record = block as Record<string, unknown>;
+      if (typeof record.text === "string") parts.push(record.text);
+      else if (record.type === "image") parts.push("[image]");
+      else if (record.content !== undefined) parts.push(toolResultText(record.content));
+    }
+    return parts.join("\n");
+  }
+  if (content === undefined || content === null) return "";
+  try {
+    return JSON.stringify(content) ?? String(content);
+  } catch {
+    return String(content);
+  }
+}
+
+const isSubagentPayload = (payload: Record<string, unknown>): boolean =>
+  typeof payload.parent_tool_use_id === "string" && payload.parent_tool_use_id.length > 0;
+
+/**
+ * Map a Claude Code cloud event log to the conversation shown in an imported T3 thread:
+ * user/assistant text, thinking, and tool calls paired with their results. Tool-result user
+ * events are folded into their tool entries instead of appearing as user messages.
+ */
+export function transcriptFromEvents(
+  events: ReadonlyArray<CloudEventEnvelope>,
+): CloudSessionTranscript {
+  const entries: Array<CloudTranscriptEntry> = [];
+  const toolIndexById = new Map<string, number>();
+  const pendingResults = new Map<
+    string,
+    { readonly output: string; readonly isError: boolean; readonly completedAt: string | undefined }
+  >();
+  let nativeSessionId: string | undefined;
+  let assistantTextSinceUser = false;
+  let syntheticToolId = 0;
+
+  const applyResult = (
+    toolUseId: string,
+    output: string,
+    isError: boolean,
+    completedAt: string | undefined,
+  ) => {
+    const index = toolIndexById.get(toolUseId);
+    if (index === undefined) {
+      pendingResults.set(toolUseId, { output, isError, completedAt });
+      return;
+    }
+    const existing = entries[index];
+    if (existing?.type !== "tool") return;
+    entries[index] = { ...existing, output, isError, completedAt };
+  };
+
+  for (const event of events) {
+    const payload = event.payload;
+    const type = typeof payload.type === "string" ? payload.type : event.eventType;
+    const createdAt = event.createdAt;
+    if (typeof payload.session_id === "string" && payload.session_id.trim().length > 0) {
+      nativeSessionId ??= payload.session_id.trim();
+    }
+    const message =
+      payload.message !== null && typeof payload.message === "object"
+        ? (payload.message as Record<string, unknown>)
+        : undefined;
+
+    if (type === "user") {
+      const blocks = contentBlocks(message?.content ?? payload.content);
+      for (const block of blocks) {
+        if (block.type !== "tool_result") continue;
+        const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : undefined;
+        if (toolUseId === undefined) continue;
+        applyResult(toolUseId, toolResultText(block.content), block.is_error === true, createdAt);
+      }
+      if (isSubagentPayload(payload) || payload.isReplay === true) continue;
+      const text = joinTextBlocks(blocks.filter((block) => block.type !== "tool_result"));
+      if (text.length === 0) continue;
+      entries.push({ type: "user", text, createdAt });
+      assistantTextSinceUser = false;
+      continue;
+    }
+
+    if (type === "assistant") {
+      if (isSubagentPayload(payload)) continue;
+      const blocks = contentBlocks(message?.content ?? payload.content);
+      for (const block of blocks) {
+        if (block.type === "text" && typeof block.text === "string") {
+          const text = block.text.trim();
+          if (text.length === 0) continue;
+          entries.push({ type: "assistant", text, createdAt });
+          assistantTextSinceUser = true;
+        } else if (block.type === "thinking") {
+          const raw =
+            typeof block.thinking === "string"
+              ? block.thinking
+              : typeof block.text === "string"
+                ? block.text
+                : "";
+          const text = raw.trim();
+          if (text.length === 0) continue;
+          entries.push({ type: "reasoning", text, createdAt });
+        } else if (block.type === "tool_use") {
+          const toolUseId =
+            typeof block.id === "string" && block.id.length > 0
+              ? block.id
+              : `tool_${++syntheticToolId}`;
+          const toolName =
+            typeof block.name === "string" && block.name.trim().length > 0
+              ? block.name.trim()
+              : "tool";
+          const pending = pendingResults.get(toolUseId);
+          if (pending !== undefined) pendingResults.delete(toolUseId);
+          entries.push({
+            type: "tool",
+            toolUseId,
+            toolName,
+            input: block.input,
+            output: pending?.output,
+            isError: pending?.isError ?? false,
+            createdAt,
+            completedAt: pending?.completedAt,
+          });
+          toolIndexById.set(toolUseId, entries.length - 1);
+        }
+      }
+      continue;
+    }
+
+    if (type === "result" && payload.subtype === "success") {
+      const result = typeof payload.result === "string" ? payload.result.trim() : "";
+      if (!assistantTextSinceUser && result.length > 0) {
+        entries.push({ type: "assistant", text: result, createdAt });
+        assistantTextSinceUser = true;
+      }
+    }
+  }
+
+  return { entries, nativeSessionId };
+}
+
+export interface CloudSessionImport {
+  readonly sessionId: string;
+  readonly session: CloudSession;
+  readonly events: ReadonlyArray<CloudEventEnvelope>;
+  readonly transcript: ReadonlyArray<CloudTranscriptEntry>;
+  readonly nativeSessionId: string | undefined;
 }
 
 export interface CloudAccountStatus {
@@ -113,7 +347,7 @@ export interface CloudAccountStatus {
   readonly expired: boolean;
   readonly transport: string;
   readonly transportDescription: string;
-  readonly source: "keychain" | "file" | "env" | "none";
+  readonly source: "keychain" | "file" | "env" | "browser" | "none";
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly organizationUuid: string | undefined;
@@ -155,6 +389,71 @@ export function defaultKiteportHome(env: NodeJS.ProcessEnv = process.env): strin
 
 const aborted = (signal?: AbortSignal): boolean => signal?.aborted === true;
 
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Sleep that resolves early when the stream is aborted. */
+function abortableStreamSleep(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (ms <= 0 || aborted(signal)) return Promise.resolve();
+  if (signal === undefined) return sleep(ms);
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const onAbort = () => done();
+    signal.addEventListener("abort", onAbort, { once: true });
+    sleep(ms).then(done, done);
+  });
+}
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Parse a per-session event-stream frame. Only `client_event` frames carry persisted events; the
+ * payload is the event envelope, or an envelope wrapped under `event`/`client_event`/`data`.
+ */
+export function parseStreamEventFrame(frame: SseFrame): CloudEventEnvelope | undefined {
+  if (frame.event !== "client_event") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(frame.data) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (!record(parsed)) return undefined;
+  const candidates = [parsed];
+  for (const key of ["event", "client_event", "data"]) {
+    const nested = parsed[key];
+    if (record(nested)) candidates.push(nested);
+  }
+  for (const candidate of candidates) {
+    const event = normalizeEvent(candidate);
+    if (event !== undefined) return event;
+  }
+  return undefined;
+}
+
+export interface SessionEventStreamOptions {
+  readonly fromSequenceNum: number;
+  readonly signal?: AbortSignal;
+  readonly controlOnly?: boolean;
+  /**
+   * Extra connection attempts after the stream closes or fails with a retryable error. Default
+   * `Infinity`; pass `0` to consume one connection attempt and let the caller decide.
+   */
+  readonly maxReconnects?: number;
+  /** Base reconnect delay in ms (doubles per attempt, capped at 30 s). Default 1000. */
+  readonly reconnectDelayMs?: number;
+}
+
 export class ClaudeCloudClient {
   readonly gateway: ClaudeCloudGateway;
   readonly profile: TransportProfile;
@@ -163,25 +462,32 @@ export class ClaudeCloudClient {
   readonly homeDir: string;
   private readonly tokenProvider: ClaudeCloudClientOptions["tokenProvider"];
   private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly oauthOptions: Omit<OAuthSessionOptions, "homeDir">;
+  private readonly fetchImpl: typeof fetch;
+  private refreshInFlight: Promise<BrowserOAuthRecord> | undefined;
 
   constructor(options: ClaudeCloudClientOptions = {}) {
     this.homeDir = options.homeDir ?? defaultKiteportHome();
+    this.now = options.now ?? Date.now;
+    this.sleep = options.sleep ?? defaultSleep;
+    this.oauthOptions = options.oauthOptions ?? {};
+    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     const deviceId = options.deviceId ?? readOrCreateDeviceId(this.homeDir);
-    const session = readOAuthSession();
+    const session = readOAuthSession(this.now(), this.sessionOptions());
     this.profile = resolveTransportProfile(options.transport, {
       hasOAuth: session.credentials !== undefined,
     });
     this.tokenProvider = options.tokenProvider;
-    this.now = options.now ?? Date.now;
     this.pollProfile = POLL_PROFILES[parsePollProfile(options.pollProfile)];
     this.gateway = new ClaudeCloudGateway({
       profile: this.profile,
       deviceId,
       auth: () => this.resolveAuth(),
-      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      fetch: this.fetchImpl,
       ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
-      ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
+      sleep: this.sleep,
       ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
       ...(options.minSpacingMs !== undefined ? { minSpacingMs: options.minSpacingMs } : {}),
       ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
@@ -198,17 +504,82 @@ export class ClaudeCloudClient {
     this.store?.close();
   }
 
+  private sessionOptions(): OAuthSessionOptions {
+    return { ...this.oauthOptions, homeDir: this.homeDir };
+  }
+
+  private async refreshBrowserOAuth(
+    credentials: BrowserOAuthRecord["credentials"],
+    account: BrowserOAuthRecord["account"],
+  ): Promise<BrowserOAuthRecord> {
+    if (this.refreshInFlight !== undefined) return this.refreshInFlight;
+    const record: BrowserOAuthRecord = { credentials, account };
+    const run = (async () => {
+      try {
+        const refreshed = await refreshBrowserOAuthRecord(record, {
+          fetch: this.fetchImpl,
+          now: this.now,
+        });
+        try {
+          writeBrowserOAuthRecord(this.homeDir, refreshed);
+        } catch {
+          throw new ClaudeCloudError(
+            "auth",
+            "Could not save the refreshed Claude login. Run `kiteport login` again.",
+          );
+        }
+        return refreshed;
+      } catch (cause) {
+        if (
+          cause instanceof ClaudeCloudError &&
+          cause.kind === "auth" &&
+          cause.status === undefined
+        ) {
+          throw cause;
+        }
+        throw new ClaudeCloudError(
+          "auth",
+          "The Claude login has expired. Run `kiteport login` (or refresh the Claude Code CLI login) and try again.",
+          { cause },
+        );
+      } finally {
+        this.refreshInFlight = undefined;
+      }
+    })();
+    this.refreshInFlight = run;
+    return run;
+  }
+
   private async resolveAuth(): Promise<GatewayAuth | undefined> {
     if (this.tokenProvider !== undefined) return this.tokenProvider();
-    const live = readOAuthSession(this.now());
+    const now = this.now();
+    const live = readOAuthSession(now, this.sessionOptions());
     const credentials = live.credentials;
     if (credentials === undefined) {
       throw new ClaudeCloudError(
         "auth",
-        "No Claude login found. Run `kiteport login` (or log in with the Claude Code CLI) and try again.",
+        "No Claude login found. Run `kiteport login` (browser sign-in) or log in with the Claude Code CLI, then try again.",
       );
     }
-    if (isCredentialExpired(credentials, this.now())) {
+    if (isCredentialExpired(credentials, now)) {
+      if (
+        credentials.source === "browser" &&
+        credentials.refreshToken !== undefined &&
+        credentials.refreshToken.length > 0
+      ) {
+        const refreshed = await this.refreshBrowserOAuth(
+          credentials as BrowserOAuthRecord["credentials"],
+          live.account,
+        );
+        const organizationUuid =
+          refreshed.credentials.organizationUuid ??
+          refreshed.account.organizationUuid ??
+          live.organizationUuid;
+        return {
+          token: refreshed.credentials.accessToken,
+          ...(organizationUuid !== undefined ? { organizationUuid } : {}),
+        };
+      }
       throw new ClaudeCloudError(
         "auth",
         "The Claude login has expired. Run `kiteport login` (or refresh the Claude Code CLI login) and try again.",
@@ -222,7 +593,7 @@ export class ClaudeCloudClient {
 
   /** Login/account status without making any network request. */
   accountStatus(): CloudAccountStatus {
-    const live = readOAuthSession(this.now());
+    const live = readOAuthSession(this.now(), this.sessionOptions());
     const credentials = live.credentials;
     const plan = planLabel(credentials?.subscriptionType ?? live.account.subscriptionType);
     return {
@@ -317,9 +688,115 @@ export class ClaudeCloudClient {
       cacheTtlMs: 3_000,
       ...(options.fresh === true ? { fresh: true } : {}),
     });
-    const session = normalizeSession(response.body);
+    const normalized = normalizeSession(response.body);
+    const session = { ...normalized, id: normalizeCloudSessionId(normalized.id) };
     if (this.store !== undefined) this.store.upsertSession(session);
     return session;
+  }
+
+  /** Fetch a session for import, with clear errors for missing, archived and non-cloud sessions. */
+  async getSessionForImport(
+    sessionId: string,
+    options: { fresh?: boolean } = {},
+  ): Promise<{ readonly sessionId: string; readonly session: CloudSession }> {
+    const requestedId = normalizeCloudSessionId(sessionId);
+    let session: CloudSession;
+    try {
+      session = await this.getSession(requestedId, { fresh: options.fresh ?? true });
+    } catch (error) {
+      if (
+        error instanceof ClaudeCloudError &&
+        (error.kind === "not_found" || error.status === 404 || error.status === 410)
+      ) {
+        throw new CloudSessionImportError(
+          "missing",
+          requestedId,
+          `Cloud session ${requestedId} was not found.`,
+          error,
+        );
+      }
+      throw error;
+    }
+    const resolvedId =
+      session.id.trim().length > 0 ? normalizeCloudSessionId(session.id) : requestedId;
+    if (
+      session.status === "archived" ||
+      (session.raw.archived_at !== undefined &&
+        session.raw.archived_at !== null &&
+        session.raw.archived_at !== false)
+    ) {
+      throw new CloudSessionImportError(
+        "archived",
+        resolvedId,
+        `Cloud session ${resolvedId} is archived. Unarchive it in Claude before importing.`,
+      );
+    }
+    if (session.environmentKind !== "anthropic_cloud") {
+      const kind =
+        typeof session.environmentKind === "string" && session.environmentKind.trim().length > 0
+          ? session.environmentKind.trim()
+          : "unknown";
+      throw new CloudSessionImportError(
+        "not_cloud",
+        resolvedId,
+        `Session ${resolvedId} is not a Claude Code cloud session (environment kind: ${kind}).`,
+      );
+    }
+    return { sessionId: resolvedId, session: { ...session, id: resolvedId } };
+  }
+
+  /** Walk the full ascending event log from the start, ingesting each page into the store. */
+  async fetchAllEvents(
+    sessionId: string,
+    options: { limit?: number; maxPages?: number } = {},
+  ): Promise<ReadonlyArray<CloudEventEnvelope>> {
+    const limit = options.limit ?? 200;
+    const maxPages = options.maxPages ?? 100;
+    const all: Array<CloudEventEnvelope> = [];
+    let cursor = 0;
+    for (let page = 0; page < maxPages; page++) {
+      const fetched = await this.fetchEvents(sessionId, cursor, { limit });
+      if (fetched.events.length === 0) break;
+      all.push(...fetched.events);
+      if (this.store !== undefined) this.store.ingestEvents(sessionId, fetched.events);
+      const lastSeq = Number(fetched.events[fetched.events.length - 1]!.sequenceNum);
+      if (!Number.isFinite(lastSeq) || lastSeq <= cursor) break;
+      cursor = lastSeq;
+      if (fetched.events.length < limit) break;
+    }
+    return all;
+  }
+
+  /** Fetch and ingest the session history, then map it to transcript entries. */
+  async readSessionHistory(
+    sessionId: string,
+    options: { limit?: number; maxPages?: number } = {},
+  ): Promise<{
+    readonly events: ReadonlyArray<CloudEventEnvelope>;
+    readonly transcript: ReadonlyArray<CloudTranscriptEntry>;
+    readonly nativeSessionId: string | undefined;
+  }> {
+    const events = await this.fetchAllEvents(sessionId, options);
+    const mapped = transcriptFromEvents(events);
+    return {
+      events,
+      transcript: mapped.entries,
+      nativeSessionId: mapped.nativeSessionId,
+    };
+  }
+
+  async loadSessionForImport(
+    sessionId: string,
+    options: { fresh?: boolean; limit?: number; maxPages?: number } = {},
+  ): Promise<CloudSessionImport> {
+    const { sessionId: canonical, session } = await this.getSessionForImport(sessionId, {
+      fresh: options.fresh ?? true,
+    });
+    const history = await this.readSessionHistory(canonical, {
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+      ...(options.maxPages === undefined ? {} : { maxPages: options.maxPages }),
+    });
+    return { sessionId: canonical, session, ...history };
   }
 
   async createSession(input: CreateCloudSessionInput): Promise<CloudSession> {
@@ -643,16 +1120,27 @@ export class ClaudeCloudClient {
     }
   }
 
-  /** Per-session event stream. Replays events after `fromSequenceNum`, then follows live. */
+  /**
+   * Per-session event stream (raw SSE frames). Replays persisted events after `fromSequenceNum`,
+   * then follows live. Reconnects after close/retryable errors using the last seen sequence number
+   * as `from_sequence_num` and `Last-Event-ID`; rejects immediately on non-retryable HTTP errors.
+   */
   async *streamSessionEvents(
     sessionId: string,
-    options: {
-      readonly fromSequenceNum: number;
-      readonly signal?: AbortSignal;
-      readonly controlOnly?: boolean;
-    },
+    options: SessionEventStreamOptions,
   ): AsyncGenerator<SseFrame, void, void> {
+    const maxReconnects = options.maxReconnects ?? Number.POSITIVE_INFINITY;
+    const reconnectDelayMs = options.reconnectDelayMs ?? 1_000;
     let from = options.fromSequenceNum;
+    let lastEventId = String(from);
+    let reconnects = 0;
+    const retryDelay = (error?: unknown): number => {
+      if (error instanceof ClaudeCloudError && error.retryAfterMs !== undefined) {
+        return error.retryAfterMs;
+      }
+      return Math.min(reconnectDelayMs * 2 ** Math.min(reconnects, 5), 30_000);
+    };
+
     while (!aborted(options.signal)) {
       let response: Response;
       try {
@@ -663,40 +1151,73 @@ export class ClaudeCloudClient {
               from_sequence_num: from,
               ...(options.controlOnly === true ? { control_only: 1 } : {}),
             },
-            headers: { "last-event-id": String(from) },
+            headers: { "last-event-id": lastEventId },
             label: "events.stream",
             ...(options.signal !== undefined ? { signal: options.signal } : {}),
           },
         );
       } catch (error) {
         if (aborted(options.signal)) return;
-        if (error instanceof ClaudeCloudError && (error.status === 404 || error.status === 410)) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        if (error instanceof ClaudeCloudError && !error.retryable) throw error;
+        if (reconnects >= maxReconnects) throw error;
+        const delay = retryDelay(error);
+        reconnects += 1;
+        await abortableStreamSleep(this.sleep, delay, options.signal);
         continue;
       }
+      let streamError: unknown;
       try {
         for await (const frame of parseSse(
           response.body as ReadableStream<Uint8Array>,
           options.signal,
         )) {
+          if (frame.id !== undefined && frame.id.length > 0) {
+            lastEventId = frame.id;
+          }
           if (frame.event === "client_event") {
-            try {
-              const parsed = JSON.parse(frame.data) as Record<string, unknown>;
-              const seq = Number(parsed.sequence_num);
-              if (Number.isFinite(seq) && seq > from) from = seq;
-            } catch {
-              // keep the previous cursor
+            const event = parseStreamEventFrame(frame);
+            if (event !== undefined) {
+              const seq = Number(event.sequenceNum);
+              if (Number.isFinite(seq) && seq > from) {
+                from = seq;
+                if (frame.id === undefined || frame.id.length === 0) {
+                  lastEventId = String(seq);
+                }
+              }
             }
           }
           yield frame;
         }
-      } catch {
-        if (aborted(options.signal)) return;
+      } catch (error) {
+        streamError = error;
       }
       if (aborted(options.signal)) return;
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      if (reconnects >= maxReconnects) {
+        if (streamError !== undefined) throw streamError;
+        return;
+      }
+      const delay = retryDelay(streamError);
+      reconnects += 1;
+      await abortableStreamSleep(this.sleep, delay, options.signal);
+    }
+  }
+
+  /**
+   * Consume the per-session SSE stream as normalized persisted `client_event` envelopes in
+   * ascending sequence order. Reconnect replays already seen sequences are skipped.
+   */
+  async *streamSessionEventEnvelopes(
+    sessionId: string,
+    options: SessionEventStreamOptions,
+  ): AsyncGenerator<CloudEventEnvelope, void, void> {
+    let lastSeq = options.fromSequenceNum;
+    for await (const frame of this.streamSessionEvents(sessionId, options)) {
+      const event = parseStreamEventFrame(frame);
+      if (event === undefined) continue;
+      const seq = Number(event.sequenceNum);
+      if (!Number.isFinite(seq) || seq <= lastSeq) continue;
+      lastSeq = seq;
+      yield event;
     }
   }
 

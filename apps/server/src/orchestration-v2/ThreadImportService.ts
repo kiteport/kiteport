@@ -89,6 +89,11 @@ export class ThreadImportService extends Context.Service<
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
+    /** Write run-less imported history once, unless the thread already has imported history or runs. */
+    readonly writeImportedHistory: (input: {
+      readonly threadId: ThreadId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    }) => Effect.Effect<boolean, ThreadImportWriteError>;
   }
 >()("kiteport/orchestration-v2/ThreadImportService") {}
 
@@ -284,7 +289,43 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  return ThreadImportService.of({ importThread });
+  const writeImportedHistory: ThreadImportService["Service"]["writeImportedHistory"] = (input) =>
+    imports.withLock(
+      input.threadId,
+      Effect.gen(function* () {
+        const current = yield* threads
+          .getThreadRecords(input.threadId, ["runs"])
+          .pipe(
+            Effect.mapError(
+              (cause) => new ThreadImportWriteError({ threadId: input.threadId, cause }),
+            ),
+          );
+        if (current.thread.historyOrigin === "v1_import" || current.runs.length > 0) return false;
+        const now = yield* DateTime.now;
+        yield* sink
+          .write({
+            events: [
+              ...input.events,
+              {
+                id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${input.threadId}:metadata`),
+                type: "thread.metadata-updated",
+                threadId: input.threadId,
+                providerInstanceId: current.thread.providerInstanceId,
+                occurredAt: now,
+                payload: { ...current.thread, historyOrigin: "v1_import" },
+              },
+            ],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new ThreadImportWriteError({ threadId: input.threadId, cause }),
+            ),
+          );
+        return true;
+      }),
+    );
+
+  return ThreadImportService.of({ importThread, writeImportedHistory });
 });
 
 export const layer = Layer.effect(ThreadImportService, make);
