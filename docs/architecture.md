@@ -52,6 +52,10 @@ scripts.
   usage, results) is reused unchanged. Worker `control_request`s (`can_use_tool`, including
   `AskUserQuestion`) are answered through `options.canUseTool` → `control_response`; `interrupt`,
   `set_model`, `set_permission_mode`, `apply_flag_settings`, `stop_task` map to cloud control requests.
+  MCP status/reconnect/read-resource/permission-rule controls (and best-effort `mcp_call`) use the
+  same request/response control channel; subagent launch/model lookups read the stored cloud event
+  log instead of local transcripts. Cloud limitations (`supportsDynamicToolCallbacks: false`, no
+  rollback/fork-from-turn, checkpoint rollback off) stay declared on the loaded adapter and session.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog and an
   honest message when not logged in. Capabilities: steering, interrupt, resume and queued messages
