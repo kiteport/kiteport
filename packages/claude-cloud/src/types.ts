@@ -9,6 +9,7 @@ export interface CloudEnvironment {
   readonly archived: boolean;
   readonly configType: string | undefined;
   readonly networking: string | undefined;
+  readonly raw: Record<string, unknown>;
 }
 
 export interface CloudSessionSource {
@@ -350,6 +351,7 @@ export function normalizeEnvironment(raw: Record<string, unknown>): CloudEnviron
     archived: raw.archived_at !== null && raw.archived_at !== undefined,
     configType: typeof config?.type === "string" ? config.type : undefined,
     networking: typeof networking?.type === "string" ? networking.type : undefined,
+    raw,
   };
 }
 
