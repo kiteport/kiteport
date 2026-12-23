@@ -138,9 +138,10 @@ therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
 client tests on push/PR), `kiteport-release.yml` (tag `v*`: 5 platform archives, SHA256SUMS, GitHub
 Release, npm publish via trusted publishing) and `kiteport-compat.yml` (daily 05:17 UTC + manual:
-upstream watcher and Claude/mobile probe). Upstream T3 workflows are still present but target
-upstream's Blacksmith runners and `t3` package filters, so they queue or fail on this repo until
-triaged.
+upstream watcher and Claude/mobile probe). Inherited upstream T3 workflows remain in
+`.github/workflows/` for reference but are neutralised to manual `workflow_dispatch` only: upstream
+jobs target Blacksmith runners, `t3` package filters and upstream secrets, so they would queue or
+fail on this repo.
 
 | Kind     | Name                           | Used by                                           | Notes                                                                                                                        |
 | -------- | ------------------------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
