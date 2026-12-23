@@ -16,13 +16,13 @@ describe("transport profiles", () => {
     });
     expect(iosHeaders["anthropic-client-platform"]).toBe("ios");
     expect(iosHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(iosHeaders["anthropic-client-version"]).toBe("1.261218.19");
-    expect(iosHeaders["anthropic-client-build"]).toBe("50433805564");
+    expect(iosHeaders["anthropic-client-version"]).toBe("1.261221.19");
+    expect(iosHeaders["anthropic-client-build"]).toBe("50957381539");
     expect(iosHeaders["anthropic-client-os-version"]).toBe("26.2");
     expect(iosHeaders["anthropic-client-form-factor"]).toBe("phone");
     expect(iosHeaders["anthropic-client-timezone"]).toBe("Europe/Warsaw");
     expect(iosHeaders["anthropic-device-id"]).toBe("11111111-2222-3333-4444-555555555555");
-    expect(iosHeaders["user-agent"]).toContain("Claude/1.261218.19");
+    expect(iosHeaders["user-agent"]).toContain("Claude/1.261221.19");
     expect(
       ios.headers({ deviceId: "d", formFactor: "tablet" })["anthropic-client-form-factor"],
     ).toBe("tablet");

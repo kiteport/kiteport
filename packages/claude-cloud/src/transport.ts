@@ -14,10 +14,10 @@ export const TRANSPORT_SETTINGS: ReadonlyArray<TransportSetting> = [
   "cli-oauth",
 ];
 
-/** From the decrypted Claude 1.261218.19 IPA (CFBundleShortVersionString / CFBundleVersion). */
-export const IOS_CLIENT_VERSION = "1.261218.19";
-export const IOS_CLIENT_BUILD = "50433805564";
-/** Emulated device OS version reported in Anthropic-Client-OS-Version (matches the app's SDK era). */
+/** From the decrypted Claude 1.261221.19 IPA (CFBundleShortVersionString / CFBundleVersion). */
+export const IOS_CLIENT_VERSION = "1.261221.19";
+export const IOS_CLIENT_BUILD = "50957381539";
+/** Emulated device OS version reported in Anthropic-Client-OS-Version (iOS 26.2; app binaries use SDK 27.2). */
 export const IOS_EMULATED_OS_VERSION = "26.2";
 /** From the Google Play Claude 1.261221.19 APK (versionName / versionCode). */
 export const ANDROID_CLIENT_VERSION = "1.261221.19";
@@ -70,7 +70,7 @@ const iosProfile: TransportProfile = {
     "Claude for iOS (anthropic-client-platform: ios) with the account's OAuth bearer (primary mobile-first transport)",
   headers: ({ deviceId, clientVersion, clientBuild, osVersion, formFactor, timeZone }) => {
     const version = clientVersion ?? IOS_CLIENT_VERSION;
-    // Derived from the Claude 1.261218.19 IPA (see docs/mobile-transport.md). The app also sends
+    // Derived from the Claude 1.261221.19 IPA (see docs/mobile-transport.md). The app also sends
     // Anthropic-Client-{Capabilities,Content-Width,Analytics,Request-Reason} and
     // anthropic-client-hour-cycle; their value formats were not decoded and are omitted rather than
     // guessed.

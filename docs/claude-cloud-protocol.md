@@ -49,18 +49,19 @@ sanitized fixtures in `packages/claude-cloud/test/fixtures/` and checked by
 
 | Profile                    | `anthropic-client-platform` | Extra identity headers                                                                                                                                     | User-Agent                                                                | Verified live                                                                            |
 | -------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `ios` (default for `auto`) | `ios`                       | `anthropic-client-app`, `-version` `1.261218.19`, `-build` `50433805564`, `-os-version` `26.2`, `-form-factor` `phone`, `-timezone`; `anthropic-device-id` | `Claude/1.261218.19 CFNetwork/3826.500.141 Darwin/25.1.0`                 | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `ios`     |
+| `ios` (default for `auto`) | `ios`                       | `anthropic-client-app`, `-version` `1.261221.19`, `-build` `50957381539`, `-os-version` `26.2`, `-form-factor` `phone`, `-timezone`; `anthropic-device-id` | `Claude/1.261221.19 CFNetwork/3826.500.141 Darwin/25.1.0`                 | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `ios`     |
 | `android`                  | `android`                   | `anthropic-client-app`, `-version` `1.261221.19`, `-build` `26122119`, `-os-version` `36` (API level), `-timezone`; `anthropic-device-id`                  | `Claude com.anthropic.claude/1.261221.19 (Android 36) Claude/1.261221.19` | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `android` |
 | `web`                      | `web_claude_ai`             | —                                                                                                                                                          | Chrome UA                                                                 | Header set accepted; browser endpoints still behind Cloudflare                           |
 | `cli-oauth`                | `web_claude_ai`             | —                                                                                                                                                          | `claude-cli/2.1.354 (external, cli)`                                      | Yes                                                                                      |
 
-### iOS app-derived client identity (Claude 1.261218.19 IPA, 2026-12-22)
+### iOS app-derived client identity (Claude 1.261221.19 IPA, 2026-12-23)
 
 Static analysis of the decrypted iOS app (see `docs/mobile-transport.md`) shows the header set the
 app attaches to Anthropic requests: `Anthropic-Client-Platform` (`ios`),
 `Anthropic-Client-App` (`com.anthropic.claude`), `Anthropic-Client-Version`
-(`CFBundleShortVersionString`), `Anthropic-Client-Build` (`CFBundleVersion` = `50433805564`),
-`Anthropic-Client-OS-Version`, `Anthropic-Client-Form-Factor` (`phone|tablet|computer`),
+(`CFBundleShortVersionString` = `1.261221.19`), `Anthropic-Client-Build`
+(`CFBundleVersion` = `50957381539`), `Anthropic-Client-OS-Version`,
+`Anthropic-Client-Form-Factor` (`phone|tablet|computer`),
 `Anthropic-Device-ID`, and `anthropic-client-timezone` (`TimeZone.current.identifier`). Header
 names also present but with value formats not decoded: `Anthropic-Client-Capabilities`,
 `Anthropic-Client-Content-Width`, `Anthropic-Client-Analytics`, `Anthropic-Client-Request-Reason`,
@@ -278,7 +279,7 @@ Failed metadata reads keep the last windows and count against the TTL.
 
 ## Known unknowns / follow-ups
 
-- Both mobile binaries are analyzed and verified live (iOS `1.261218.19`, Android `1.261221.19`):
+- Both mobile binaries are analyzed and verified live (iOS `1.261221.19` build `50957381539`, Android `1.261221.19`):
   iOS header values for Capabilities/Content-Width/Analytics/Request-Reason/hour-cycle/
   `X-Client-Request-Id` were not decoded and are omitted from requests; Android's dynamic
   Capabilities/Content-Width/Analytics/Request-Reason/`X-Client-Request-Id` headers are decoded

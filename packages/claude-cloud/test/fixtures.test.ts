@@ -150,10 +150,14 @@ describe("golden fixtures (shape drift detection)", () => {
       ios: Record<string, unknown>;
       android: Record<string, unknown>;
     };
+    expect(fixture.ios.version).toBe(IOS_CLIENT_VERSION);
+    expect(fixture.ios.build).toBe(IOS_CLIENT_BUILD);
+    expect(fixture.ios.binaryAnalyzedVersion).toBe(IOS_CLIENT_VERSION);
     expect(fixture.ios.emulatedClientVersion).toBe(IOS_CLIENT_VERSION);
     expect(fixture.ios.emulatedClientBuild).toBe(IOS_CLIENT_BUILD);
     expect(fixture.ios.verifiedLive).toBe(true);
     expect(fixture.android.version).toBe(ANDROID_CLIENT_VERSION);
+    expect(fixture.android.binaryAnalyzedVersion).toBe(ANDROID_CLIENT_VERSION);
     expect(fixture.android.emulatedClientVersion).toBe(ANDROID_CLIENT_VERSION);
     expect(fixture.android.emulatedClientBuild).toBe(ANDROID_CLIENT_BUILD);
     expect(fixture.android.emulatedOsVersion).toBe(ANDROID_EMULATED_OS_VERSION);
