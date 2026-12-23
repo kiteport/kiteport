@@ -29,3 +29,11 @@
   `ws.ts`); zero connected T3 clients pause the gateway and stop the query poller, and connecting
   resumes discovery/traffic.
 - `events/stream` replacement for polling is implemented in the client but not yet the default.
+
+## Amendment (2026-12-23)
+
+- Viewed threads now prefer `GET /v1/code/sessions/{id}/events/stream` in `CloudQueryRunner`
+  (`client_event` envelopes persisted through the same SQLite store and gap-free cursor,
+  `from_sequence_num` + `Last-Event-ID` reconnect). Rejection or close of the stream falls back to
+  the adaptive `/events` poller and retries the stream with 5 s→60 s backoff; polling stays the
+  reliable fallback baseline.

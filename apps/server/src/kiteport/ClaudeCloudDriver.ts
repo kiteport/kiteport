@@ -21,6 +21,11 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import {
+  ProviderAdapter,
+  type ProviderAdapterEvent,
+  type ProviderAdapterEventSubscription,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
@@ -36,13 +41,18 @@ import { ProviderDriverError } from "../provider/Errors.ts";
 import * as ServerConfig from "../config.ts";
 import { formatClientGateTransition } from "./ClientConnectionCoordinator.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
-import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
+import { cloudClaudeConfigDir, makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
-/** Cloud sessions support steering, interrupt and resume; conversation rollback/fork are limited. */
-const CloudProviderCapabilities = {
+/**
+ * Cloud sessions support steering, interrupt, resume and subagent child threads; conversation
+ * rollback/fork are limited. Cloud sessions run cloud-provided MCP tools in model turns and answer
+ * `mcp_status`, but the cloud events API rejects direct `mcp_call` requests
+ * (`direct_execution_not_accepted`), so dynamic tool callbacks (MCP Apps actions) are off.
+ */
+export const CloudProviderCapabilities = {
   ...ClaudeProviderCapabilities,
   threads: {
     ...ClaudeProviderCapabilities.threads,
@@ -50,12 +60,67 @@ const CloudProviderCapabilities = {
     canForkFromTurn: false,
     canForkFromSubagentThread: false,
   },
+  tools: {
+    ...ClaudeProviderCapabilities.tools,
+    supportsMcpTools: true,
+    supportsDynamicToolCallbacks: false,
+  },
   checkpointing: {
     ...ClaudeProviderCapabilities.checkpointing,
     providerCanRollbackConversation: false,
     providerRollbackReturnsSnapshot: false,
   },
 } satisfies OrchestrationV2ProviderCapabilities;
+
+const withCloudCapabilitiesEvent = (event: ProviderAdapterEvent): ProviderAdapterEvent =>
+  event.type === "provider_session.updated"
+    ? {
+        ...event,
+        providerSession: { ...event.providerSession, capabilities: CloudProviderCapabilities },
+      }
+    : event;
+
+const withCloudCapabilitiesSubscription = (
+  subscription: ProviderAdapterEventSubscription,
+): ProviderAdapterEventSubscription => ({
+  ...subscription,
+  events: subscription.events.pipe(Stream.map(withCloudCapabilitiesEvent)),
+});
+
+/**
+ * The upstream Claude adapter hard-codes its own capabilities after load, on each session, and
+ * in its provider_session.updated events. Override all three so the cloud limits stay honest.
+ */
+export function withCloudCapabilities(
+  adapter: ProviderAdapter["Service"],
+): ProviderAdapter["Service"] {
+  return ProviderAdapter.of({
+    ...adapter,
+    getCapabilities: Effect.fn("ClaudeCloudAdapter.getCapabilities")(() =>
+      Effect.succeed(CloudProviderCapabilities),
+    ),
+    openSession: Effect.fn("ClaudeCloudAdapter.openSession")((input) =>
+      adapter.openSession(input).pipe(
+        Effect.map((runtime) => {
+          const subscribeEvents = runtime.subscribeEvents;
+          return {
+            ...runtime,
+            get providerSession() {
+              return { ...runtime.providerSession, capabilities: CloudProviderCapabilities };
+            },
+            events: runtime.events.pipe(Stream.map(withCloudCapabilitiesEvent)),
+            ...(subscribeEvents === undefined
+              ? {}
+              : {
+                  subscribeEvents: (accept?: Parameters<typeof subscribeEvents>[0]) =>
+                    subscribeEvents(accept).pipe(Effect.map(withCloudCapabilitiesSubscription)),
+                }),
+          };
+        }),
+      ),
+    ),
+  });
+}
 
 const CLOUD_PRESENTATION = {
   displayName: "Claude",
@@ -187,12 +252,19 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
             instanceId,
             displayName,
             accentColor,
-            environment,
+            environment: [
+              ...environment,
+              {
+                name: "CLAUDE_CONFIG_DIR",
+                value: cloudClaudeConfigDir(runtime.config.homeDir),
+                sensitive: false,
+              },
+            ],
             enabled,
             config,
           },
           {},
-        ),
+        ).pipe(Effect.map(withCloudCapabilities)),
     }).pipe(
       Effect.provideService(ClaudeAgentSdkQueryRunner, cloudRunner),
       Effect.mapError(

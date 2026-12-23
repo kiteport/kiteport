@@ -1,8 +1,24 @@
-// oxlint-disable t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- pause test observes a held request with a tiny wait
+// oxlint-disable effecttsgo/node-builtin-import, t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- tests use temporary homes and observe a paused request with a tiny wait
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ClaudeCloudClient, parsePollProfile, POLL_PROFILES } from "../src/client.ts";
+import {
+  ClaudeCloudClient,
+  CloudSessionImportError,
+  normalizeCloudSessionId,
+  parsePollProfile,
+  POLL_PROFILES,
+  transcriptFromEvents,
+} from "../src/client.ts";
+import {
+  readBrowserOAuthRecord,
+  writeBrowserOAuthRecord,
+  type BrowserOAuthRecord,
+} from "../src/oauth.ts";
 import { CloudStore } from "../src/store.ts";
+import { normalizeEvent } from "../src/types.ts";
 
 interface Recorded {
   readonly method: string;
@@ -17,6 +33,42 @@ function json(body: unknown, status = 200): Response {
     headers: { "content-type": "application/json" },
   });
 }
+
+function sse(body: string, signal?: AbortSignal | null): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(body));
+      controller.close();
+    },
+  });
+  if (signal !== undefined && signal !== null) {
+    signal.addEventListener(
+      "abort",
+      () => {
+        try {
+          stream.cancel();
+        } catch {
+          // already closed
+        }
+      },
+      { once: true },
+    );
+  }
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+const clientEventFrame = (seq: number, payload: Record<string, unknown>, id?: string) =>
+  `${id === undefined ? "" : `id: ${id}\n`}event: client_event\ndata: ${JSON.stringify({
+    sequence_num: String(seq),
+    event_id: `e${seq}`,
+    event_type: String(payload.type ?? "unknown"),
+    source: "worker",
+    payload,
+  })}\n\n`;
 
 function makeClient(
   handler: (request: Recorded) => Response | Promise<Response>,
@@ -289,6 +341,81 @@ describe("ClaudeCloudClient", () => {
     store.close();
   });
 
+  it("consumes SSE session events and reconnects with Last-Event-ID without duplicates", async () => {
+    const first = [
+      ":keepalive\n\n",
+      'event: session_update\ndata: {"id":"cse_stream"}\n\n',
+      clientEventFrame(1, { type: "assistant", message: { role: "assistant", content: [] } }, "1"),
+      // Wrapped envelope shape is accepted too.
+      `id: 2\nevent: client_event\ndata: ${JSON.stringify({
+        client_event: {
+          sequence_num: "2",
+          event_id: "e2",
+          event_type: "result",
+          source: "worker",
+          payload: { type: "result", subtype: "success" },
+        },
+      })}\n\n`,
+    ].join("");
+    const second = [
+      clientEventFrame(2, { type: "result", subtype: "success" }),
+      'event: ephemeral_event\ndata: {"sequence_num":"99","payload":{"type":"assistant"}}\n\n',
+      clientEventFrame(3, { type: "assistant", message: { role: "assistant", content: [] } }),
+    ].join("");
+    let streamCalls = 0;
+    const { client, requests } = makeClient(() => {
+      streamCalls += 1;
+      if (streamCalls === 1) return sse(first);
+      if (streamCalls === 2) return sse(second);
+      return json({}, 404);
+    });
+
+    const events = [];
+    for await (const event of client.streamSessionEventEnvelopes("cse_stream", {
+      fromSequenceNum: 0,
+      maxReconnects: 1,
+    })) {
+      events.push(event);
+    }
+    expect(events.map((event) => event.sequenceNum)).toEqual(["1", "2", "3"]);
+    expect(events.map((event) => event.payload.type)).toEqual(["assistant", "result", "assistant"]);
+    expect(requests.length).toBe(2);
+    const firstUrl = new URL(requests[0]!.url);
+    expect(firstUrl.pathname).toBe("/v1/code/sessions/cse_stream/events/stream");
+    expect(firstUrl.searchParams.get("from_sequence_num")).toBe("0");
+    expect(requests[0]!.headers.get("last-event-id")).toBe("0");
+    const secondUrl = new URL(requests[1]!.url);
+    expect(secondUrl.searchParams.get("from_sequence_num")).toBe("2");
+    expect(requests[1]!.headers.get("last-event-id")).toBe("2");
+  });
+
+  it("ends a single-connection stream on close and throws rejections for polling fallback", async () => {
+    const { client, requests } = makeClient(() =>
+      sse(clientEventFrame(1, { type: "assistant", message: { role: "assistant", content: [] } })),
+    );
+    const events = [];
+    for await (const event of client.streamSessionEventEnvelopes("cse_stream", {
+      fromSequenceNum: 0,
+      maxReconnects: 0,
+    })) {
+      events.push(event);
+    }
+    expect(events.map((event) => event.sequenceNum)).toEqual(["1"]);
+    expect(requests.length).toBe(1);
+
+    const rejecting = makeClient(() => json({ error: { message: "no stream" } }, 404));
+    await expect(
+      (async () => {
+        for await (const _event of rejecting.client.streamSessionEventEnvelopes("cse_stream", {
+          fromSequenceNum: 0,
+          maxReconnects: 0,
+        })) {
+          // no events
+        }
+      })(),
+    ).rejects.toMatchObject({ status: 404, kind: "not_found" });
+  });
+
   it("exposes poll profiles and budgets", () => {
     expect(parsePollProfile(undefined)).toBe("polite");
     expect(parsePollProfile("fast")).toBe("fast");
@@ -325,6 +452,220 @@ describe("ClaudeCloudClient", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("maps historical events into user, assistant, reasoning and tool transcript entries", () => {
+    const rawEvents: Array<Record<string, unknown>> = [
+      {
+        sequence_num: "1",
+        event_type: "user",
+        source: "client",
+        created_at: "2026-12-22T00:00:01.000Z",
+        payload: {
+          type: "user",
+          message: { role: "user", content: [{ type: "text", text: "Run echo hello" }] },
+        },
+      },
+      {
+        sequence_num: "2",
+        event_type: "system",
+        source: "worker",
+        created_at: "2026-12-22T00:00:02.000Z",
+        payload: {
+          type: "system",
+          subtype: "init",
+          session_id: "11111111-1111-4111-8111-111111111111",
+        },
+      },
+      {
+        sequence_num: "3",
+        event_type: "assistant",
+        source: "worker",
+        created_at: "2026-12-22T00:00:03.000Z",
+        payload: {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "Need a command." },
+              { type: "text", text: "Running it." },
+              {
+                type: "tool_use",
+                id: "toolu_01",
+                name: "Bash",
+                input: { command: "echo hello" },
+              },
+              {
+                type: "tool_use",
+                id: "toolu_02",
+                name: "Read",
+                input: { file_path: "/tmp/a" },
+              },
+            ],
+          },
+        },
+      },
+      {
+        sequence_num: "4",
+        event_type: "user",
+        source: "worker",
+        created_at: "2026-12-22T00:00:04.000Z",
+        payload: {
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "toolu_01", content: "hello", is_error: false },
+              { type: "tool_result", tool_use_id: "toolu_02", content: "nope", is_error: true },
+            ],
+          },
+        },
+      },
+      {
+        sequence_num: "5",
+        event_type: "assistant",
+        source: "worker",
+        created_at: "2026-12-22T00:00:05.000Z",
+        payload: {
+          type: "assistant",
+          parent_tool_use_id: "toolu_01",
+          message: { role: "assistant", content: [{ type: "text", text: "Subagent note" }] },
+        },
+      },
+      {
+        sequence_num: "6",
+        event_type: "result",
+        source: "worker",
+        created_at: "2026-12-22T00:00:06.000Z",
+        payload: { type: "result", subtype: "success", result: "Done." },
+      },
+    ];
+    const events = rawEvents
+      .map(normalizeEvent)
+      .filter((event): event is NonNullable<typeof event> => event !== undefined);
+    expect(transcriptFromEvents(events)).toEqual({
+      nativeSessionId: "11111111-1111-4111-8111-111111111111",
+      entries: [
+        { type: "user", text: "Run echo hello", createdAt: "2026-12-22T00:00:01.000Z" },
+        { type: "reasoning", text: "Need a command.", createdAt: "2026-12-22T00:00:03.000Z" },
+        { type: "assistant", text: "Running it.", createdAt: "2026-12-22T00:00:03.000Z" },
+        {
+          type: "tool",
+          toolUseId: "toolu_01",
+          toolName: "Bash",
+          input: { command: "echo hello" },
+          output: "hello",
+          isError: false,
+          createdAt: "2026-12-22T00:00:03.000Z",
+          completedAt: "2026-12-22T00:00:04.000Z",
+        },
+        {
+          type: "tool",
+          toolUseId: "toolu_02",
+          toolName: "Read",
+          input: { file_path: "/tmp/a" },
+          output: "nope",
+          isError: true,
+          createdAt: "2026-12-22T00:00:03.000Z",
+          completedAt: "2026-12-22T00:00:04.000Z",
+        },
+      ],
+    });
+  });
+
+  it("paginates and ingests session history for import", async () => {
+    const store = new CloudStore({ path: ":memory:" });
+    const allEvents = [
+      {
+        sequence_num: "1",
+        event_id: "e1",
+        event_type: "user",
+        payload: {
+          type: "user",
+          message: { role: "user", content: [{ type: "text", text: "One" }] },
+        },
+      },
+      {
+        sequence_num: "2",
+        event_id: "e2",
+        event_type: "assistant",
+        payload: {
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: "Two" }] },
+        },
+      },
+      {
+        sequence_num: "3",
+        event_id: "e3",
+        event_type: "assistant",
+        payload: {
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: "Three" }] },
+        },
+      },
+    ];
+    const { client, requests } = makeClient(
+      (request) => {
+        if (request.url.includes("/events")) {
+          const url = new URL(request.url);
+          const cursor = Number(url.searchParams.get("cursor") ?? "0");
+          const limit = Number(url.searchParams.get("limit") ?? "200");
+          const page = allEvents
+            .filter((event) => Number(event.sequence_num) > cursor)
+            .slice(0, limit);
+          return json({ data: page });
+        }
+        return json({
+          response_shape: {
+            id: "cse_abc",
+            status: "active",
+            environment_kind: "anthropic_cloud",
+            title: "Imported",
+            config: { model: "claude-sonnet-5-5" },
+          },
+        });
+      },
+      { store },
+    );
+    const imported = await client.loadSessionForImport("cse_abc", { limit: 2 });
+    expect(imported.sessionId).toBe("session_abc");
+    expect(imported.session.title).toBe("Imported");
+    expect(imported.events.map((event) => event.sequenceNum)).toEqual(["1", "2", "3"]);
+    expect(
+      imported.transcript.map((entry) => (entry.type === "tool" ? entry.toolName : entry.text)),
+    ).toEqual(["One", "Two", "Three"]);
+    expect(store.eventCount("session_abc")).toBe(3);
+    expect(requests.filter((request) => request.url.includes("/events")).length).toBe(2);
+    store.close();
+  });
+
+  it("reports clear import errors for missing, archived and non-cloud sessions", async () => {
+    expect(normalizeCloudSessionId("cse_abc123")).toBe("session_abc123");
+    expect(normalizeCloudSessionId("session_abc123")).toBe("session_abc123");
+    const errors: Array<CloudSessionImportError> = [];
+    for (const [status, body] of [
+      [404, { error: { type: "not_found_error", message: "missing" } }],
+      [200, { response_shape: { id: "cse_arch", status: "archived" } }],
+      [
+        200,
+        {
+          response_shape: {
+            id: "cse_bridge",
+            status: "active",
+            environment_kind: "bridge",
+          },
+        },
+      ],
+    ] as const) {
+      const { client } = makeClient(() => json(body, status));
+      errors.push(await client.getSessionForImport("cse_x").catch((error) => error));
+    }
+    expect(errors.map((error) => error.code)).toEqual(["missing", "archived", "not_cloud"]);
+    expect(errors.map((error) => error.message)).toEqual([
+      "Cloud session session_x was not found.",
+      "Cloud session session_arch is archived. Unarchive it in Claude before importing.",
+      "Session session_bridge is not a Claude Code cloud session (environment kind: bridge).",
+    ]);
+  });
+
   it("archives and renames sessions", async () => {
     const { client, requests } = makeClient((request) => {
       if (request.url.includes("/archive")) {
@@ -338,5 +679,191 @@ describe("ClaudeCloudClient", () => {
     expect(requests[0]!.body).toEqual({ title: "New title" });
     expect(requests[1]!.method).toBe("POST");
     expect(requests[1]!.url).toContain("/v1/code/sessions/cse_abc/archive");
+  });
+});
+
+describe("ClaudeCloudClient auth sources", () => {
+  const NO_CLI_HOME = "/nonexistent-kiteport-client-test-home";
+  const TEST_NOW = 1_800_000_000_000;
+
+  function browserRecord(expiresAt: number, refreshToken?: string): BrowserOAuthRecord {
+    return {
+      credentials: {
+        accessToken: "browser-token",
+        ...(refreshToken !== undefined ? { refreshToken } : {}),
+        expiresAt,
+        subscriptionType: "max",
+        organizationUuid: "org-browser",
+        accountUuid: "account-browser",
+        source: "browser",
+      },
+      account: {
+        emailAddress: "browser@example.com",
+        organizationName: "Browser Org",
+        organizationUuid: "org-browser",
+        subscriptionType: "max",
+      },
+    };
+  }
+
+  async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kiteport-client-test-"));
+    try {
+      await run(home);
+    } finally {
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  it("reports browser-derived auth, account and plan without CLI credentials", async () => {
+    await withTempHome(async (home) => {
+      writeBrowserOAuthRecord(home, browserRecord(TEST_NOW + 3_600_000, "refresh-token"));
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: (async () => json({})) as typeof fetch,
+        now: () => TEST_NOW,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(true);
+      expect(status.expired).toBe(false);
+      expect(status.source).toBe("browser");
+      expect(status.email).toBe("browser@example.com");
+      expect(status.plan).toBe("Max");
+      expect(status.organizationUuid).toBe("org-browser");
+      expect(status.organizationName).toBe("Browser Org");
+    });
+  });
+
+  it("reports a missing login and rejects API calls with an auth error", async () => {
+    await withTempHome(async (home) => {
+      let calls = 0;
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: (async () => {
+          calls += 1;
+          return json({});
+        }) as typeof fetch,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(false);
+      expect(status.expired).toBe(false);
+      expect(status.source).toBe("none");
+      await expect(client.listEnvironments()).rejects.toMatchObject({ kind: "auth" });
+      expect(calls).toBe(0);
+    });
+  });
+
+  it("reports an expired browser login without a refresh token and rejects API calls", async () => {
+    await withTempHome(async (home) => {
+      writeBrowserOAuthRecord(home, browserRecord(TEST_NOW - 600_000));
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: (async () => json({})) as typeof fetch,
+        now: () => TEST_NOW,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(false);
+      expect(status.expired).toBe(true);
+      expect(status.source).toBe("browser");
+      await expect(client.listEnvironments()).rejects.toThrow(/login has expired/i);
+    });
+  });
+
+  it("refreshes an expired browser login before the next API request and persists it", async () => {
+    await withTempHome(async (home) => {
+      const now = 1_800_000_000_000;
+      writeBrowserOAuthRecord(home, browserRecord(now - 600_000, "old-refresh-token"));
+      const requests: Array<{ url: string; headers: Headers; body: unknown }> = [];
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        requests.push({ url, headers, body });
+        if (url === "https://platform.claude.com/v1/oauth/token") {
+          return json({
+            access_token: "refreshed-token",
+            refresh_token: "rotated-refresh-token",
+            expires_in: 28_800,
+            scope: "user:profile user:sessions:claude_code",
+            organization: { uuid: "org-browser", name: "Browser Org" },
+            account: { uuid: "account-browser", email_address: "browser@example.com" },
+          });
+        }
+        if (url.includes("/v1/environments")) return json({ data: [] });
+        return json({}, 404);
+      }) as typeof fetch;
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: { platform: "linux", env: {}, homedir: NO_CLI_HOME },
+        fetch: fetchImpl,
+        now: () => now,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      expect(client.accountStatus().authenticated).toBe(true);
+      await client.listEnvironments({ fresh: true });
+      expect(requests.length).toBe(2);
+      expect(requests[0]!.url).toBe("https://platform.claude.com/v1/oauth/token");
+      expect(requests[0]!.body).toMatchObject({
+        grant_type: "refresh_token",
+        refresh_token: "old-refresh-token",
+      });
+      expect(requests[1]!.headers.get("authorization")).toBe("Bearer refreshed-token");
+      expect(requests[1]!.headers.get("x-organization-uuid")).toBe("org-browser");
+      const stored = readBrowserOAuthRecord(home);
+      expect(stored?.credentials.accessToken).toBe("refreshed-token");
+      expect(stored?.credentials.refreshToken).toBe("rotated-refresh-token");
+      expect(stored?.credentials.expiresAt).toBe(now + 28_800_000);
+      expect(stored?.account.emailAddress).toBe("browser@example.com");
+    });
+  });
+
+  it("keeps a valid CLI keychain login ahead of browser-derived credentials", async () => {
+    await withTempHome(async (home) => {
+      writeBrowserOAuthRecord(home, browserRecord(TEST_NOW + 3_600_000, "refresh-token"));
+      const client = new ClaudeCloudClient({
+        homeDir: home,
+        deviceId: "device-test",
+        transport: "ios",
+        oauthOptions: {
+          platform: "darwin",
+          env: {},
+          homedir: NO_CLI_HOME,
+          readKeychain: () =>
+            JSON.stringify({
+              claudeAiOauth: {
+                accessToken: "keychain-token",
+                expiresAt: TEST_NOW + 3_600_000,
+                subscriptionType: "pro",
+              },
+            }),
+        },
+        fetch: (async () => json({})) as typeof fetch,
+        now: () => TEST_NOW,
+        minSpacingMs: 0,
+        sleep: async () => {},
+      });
+      const status = client.accountStatus();
+      expect(status.authenticated).toBe(true);
+      expect(status.source).toBe("keychain");
+      expect(status.plan).toBe("Pro");
+    });
   });
 });

@@ -4,19 +4,22 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
+import { browserOAuthCredentialsPath } from "@kiteport/claude-cloud";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as CliError from "effect/cli/CliError";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as CliService from "../cli/service.ts";
 import { runCloudCommand } from "../cli/connect.ts";
+import { printJson, reportThreadErrors, resolveProject, withThreadTools } from "../cli/thread.ts";
 import { readSetup, setUp } from "../cli/up.ts";
 import * as ServerConfig from "../config.ts";
 import { runBrowserLogin, type BrowserLoginResult } from "./browserLogin.ts";
@@ -239,6 +242,7 @@ function openBrowserLogin(baseDir: string, noBrowser: boolean) {
     }
     return runBrowserLogin({
       profileDir: NodePath.join(baseDir, "browser"),
+      homeDir: baseDir,
       onPrompt: (message) => {
         process.stdout.write(`${message}\n`);
       },
@@ -248,7 +252,7 @@ function openBrowserLogin(baseDir: string, noBrowser: boolean) {
 
 export const kiteportLoginCommand = Command.make("login", loginFlags).pipe(
   Command.withDescription(
-    "Sign in to claude.ai. Kiteport reuses the Claude Code CLI login when present and keeps a persistent browser profile for the web login.",
+    "Sign in to Claude. Kiteport reuses the Claude Code CLI login when present, otherwise signs in to claude.ai in a persistent browser profile and authorizes Claude API access.",
   ),
   Command.withHandler(
     Effect.fn("kiteport.cli.login")(function* (flags) {
@@ -278,11 +282,15 @@ export const kiteportLoginCommand = Command.make("login", loginFlags).pipe(
       const after = runtime.client.accountStatus();
       if (after.authenticated) {
         yield* Console.log(
-          `Signed in${after.email !== undefined ? ` as ${after.email}` : ""}${after.plan !== undefined ? ` (Claude ${after.plan})` : ""}.`,
+          `Signed in${after.email !== undefined ? ` as ${after.email}` : ""}${after.plan !== undefined ? ` (Claude ${after.plan})` : ""} via ${after.source}.`,
+        );
+      } else if (result.loginDetected && result.oauthError !== undefined) {
+        yield* Console.log(
+          `claude.ai login saved in the browser profile (${result.profileDir}), but Claude API authorization failed: ${result.oauthError}`,
         );
       } else if (result.loginDetected) {
         yield* Console.log(
-          `claude.ai login saved in the browser profile (${result.profileDir}).\nKiteport's Claude API transport currently uses the Claude Code CLI login: run \`claude\` once or \`claude auth login\`, then check \`kiteport status\`.`,
+          `claude.ai login saved in the browser profile (${result.profileDir}), but Claude API authorization was not completed. Run \`kiteport login\` again.`,
         );
       } else {
         yield* Console.log(
@@ -295,7 +303,7 @@ export const kiteportLoginCommand = Command.make("login", loginFlags).pipe(
 
 export const kiteportLogoutCommand = Command.make("logout", projectLocationFlags).pipe(
   Command.withDescription(
-    "Clear Kiteport's stored browser login and cloud environment selection. (The Claude Code CLI login is managed by `claude`.)",
+    "Clear Kiteport's stored browser login, browser-derived Claude authorization and cloud environment selection. (The Claude Code CLI login is managed by `claude`.)",
   ),
   Command.withHandler(
     Effect.fn("kiteport.cli.logout")(function* (flags) {
@@ -305,11 +313,13 @@ export const kiteportLogoutCommand = Command.make("logout", projectLocationFlags
       });
       const runtime = getCloudRuntime(config.baseDir);
       const profileDir = NodePath.join(config.baseDir, "browser");
+      const oauthFile = browserOAuthCredentialsPath(config.baseDir);
       const fs = yield* Effect.promise(() => import("node:fs"));
       fs.rmSync(profileDir, { recursive: true, force: true });
+      fs.rmSync(oauthFile, { force: true });
       runtime.store.deleteKv("default-environment-id");
       yield* Console.log(
-        `Cleared Kiteport's browser profile (${profileDir}) and cloud environment selection.\nThe Claude Code CLI login is managed by \`claude\`; run \`claude auth logout\` to remove it too.`,
+        `Cleared Kiteport's browser profile (${profileDir}), browser-derived Claude authorization (${oauthFile}) and cloud environment selection.\nThe Claude Code CLI login is managed by \`claude\`; run \`claude auth logout\` to remove it too.`,
       );
     }),
   ),
@@ -365,7 +375,7 @@ export const kiteportDoctorCommand = Command.make("doctor", {
             ? `${cloud.email ?? "account"}${cloud.plan !== undefined ? ` (Claude ${cloud.plan})` : ""} via ${cloud.source}, transport ${cloud.transport}`
             : cloud.expired
               ? "login expired  -  run `kiteport login`"
-              : "no Claude login found  -  run `kiteport up` or log in with the Claude Code CLI",
+              : "no Claude login found  -  run `kiteport up` or `kiteport login`",
         },
         {
           name: "claude api",
@@ -496,10 +506,10 @@ export const kiteportUpCommand = Command.make("up", {
       // 1. Claude login
       let cloud = runtime.client.accountStatus();
       if (!cloud.authenticated) {
-        yield* Console.log("Step 1/4 · Claude login  -  no Claude Code CLI login found.");
+        yield* Console.log("Step 1/4 · Claude login  -  no Claude login found.");
         if (flags.noBrowser) {
           yield* Console.log(
-            "  Open https://claude.ai/code in a browser (or run `claude` to log in with the Claude Code CLI), then rerun `kiteport up`.",
+            "  Open https://claude.ai/code in a browser with `kiteport login` (or run `claude` to log in with the Claude Code CLI), then rerun `kiteport up`.",
           );
         } else {
           const result = yield* openBrowserLogin(baseDir, false);
@@ -507,9 +517,11 @@ export const kiteportUpCommand = Command.make("up", {
           cloud = runtime.client.accountStatus();
           if (!cloud.authenticated) {
             yield* Console.log(
-              result.loginDetected
-                ? "  claude.ai login saved in the browser profile. Kiteport's API transport uses the Claude Code CLI login, so run `claude` once (or `claude auth login`) if threads fail with 401."
-                : "  Continuing without a detected login  -  run `kiteport login` any time.",
+              result.loginDetected && result.oauthError !== undefined
+                ? `  claude.ai login saved in the browser profile, but Claude API authorization failed: ${result.oauthError}`
+                : result.loginDetected
+                  ? "  claude.ai login saved in the browser profile, but Claude API authorization was not completed  -  run `kiteport login` again."
+                  : "  Continuing without a detected login  -  run `kiteport login` any time.",
             );
           }
         }
@@ -779,6 +791,117 @@ function extractProbeText(payload: Record<string, unknown>): string {
   if (typeof payload.result === "string") return payload.result;
   return "";
 }
+
+// import
+
+const CloudSessionImportResult = Schema.Struct({
+  threadId: Schema.String,
+  projectId: Schema.String,
+  cloudSessionId: Schema.String,
+  title: Schema.String,
+  created: Schema.Boolean,
+  transcriptEntries: Schema.Number,
+});
+
+export const kiteportImportCommand = Command.make("import", {
+  ...projectLocationFlags,
+  sessionId: Argument.String("session").pipe(
+    Argument.withDescription("Claude Code cloud session id (session_… or cse_…)."),
+    Argument.optional,
+  ),
+  project: Flag.String("project").pipe(
+    Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
+    Flag.withDefault("."),
+  ),
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print the result as JSON."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Import an existing Claude Code cloud session as a T3 thread in a project, with its transcript. The next turn continues the same cloud session.",
+  ),
+  Command.withExamples([
+    {
+      command: "kiteport import session_abc123 --project .",
+      description: "Import a cloud session into the current project.",
+    },
+    {
+      command: "kiteport import",
+      description: "Pick a recent active cloud session interactively.",
+    },
+  ]),
+  Command.withHandler(
+    Effect.fn("kiteport.cli.import")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig({ baseDir: flags.baseDir }, logLevel, {
+        quietLogs: flags.json,
+      });
+      const runtime = getCloudRuntime(config.baseDir);
+      let sessionId = Option.getOrUndefined(flags.sessionId)?.trim() || undefined;
+      if (sessionId === undefined) {
+        const listed = yield* Effect.tryPromise({
+          try: async () => {
+            const page = await runtime.client.listSessions({
+              statuses: "active",
+              limit: 20,
+              fresh: true,
+            });
+            return page.sessions.filter((session) => session.environmentKind === "anthropic_cloud");
+          },
+          catch: (cause) =>
+            fail(
+              `Could not list Claude cloud sessions: ${cause instanceof Error ? cause.message : String(cause)}`,
+            ),
+        });
+        if (listed.length === 0) {
+          return yield* fail("No active Claude Code cloud sessions found.");
+        }
+        if (flags.json || !process.stdin.isTTY) {
+          const choices = listed
+            .map(
+              (session, index) =>
+                `  ${index + 1}. ${session.id}${session.title !== undefined ? `  -  ${session.title}` : ""}`,
+            )
+            .join("\n");
+          return yield* fail(
+            `Pass a cloud session id (session_… or cse_…). Active cloud sessions:\n${choices}`,
+          );
+        }
+        yield* Console.log("Active Claude Code cloud sessions:");
+        listed.forEach((session, index) => {
+          process.stdout.write(
+            `  ${index + 1}. ${session.id}${session.title !== undefined ? `  -  ${session.title}` : ""}\n`,
+          );
+        });
+        const answer = yield* Effect.promise(() => promptLine(`Select 1-${listed.length} [1]: `));
+        const index = answer.length === 0 ? 0 : Number(answer) - 1;
+        const chosen =
+          listed[Number.isInteger(index) && index >= 0 && index < listed.length ? index : 0]!;
+        sessionId = chosen.id;
+      }
+      const chosenSessionId = sessionId;
+      yield* withThreadTools(
+        { baseDir: flags.baseDir, json: flags.json, clientLabel: "kiteport import" },
+        Effect.fn("kiteport.cli.import.session")(function* (tools) {
+          const project = yield* resolveProject(tools, flags.project);
+          const result = yield* tools.call(
+            "t3_cloud_session_import",
+            { projectId: project.id, cloudSessionId: chosenSessionId },
+            CloudSessionImportResult,
+          );
+          if (flags.json) {
+            yield* printJson(result);
+          } else {
+            yield* Console.log(
+              `${result.created ? "Imported" : "Already imported"} ${result.cloudSessionId} as thread ${result.threadId} in project "${project.title}" (${result.transcriptEntries} transcript entries).`,
+            );
+          }
+        }),
+      ).pipe(reportThreadErrors);
+    }),
+  ),
+);
 
 // cleanup
 
