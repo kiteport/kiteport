@@ -28,10 +28,33 @@ describe("transport profiles", () => {
     ).toBe("tablet");
 
     const android = transportProfile("android");
-    const androidHeaders = android.headers({ deviceId: "d" });
+    const androidHeaders = android.headers({
+      deviceId: "11111111-2222-3333-4444-555555555555",
+      timeZone: "Europe/Warsaw",
+    });
     expect(androidHeaders["anthropic-client-platform"]).toBe("android");
     expect(androidHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(androidHeaders["user-agent"]).toContain("Android");
+    expect(androidHeaders["anthropic-client-version"]).toBe("1.261221.19");
+    expect(androidHeaders["anthropic-client-build"]).toBe("26122119");
+    expect(androidHeaders["anthropic-client-os-version"]).toBe("36");
+    expect(androidHeaders["anthropic-client-timezone"]).toBe("Europe/Warsaw");
+    expect(androidHeaders["anthropic-device-id"]).toBe("11111111-2222-3333-4444-555555555555");
+    expect(androidHeaders["anthropic-client-form-factor"]).toBeUndefined();
+    expect(androidHeaders["user-agent"]).toBe(
+      "Claude com.anthropic.claude/1.261221.19 (Android 36) Claude/1.261221.19",
+    );
+    expect(androidHeaders["accept-language"]).toBe("en-US");
+    expect(android.headers({ deviceId: "d", formFactor: "computer" })["user-agent"]).toContain(
+      "(Android 36) large-device Claude/1.261221.19",
+    );
+    expect(
+      android.headers({ deviceId: "d", osVersion: "37", clientBuild: "123" })[
+        "anthropic-client-os-version"
+      ],
+    ).toBe("37");
+    expect(
+      android.headers({ deviceId: "d", osVersion: "37", clientBuild: "123" })["user-agent"],
+    ).toContain("(Android 37)");
 
     const web = transportProfile("web");
     expect(web.headers({ deviceId: "d" })["anthropic-client-platform"]).toBe("web_claude_ai");
@@ -69,5 +92,27 @@ describe("transport profiles", () => {
     expect(headers["anthropic-beta"]).toBe("environments-2025-11-01");
     expect(headers["anthropic-client-platform"]).toBe("ios");
     expect(headers.cookie).toBeUndefined();
+
+    const androidHeaders = buildRequestHeaders({
+      profile: transportProfile("android"),
+      deviceId: "dev",
+      token: "tok",
+      organizationUuid: "org",
+      beta: BETA.ccrByoc,
+    });
+    expect(androidHeaders.authorization).toBe("Bearer tok");
+    expect(androidHeaders["anthropic-version"]).toBe("2023-06-01");
+    expect(androidHeaders["x-organization-uuid"]).toBe("org");
+    expect(androidHeaders["anthropic-beta"]).toBe("ccr-byoc-2025-07-29");
+    expect(androidHeaders["anthropic-client-platform"]).toBe("android");
+    expect(androidHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
+    expect(androidHeaders["anthropic-client-version"]).toBe("1.261221.19");
+    expect(androidHeaders["anthropic-client-build"]).toBe("26122119");
+    expect(androidHeaders["anthropic-client-os-version"]).toBe("36");
+    expect(androidHeaders["anthropic-device-id"]).toBe("dev");
+    expect(androidHeaders["anthropic-client-timezone"]).toBeTruthy();
+    expect(androidHeaders["user-agent"]).toBe(
+      "Claude com.anthropic.claude/1.261221.19 (Android 36) Claude/1.261221.19",
+    );
   });
 });

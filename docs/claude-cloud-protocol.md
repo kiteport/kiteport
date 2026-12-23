@@ -1,12 +1,13 @@
 # Claude Code Cloud protocol (observed)
 
 Everything here is **undocumented and private**. Facts were verified live against
-`api.anthropic.com` on 2026-12-22 with a Claude Code CLI OAuth login (scope
-`user:sessions:claude_code`) and the iOS mobile-client header profile. The browser-login OAuth
+`api.anthropic.com` on 2026-12-22 (iOS) and 2026-12-23 (Android) with a Claude Code CLI OAuth login
+(scope `user:sessions:claude_code`) and the mobile-client header profiles. The browser-login OAuth
 exchange uses the Claude Code CLI client/endpoints; its authorize redirect was exercised in a real
 Playwright browser and the token endpoint's payload/error shape verified, with a redacted fixture
-in `packages/claude-cloud/test/fixtures/oauth-browser-exchange.json`. Shapes are captured as sanitized fixtures in
-`packages/claude-cloud/test/fixtures/` and checked by `scripts/kiteport/compat-probe.mjs`.
+in `packages/claude-cloud/test/fixtures/oauth-browser-exchange.json`. Shapes are captured as
+sanitized fixtures in `packages/claude-cloud/test/fixtures/` and checked by
+`scripts/kiteport/compat-probe.mjs`.
 
 ## Auth
 
@@ -46,12 +47,12 @@ in `packages/claude-cloud/test/fixtures/oauth-browser-exchange.json`. Shapes are
 
 ## Transport profiles (`packages/claude-cloud/src/transport.ts`)
 
-| Profile                    | `anthropic-client-platform` | Extra identity headers                                                                                                                                     | User-Agent                                                | Verified live                                                                        |
-| -------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `ios` (default for `auto`) | `ios`                       | `anthropic-client-app`, `-version` `1.261218.19`, `-build` `50433805564`, `-os-version` `26.2`, `-form-factor` `phone`, `-timezone`; `anthropic-device-id` | `Claude/1.261218.19 CFNetwork/3826.500.141 Darwin/25.1.0` | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `ios` |
-| `android`                  | `android`                   | same app/version/device headers                                                                                                                            | okhttp UA                                                 | Not yet live-verified (static analysis follow-up)                                    |
-| `web`                      | `web_claude_ai`             | —                                                                                                                                                          | Chrome UA                                                 | Header set accepted; browser endpoints still behind Cloudflare                       |
-| `cli-oauth`                | `web_claude_ai`             | —                                                                                                                                                          | `claude-cli/2.1.354 (external, cli)`                      | Yes                                                                                  |
+| Profile                    | `anthropic-client-platform` | Extra identity headers                                                                                                                                     | User-Agent                                                                | Verified live                                                                            |
+| -------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `ios` (default for `auto`) | `ios`                       | `anthropic-client-app`, `-version` `1.261218.19`, `-build` `50433805564`, `-os-version` `26.2`, `-form-factor` `phone`, `-timezone`; `anthropic-device-id` | `Claude/1.261218.19 CFNetwork/3826.500.141 Darwin/25.1.0`                 | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `ios`     |
+| `android`                  | `android`                   | `anthropic-client-app`, `-version` `1.261221.19`, `-build` `26122119`, `-os-version` `36` (API level), `-timezone`; `anthropic-device-id`                  | `Claude com.anthropic.claude/1.261221.19 (Android 36) Claude/1.261221.19` | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `android` |
+| `web`                      | `web_claude_ai`             | —                                                                                                                                                          | Chrome UA                                                                 | Header set accepted; browser endpoints still behind Cloudflare                           |
+| `cli-oauth`                | `web_claude_ai`             | —                                                                                                                                                          | `claude-cli/2.1.354 (external, cli)`                                      | Yes                                                                                      |
 
 ### iOS app-derived client identity (Claude 1.261218.19 IPA, 2026-12-22)
 
@@ -70,6 +71,42 @@ The app authenticates with a claude.ai **`sessionKey`** (keychain service
 `com.anthropic.claude.SessionKeychain`) and a device-bound-session proof; it also knows
 `/cai/oauth/authorize`, `oauth/authorize|code|device`, `X-Authorization` / `Bearer`. API hosts are
 `https://api.anthropic.com` and `https://claude.ai/api`.
+
+### Android app-derived client identity (Claude 1.261221.19 APK, 2026-12-23)
+
+Static analysis of the Google Play app (base APK plus `config.arm64_v8a` and `config.xxhdpi` splits;
+see `docs/mobile-transport.md`) shows:
+
+- Identity headers: `Anthropic-Client-Platform` (`android`), `Anthropic-Client-App`
+  (`com.anthropic.claude`), `Anthropic-Client-Version` (`1.261221.19`), `Anthropic-Client-Build`
+  (`String.valueOf(versionCode)` = `26122119`), `Anthropic-Client-OS-Version`
+  (`Build.VERSION.SDK_INT`, an API-level integer; Kiteport emulates `36`), `Anthropic-Device-ID`
+  (random UUID v4 persisted in SharedPreferences key `device_id`), and lowercase
+  `anthropic-client-timezone` (`ZoneId.systemDefault().getId()`, IANA).
+- User-Agent: `Claude com.anthropic.claude/1.261221.19 (Android <SDK_INT>) Claude/1.261221.19`
+  (the app inserts `large-device ` before the final `Claude/...` on Android PC/ARC). Accept-Language
+  joins up to 3 locales with `", "` and `";q=0.9"`, `";q=0.8"`, ... (single `en-US` sends `en-US`).
+- Android does **not** send `Anthropic-Client-Form-Factor` or `anthropic-client-hour-cycle`
+  (those are iOS-only). It does send dynamic headers Kiteport omits:
+  `Anthropic-Client-Capabilities` / `anthropic-client-capabilities` (per-endpoint feature lists
+  such as `device_binding_v1`, `session_end_code_v1`, `foreground_v1`, `slate_harbor_v1`,
+  `offline_refusal_v1`, `reply_cards_v1`), `Anthropic-Client-Content-Width` (dp),
+  `Anthropic-Client-Analytics`, `anthropic-client-request-reason` (lowercase values like
+  `background_read`, `widget_usage`, `user_open`, `user_save`, `routine_history`,
+  `widget_signal`), `Anthropic-Mcp-Client-Roster`, and `X-Client-Request-Id` (random UUID v4 per
+  API request). Common API headers: `Anthropic-Version: 2023-06-01`, `X-Organization-Uuid`, and
+  default `Anthropic-Beta: ccr-byoc-2025-07-29` (endpoint-specific `ccr-triggers-2026-01-30`).
+- Auth: claude.ai login in a WebView stores the `sessionKey` cookie family (`sessionKey`,
+  `sessionKeyV2`, `sessionKeyV3`, `sessionKeyLC`, `sessionKeyV3LC`) plus `lastActiveOrg` in the
+  WebView `CookieManager`; a device-bound `sessionBinding` cookie uses
+  `Secure-Session-Registration` / `Secure-Session-Skipped` and `auth/session_reattest/*`. Trusted
+  devices use `X-Trusted-Device-Token/Id/Timestamp/Signature` +
+  `X-Trusted-Device-Signature-Format: 2`, `__Host-ant_trusted_device`, `auth/trusted_devices` and
+  `/rotate_reattest`; Play Integrity tokens (`client_attestation.play_integrity_token`,
+  `play_integrity_standard_token`) accompany login requests. `Authorization: Bearer` is used on
+  `/v1/filestore/fs/createFile` and MCP OAuth; cloud-session calls rely on the cookies plus
+  `X-Organization-Uuid`. API hosts: `https://api.anthropic.com`, `https://api-staging.anthropic.com`,
+  `https://claude.ai`, `https://claude-ai.staging.ant.dev`.
 
 Every request carries `Authorization: Bearer <token>`, `anthropic-version: 2023-06-01`, and
 `x-organization-uuid: <org>` when known. Never mix one profile's headers with another profile's
@@ -94,7 +131,21 @@ cookie jar. The device id is random and persisted (0600) at `~/.kiteport/device-
 | Archive / unarchive / rename / tags | `POST /v1/code/sessions/{id}/archive`, `POST …/unarchive`, `PUT /v1/code/sessions/{id}` `{title}` or `{add_tags, remove_tags}`                                                                                                                                                   | Archive verified; archiving may trigger a client `control_request {subtype:"end_session", reason:"archived"}` in the log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Presence                            | `POST /v1/code/sessions/{id}/client/presence` `{visible:true}`                                                                                                                                                                                                                   | Returns `refresh_after_seconds` (~20). Heartbeat only while a thread is viewed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
-### Endpoints also seen in the iOS binary (derived facts)
+### Endpoints also seen in the mobile binaries (derived facts)
+
+The Android binary (1.261221.19) builds the same surface: `v1/code/sessions` (list/create),
+`v1/code/sessions/{id}`, `/events`, `/events/stream` (`from_sequence_num`,
+`Accept: text/event-stream`), `watch`, `:resolve`, `v1/code/session-preselect`, session subpaths
+(`/archive`, `/unarchive`, `/client/presence`, `/mark_read`, `/ping`, `/feedback`, `/share`,
+`/share/secret-scan`, `/files`, `/files/uploads`, `/file/download`, `/preview-status`,
+`/preview/{port}`, `/composer_notices/{noticeId}/dismiss`, browser/login-request subpaths), and
+environment endpoints under
+`v1/environment_providers/private/organizations/{org}/environments` (with `/cloud/create`,
+`/cloud/ensure_default`, `/{environmentId}`, `/{environmentId}/archive`). Android additionally
+has `v1/code/triggers`, `v1/code/webhook-triggers`, `v1/code/channels` (messages/presence/files/pull
+requests) and `v1/code/notifications`.
+
+iOS binary facts:
 
 - Sessions: `GET/POST v1/code/sessions`, `v1/code/sessions/{id}`, `GET v1/code/sessions/watch`
   (handles `missing_resume_token`, `resume_token_expired`, `closed_before_first_frame`; ignores
@@ -186,17 +237,20 @@ frames still reference the original launch call.
 
 ## Known unknowns / follow-ups
 
-- iOS binary analysis is done (1.261218.19); **Android** has not been downloaded/analyzed or
-  verified live. iOS header values for Capabilities/Content-Width/Analytics/Request-Reason/
-  hour-cycle/`X-Client-Request-Id` were not decoded and are omitted from requests.
-- The iOS app authenticates with a claude.ai `sessionKey` cookie / device-bound session proof;
-  Kiteport exchanges a logged-in browser profile for a Claude Code OAuth bearer instead. It does not
-  replay the app's `sessionKey`/device-bound proof directly.
+- Both mobile binaries are analyzed and verified live (iOS `1.261218.19`, Android `1.261221.19`):
+  iOS header values for Capabilities/Content-Width/Analytics/Request-Reason/hour-cycle/
+  `X-Client-Request-Id` were not decoded and are omitted from requests; Android's dynamic
+  Capabilities/Content-Width/Analytics/Request-Reason/`X-Client-Request-Id` headers are decoded
+  by name/shape but omitted. No live capture from either running app has been compared to Kiteport.
+- Both apps authenticate with a claude.ai `sessionKey` cookie (Android uses the `sessionKeyV2/V3/LC`
+  family plus `sessionBinding`); Kiteport exchanges a logged-in browser profile for a Claude Code
+  OAuth bearer instead and does not replay the app's `sessionKey`/device-bound proof directly.
 - `events/stream` live `client_event` frames are parsed, persisted and reconnected in unit tests
   (with polling fallback); a live Kiteport thread capture over the stream path is still pending.
   Polling remains the reliable fallback (the iOS app itself uses `/events/stream`).
-- App Attest / trusted-device enrollment is not implemented; live probes succeeded without it, but
-  organizations that require trusted devices would need the app's attestation flow.
+- iOS App Attest / Android Play Integrity and trusted-device enrollment are not implemented; live
+  probes for both platforms succeeded without them, but organizations that require trusted devices
+  would need the app's attestation flow.
 - Whether the cloud worker accepts `apply_flag_settings` for effort on older cloud containers;
   accepted into the log, effect should be verified by model/effort output.
 - Browser login alone now works: `kiteport login` saves a browser-derived OAuth grant in

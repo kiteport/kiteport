@@ -24,20 +24,33 @@ Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/
   downloaded 2026-12-22 from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`)
 - iOS analysis artifacts kept beside the IPA: `extracted/Payload/Claude.app/`, `strings-main.txt`,
   `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256`
-- Android split APKs (`com.anthropic.claude`) — pending
+- Android APK set: `android/1.261221.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
+  `1.261221.19`, versionCode `26122119`, downloaded 2026-12-23 from Google Play via `goopdl` and
+  the anonymous Aurora dispenser; base also via `apkeep 1.1.0`):
+  - `Claude-1.261221.19-base.apk` — 74,825,452 bytes, SHA-256
+    `366a45a54a1c47c79c1d1b9ac8b6d34594f7b5e2a7cec9e899034402667f6be0`
+  - `Claude-1.261221.19-config.arm64_v8a.apk` — 7,676,925 bytes, SHA-256
+    `aa52821dc98734957927c387395f89de789d0c3ace6879aee5b4d9ade4d8d197`
+  - `Claude-1.261221.19-config.xxhdpi.apk` — 57,242 bytes, SHA-256
+    `a167f6783f7566e10760826f7245a173718f6f9e0067c48ab32f0506c836ff18`
+- Android analysis artifacts kept beside the APKs: `extracted/` (base + both splits), `jadx/`
+  (sources + decoded resources), `strings-dex.txt`, `strings-libs.txt`, `analysis.json`, `SHA256`
 - other decompiler output / extracted bundles / string dumps / raw HARs (kept on the NAS, not in git)
 - probe-written metadata and any downloaded binaries
 
-NAS copy of the iOS analysis (2026-12-22):
-`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/`; local gitignored copy at
-`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`.
+NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261218.19/`
+and `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261221.19/`; local gitignored
+copies at `~/kiteport/tmp/mobile-apps/ios/1.261218.19/` and
+`~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
 
 The mobile probe (`scripts/kiteport/compat-probe.mjs --check-mobile`) writes refreshed artifacts to
 `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`) and never into the repo: the App
 Store lookup JSON, a `manifest.json`, the decrypted IPA (downloaded by default from
 `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`, override with
-`KITEPORT_IOS_IPA_URL`; bytes + SHA-256 recorded), and Android APKs via `apkeep` when
-`KITEPORT_DOWNLOAD_ANDROID_APK=1` and `apkeep` is installed. CI uploads that directory as the
+`KITEPORT_IOS_IPA_URL`; bytes + SHA-256 recorded), and Android APKs when
+`KITEPORT_DOWNLOAD_ANDROID_APK=1` — `goopdl` preferred for the base + split APK set, `apkeep`
+fallback for the base APK only (with an Aurora/Google Play auth token and `--accept-tos`); file
+bytes + SHA-256 are recorded in `manifest.json`. CI uploads that directory as the
 `kiteport-mobile-artifacts` workflow artifact.
 
 Fetch/store with rsync over SSH:

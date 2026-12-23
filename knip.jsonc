@@ -43,6 +43,8 @@
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
+        // Agent worktree claims are run directly from AGENTS.md, never imported.
+        "kiteport/claim.mjs",
         "prove-scenario.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
