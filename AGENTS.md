@@ -35,5 +35,6 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 ## Working in parallel
 
 - Run `vp i` in each fresh worktree. Unit tests need no dev server, ports or `~/.kiteport` state; if you run a server or stateful CLI (`probe`, `cleanup`, `status`) pass a scratch `--base-dir` outside the repo so parallel agents do not share `~/.kiteport/cloud/state.sqlite`, and use an unused port.
+- Take turns with `node scripts/kiteport/claim.mjs <name> -- <command>` (locks live in `~/.kiteport/locks`, shared across worktrees; waits, records its owner and clears stale locks). Wrap anything that sends live requests to the Claude account (`probe`, live E2E, mobile transport checks) as `claude-live` (1 slot), the full `vp run check:changed v0.1.17 --compact` as `check-changed` (2 slots), and anything using the single desktop app as `desktop-app` (1 slot). `node scripts/kiteport/claim.mjs status` lists holders.
 - Leave issues labelled `needs-decision` or `needs-user` until the user clears them. New work you find becomes an issue, not a TODO in a doc.
 - When you learn something that would save the next agent real time and the code does not show it, add it to the doc for that area in the same change.
