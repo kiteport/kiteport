@@ -43,6 +43,7 @@
     "apps/server/src/os-jank.ts",
     "apps/server/src/provider/builtInDrivers.ts",
     "apps/server/src/serviceLauncher.ts",
+    "apps/server/src/serviceLauncher.test.ts",
     "apps/server/src/ws.ts",
     "apps/server/vite.config.ts",
     "knip.jsonc",
