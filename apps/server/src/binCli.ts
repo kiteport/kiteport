@@ -206,8 +206,7 @@ function makeSubcommandEntries(
     },
     {
       name: "pair",
-      description:
-        "Mint a one-time pairing code for the running Kiteport environment and print the pairing URL, t3code://pair link and QR code.",
+      description: "Mint a pairing token for a running T3 Code server and print it as a QR code.",
       load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
     },
     {
@@ -257,29 +256,31 @@ function makeSubcommandEntries(
       shortDescription:
         "Set up Kiteport: Claude login, cloud environment, background service, pairing.",
       description:
-        "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the Kiteport background service, and print the pairing link, t3code://pair app link and QR code.",
+        "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the background service, and print the pairing link, app link and QR code.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportUpCommand),
     },
     {
       name: "login",
-      description: "Sign in to claude.ai (reuses the Claude Code CLI login when present).",
+      description:
+        "Sign in to Claude. Kiteport reuses the Claude Code CLI login when present, otherwise signs in to claude.ai in a persistent browser profile and authorizes Claude API access.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportLoginCommand),
     },
     {
       name: "logout",
-      description: "Clear Kiteport's browser login and cloud environment selection.",
+      description:
+        "Clear Kiteport's stored browser login, browser-derived Claude authorization and cloud environment selection. (The Claude Code CLI login is managed by `claude`.)",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportLogoutCommand),
     },
     {
       name: "status",
       description:
-        "Show Kiteport status: Claude login, cloud environment, transport, server, service and request stats.",
+        "Show Kiteport status: Claude login, cloud environment, transport, port, service and request stats.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportStatusCommand),
     },
     {
       name: "doctor",
       description:
-        "Check Kiteport's Claude login, API reachability, cloud environment, service, port coexistence and state database.",
+        "Check Kiteport's Claude login, API reachability, cloud environment, service, local server, port coexistence (3773/3774) and state database.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportDoctorCommand),
     },
     {
@@ -291,23 +292,24 @@ function makeSubcommandEntries(
     {
       name: "probe",
       description:
-        "Run one tiny Claude Code cloud session, stream it to stdout and print request counts.",
+        "Protocol smoke test: create one tiny Claude Code cloud session, stream its transcript to stdout, archive it and print request counts.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportProbeCommand),
     },
     {
       name: "cleanup",
-      description: "Archive Kiteport-created Claude Code cloud sessions (probe and test sessions).",
+      description:
+        "Archive Claude Code cloud sessions created by Kiteport on this machine (probe and test sessions).",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportCleanupCommand),
     },
     {
       name: "service",
-      description: "Manage the Kiteport background service.",
+      description: "Manage the T3 Code background service.",
       load: () => import("./cli/service.ts").then((m) => m.serviceCommand),
     },
     {
       name: "update",
       description:
-        "Download the latest Kiteport release and switch this machine to it, including the background service when one is installed.",
+        "Download a newer kiteport and switch this machine to it, including the background service when one is installed.",
       load: () => import("./cli/update.ts").then((m) => m.updateCommand),
     },
     {
