@@ -50,6 +50,8 @@
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
+        // Cross-worktree lock helper run directly by agents (AGENTS.md), not an npm script.
+        "kiteport/claim.mjs",
       ],
       // The `t3`/`kiteport` npm launcher files: staged into the package, never imported.
       "ignore": ["npm-launcher/**", "kiteport-launcher/**"],
