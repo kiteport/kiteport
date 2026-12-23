@@ -410,7 +410,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         validate: () => Effect.die("must not validate an unverified archive"),
       }).pipe(Effect.flip);
       assert.instanceOf(error, PinnedRuntimeInstallError);
-      assert.equal(error.step, "verifying the t3 release archive checksum");
+      assert.equal(error.step, "verifying the kiteport release archive checksum");
       assert.deepEqual(commands, []);
       assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
     }),
@@ -764,16 +764,16 @@ it.layer(NodeServices.layer)("pointServicePathAtRuntime", (it) => {
     "points only a service child's PATH at its own runtime",
     () =>
       Effect.gen(function* () {
-        const installedPath = "/home/user/.t3/runtime/versions/1.0.0:/usr/bin:/bin";
+        const installedPath = "/home/user/.kiteport/runtime/versions/1.0.0:/usr/bin:/bin";
         const service = { PATH: installedPath, [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" };
         const foreground = { PATH: installedPath };
         for (const environment of [service, foreground]) {
-          yield* pointServicePathAtRuntime("/home/user/.t3", "1.1.0").pipe(
+          yield* pointServicePathAtRuntime("/home/user/.kiteport", "1.1.0").pipe(
             Effect.provideService(HostProcess.Platform, "darwin"),
             Effect.provideService(HostProcess.Environment, environment),
           );
         }
-        assert.equal(service.PATH, "/home/user/.t3/runtime/versions/1.1.0:/usr/bin:/bin");
+        assert.equal(service.PATH, "/home/user/.kiteport/runtime/versions/1.1.0:/usr/bin:/bin");
         assert.equal(foreground.PATH, installedPath);
       }),
   );

@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/node-builtin-import -- plain async Playwright login flow polls in short waits
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import {
@@ -8,6 +9,9 @@ import {
   completeBrowserOAuthLogin,
   createOAuthPkce,
 } from "@kiteport/claude-cloud";
+
+// Playwright needs its files on disk; createRequire also resolves it from a Node SEA executable.
+const requirePlaywright = NodeModule.createRequire(import.meta.url);
 
 export interface BrowserLoginOptions {
   readonly profileDir: string;
@@ -238,7 +242,7 @@ export async function runBrowserLogin(options: BrowserLoginOptions): Promise<Bro
   NodeFS.mkdirSync(options.profileDir, { recursive: true, mode: 0o700 });
   let chromium: typeof import("playwright-core").chromium;
   try {
-    ({ chromium } = await import("playwright-core"));
+    ({ chromium } = requirePlaywright("playwright-core") as typeof import("playwright-core"));
   } catch (cause) {
     return {
       opened: false,
