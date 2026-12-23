@@ -12,6 +12,7 @@ import {
   POLL_PROFILES,
   transcriptFromEvents,
 } from "../src/client.ts";
+import { ClaudeCloudError } from "../src/errors.ts";
 import {
   readBrowserOAuthRecord,
   writeBrowserOAuthRecord,
@@ -208,6 +209,92 @@ describe("ClaudeCloudClient", () => {
         },
       ],
     });
+  });
+
+  it("sends text and image content blocks in a user event", async () => {
+    const { client, requests } = makeClient(() =>
+      json({ results: [{ event_id: "evt-img", sequence_num: "9", duplicate: false }] }),
+    );
+    await client.sendUserMessage(
+      "session_abc",
+      [
+        { type: "text", text: "What is in this image?" },
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/png", data: "AQIDBA==" },
+        },
+      ],
+      { uuid: "user-uuid-img" },
+    );
+    expect(requests[0]!.body).toEqual({
+      session_id: "session_abc",
+      events: [
+        {
+          payload: {
+            type: "user",
+            uuid: "user-uuid-img",
+            message: {
+              role: "user",
+              content: [
+                { type: "text", text: "What is in this image?" },
+                {
+                  type: "image",
+                  source: { type: "base64", media_type: "image/png", data: "AQIDBA==" },
+                },
+              ],
+            },
+            parent_tool_use_id: null,
+          },
+        },
+      ],
+    });
+  });
+
+  it("normalizes SDK user messages and rejects unsupported attachments clearly", async () => {
+    const { client, requests } = makeClient(() =>
+      json({ results: [{ event_id: "evt-sdk", sequence_num: "10", duplicate: false }] }),
+    );
+    await client.sendSdkUserMessage("session_abc", {
+      type: "user",
+      uuid: "sdk-uuid",
+      parent_tool_use_id: null,
+      message: { role: "user", content: "plain text" },
+    });
+    expect(requests[0]!.body).toMatchObject({
+      events: [
+        {
+          payload: {
+            type: "user",
+            uuid: "sdk-uuid",
+            message: { role: "user", content: [{ type: "text", text: "plain text" }] },
+            parent_tool_use_id: null,
+          },
+        },
+      ],
+    });
+
+    let error: unknown;
+    try {
+      await client.sendUserMessage("session_abc", [
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/heic", data: "AQIDBA==" },
+        } as never,
+      ]);
+    } catch (cause) {
+      error = cause;
+    }
+    expect(error).toBeInstanceOf(ClaudeCloudError);
+    expect((error as ClaudeCloudError).kind).toBe("protocol");
+    expect((error as Error).message).toContain("Unsupported cloud image media type 'image/heic'");
+    expect(requests).toHaveLength(1);
+
+    await expect(
+      client.sendUserMessage("session_abc", [
+        { type: "document", source: { type: "base64" } } as never,
+      ]),
+    ).rejects.toThrow("Unsupported cloud user content block type 'document'");
+    expect(requests).toHaveLength(1);
   });
 
   it("posts AskUserQuestion answers as a control_response", async () => {

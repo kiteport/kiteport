@@ -29,6 +29,7 @@ import {
   type ClaudeAgentSdkSubagentLookupInput,
   type ClaudePermissionRule,
 } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import { prepareCloudSdkUserMessage } from "./CloudAttachments.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 
 type StreamEntry =
@@ -60,6 +61,8 @@ export interface CloudQueryRunnerOptions {
   readonly streamRetryBaseMs?: number;
   /** Upper bound for the stream retry backoff. Default 60 s. */
   readonly streamRetryMaxMs?: number;
+  /** T3's attachments directory, used to inline text/file attachments in cloud messages. */
+  readonly attachmentsDir?: string | undefined;
 }
 
 const YIELDED_TYPES = new Set([
@@ -342,6 +345,8 @@ export function makeCloudQueryRunner(
   options: CloudQueryRunnerOptions = {},
 ): ClaudeAgentSdkQueryRunnerShape {
   const { client, store, config } = runtime;
+  const attachmentsDir =
+    options.attachmentsDir ?? NodePath.join(config.homeDir, "userdata", "attachments");
   const streamRetryBaseMs = Math.max(1, options.streamRetryBaseMs ?? 5_000);
   const streamRetryMaxMs = Math.max(streamRetryBaseMs, options.streamRetryMaxMs ?? 60_000);
   // Older links (or a removed transcript cache) need their resume marker before the first turn
@@ -776,10 +781,11 @@ export function makeCloudQueryRunner(
           Effect.tryPromise({
             try: async () => {
               if (state.closed) throw new Error("Cloud session is closed");
-              await client.sendSdkUserMessage(
-                state.cloudSessionId,
+              const sdkMessage = prepareCloudSdkUserMessage(
                 message as unknown as Record<string, unknown>,
+                { attachmentsDir },
               );
+              await client.sendSdkUserMessage(state.cloudSessionId, sdkMessage);
               onQueued?.();
               state.workerStatus = "running";
               state.settled = false;
