@@ -62,6 +62,11 @@ it.effect.each([
     stdout: JSON.stringify([{ version, kiteport: { databaseMigration: 42 } }]),
     migration: 42,
   },
+  {
+    spec: "latest",
+    stdout: JSON.stringify({ version, t3code: { databaseMigration: 43 } }),
+    migration: 43,
+  },
   { spec: "latest", stdout: JSON.stringify(version), migration: undefined },
 ])("reads $spec through npm and retains migration compatibility metadata", (fixture) =>
   Effect.gen(function* () {

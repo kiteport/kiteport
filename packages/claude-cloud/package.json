@@ -3,6 +3,7 @@
   "version": "0.1.17",
   "private": true,
   "description": "Claude Code Cloud protocol client, polite gateway, transport profiles and event store for Kiteport.",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "exports": {
     ".": {
