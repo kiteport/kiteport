@@ -19,7 +19,11 @@ export const IOS_CLIENT_VERSION = "1.261218.19";
 export const IOS_CLIENT_BUILD = "50433805564";
 /** Emulated device OS version reported in Anthropic-Client-OS-Version (matches the app's SDK era). */
 export const IOS_EMULATED_OS_VERSION = "26.2";
-export const ANDROID_CLIENT_VERSION = "1.261218.19";
+/** From the Google Play Claude 1.261221.19 APK (versionName / versionCode). */
+export const ANDROID_CLIENT_VERSION = "1.261221.19";
+export const ANDROID_CLIENT_BUILD = "26122119";
+/** Emulated Android API level reported in Anthropic-Client-OS-Version and the User-Agent. */
+export const ANDROID_EMULATED_OS_VERSION = "36";
 export const CLAUDE_MOBILE_APP_ID = "com.anthropic.claude";
 export const CLAUDE_DESKTOP_APP_ID = "com.anthropic.claudefordesktop";
 export const CLAUDE_CODE_CLI_VERSION = "2.1.354";
@@ -49,6 +53,14 @@ function chromeUserAgent(version = "142.0.0.0"): string {
   return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
 }
 
+function defaultTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
 const iosProfile: TransportProfile = {
   id: "ios",
   baseUrl: ANTHROPIC_API_BASE,
@@ -62,15 +74,7 @@ const iosProfile: TransportProfile = {
     // Anthropic-Client-{Capabilities,Content-Width,Analytics,Request-Reason} and
     // anthropic-client-hour-cycle; their value formats were not decoded and are omitted rather than
     // guessed.
-    const zone =
-      timeZone ??
-      (() => {
-        try {
-          return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-        } catch {
-          return "UTC";
-        }
-      })();
+    const zone = timeZone ?? defaultTimeZone();
     return {
       "anthropic-client-platform": "ios",
       "anthropic-client-app": CLAUDE_MOBILE_APP_ID,
@@ -93,14 +97,22 @@ const androidProfile: TransportProfile = {
   authMode: "oauth",
   description:
     "Claude for Android (anthropic-client-platform: android) with the account's OAuth bearer",
-  headers: ({ deviceId, clientVersion }) => {
+  headers: ({ deviceId, clientVersion, clientBuild, osVersion, formFactor, timeZone }) => {
     const version = clientVersion ?? ANDROID_CLIENT_VERSION;
+    const os = osVersion ?? ANDROID_EMULATED_OS_VERSION;
+    // Derived from the Claude 1.261221.19 Android APK (docs/mobile-transport.md): OS-Version is the
+    // API level, Build is the versionCode, and only PC/ARC adds `large-device`; dynamic headers are
+    // documented but omitted.
+    const largeDevice = formFactor === "computer" ? "large-device " : "";
     return {
       "anthropic-client-platform": "android",
       "anthropic-client-app": CLAUDE_MOBILE_APP_ID,
       "anthropic-client-version": version,
+      "anthropic-client-build": clientBuild ?? ANDROID_CLIENT_BUILD,
+      "anthropic-client-os-version": os,
       "anthropic-device-id": deviceId,
-      "user-agent": `Claude/${version} (Linux; Android 15; Pixel 9) okhttp/5.0.0`,
+      "anthropic-client-timezone": timeZone ?? defaultTimeZone(),
+      "user-agent": `Claude ${CLAUDE_MOBILE_APP_ID}/${version} (Android ${os}) ${largeDevice}Claude/${version}`,
       "accept-language": "en-US",
     };
   },
