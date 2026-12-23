@@ -70,6 +70,13 @@ facts (header names/values, user-agent format, auth model, endpoint paths, versi
 hashes) and the updated fixture (plus a small golden-shapes version field) were committed;
 `git diff --name-only v0.1.17..HEAD` remains text files only.
 
+## Addendum (2026-12-23, brand assets)
+
+The Kiteport icon and README hero are our own SVG drawings, and the wordmark is hand-built strokes,
+not a font. This adds the first binary files since `v0.1.17`: the PNG/ICO exports in
+`docs/assets/brand/` and `apps/web/public/`. `scripts/kiteport/export-brand-assets.mjs` renders all of
+them from the two SVGs, so they contain no third-party images.
+
 ## Follow-up (Android static analysis)
 
 Completed 2026-12-23: see the addendum above. Future app releases follow the same rule: download

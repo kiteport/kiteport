@@ -1,5 +1,7 @@
 # Kiteport
 
+![Kiteport: three kites, each at its own cloud, tied by their strings to one harbour light](docs/assets/hero.svg)
+
 **Every thread gets its own machine in the cloud.**
 
 A Claude Code Cloud environment for [T3 Code](https://github.com/pingdotgg/t3code) — every thread
@@ -17,10 +19,6 @@ gets its own cloud VM. `npx kiteport up`.
 > this way may carry a small risk to your account (rate limits, temporary blocks, or in theory a
 > ban); it is meant for advanced users, ideally with a spare account. Use at your own risk; the
 > authors accept no responsibility for limited or banned accounts or lost data.
-
-![Kiteport in the T3 Code app](docs/assets/hero.svg)
-
-_Illustrative banner: the Kiteport environment in T3 Code, Claude Code ready, threads running in Claude Code cloud VMs. (Placeholder until a real app screenshot is captured.)_
 
 ## Quickstart
 
