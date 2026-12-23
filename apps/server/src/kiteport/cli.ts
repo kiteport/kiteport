@@ -482,6 +482,9 @@ export const kiteportUpCommand = Command.make("up", {
   Command.withDescription(
     "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the background service, and print the pairing link, app link and QR code.",
   ),
+  Command.withShortDescription(
+    "Set up Kiteport: Claude login, cloud environment, background service, pairing.",
+  ),
   Command.withExamples([
     { command: "npx kiteport up", description: "Interactive first-time setup." },
     { command: "npx kiteport up --yes --lan", description: "Take defaults, allow LAN pairing." },
