@@ -2,8 +2,8 @@
   <title>Kiteport</title>
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0c2740"/>
-      <stop offset="1" stop-color="#1a6189"/>
+      <stop offset="0" stop-color="#15415f"/>
+      <stop offset="1" stop-color="#1f749f"/>
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="232" fill="url(#sky)"/>

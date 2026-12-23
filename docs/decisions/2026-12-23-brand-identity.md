@@ -15,10 +15,11 @@ string is a thread, the amber light is the port, and each cloud is a machine.
   from those two SVGs. Never edit the exports.
 - **T3 Code project icon:** `t3.json` `iconPath` points at the icon. A root `favicon.svg` would add
   nothing, because `ProjectFaviconResolver` reads `iconPath` first.
-- **Web client:** the favicon, PWA icons and splash use the Kiteport icon. The server build used to copy
-  T3 Code's blueprint icons over `apps/web/public`; it now bundles the files from there.
+- **Web client:** the favicon, PWA icons and splash use the Kiteport icon from `apps/web/public`. The
+  server build used to replace them in `dist/client` with T3 Code's blueprint icons; it no longer does.
 - **Left alone:** `T3AppIcon.tsx` shows the T3 Code GitHub App during GitHub sign-in, so it has to match
-  what GitHub shows. The desktop and mobile app icons are not part of anything Kiteport ships.
+  what GitHub shows. The desktop, mobile and hosted-web builds still use T3 Code's icons, but Kiteport
+  does not ship them.
 
 **Council** (scores out of 10, on rough drafts)
 
@@ -34,7 +35,8 @@ string is a thread, the amber light is the port, and each cloud is a machine.
 The icon vote was split. A won because it is the only one that reads as a kite first, and it is a single
 piece of the hero. DeepSeek's objections to the draft (a smudge at 16px, a thin string, empty corners, a
 tile that vanishes on dark backgrounds) were fixed with a thicker string swept under the kite, a larger
-light, stronger sail contrast and a lighter tile.
+light, stronger sail contrast and a lighter tile. DeepSeek scored the finished change 8/10 and its valid
+findings were fixed; Astra could not review it because Codex was down.
 
 **Rejected**
 
