@@ -46,6 +46,8 @@
     "apps/server/src/serviceLauncher.ts",
     "apps/server/src/serviceLauncher.test.ts",
     "apps/server/src/usage/UsageService.test.ts",
+    "apps/server/src/cli/app.test.ts",
+    "apps/server/src/provider/ProviderRegistry.test.ts",
     "apps/server/src/ws.ts",
     "apps/server/vite.config.ts",
     "knip.jsonc",
