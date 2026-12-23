@@ -38,20 +38,20 @@ as touched fails the check.
 
 ## Owned files (ours; rebase keeps ours)
 
-| Path                               | Purpose                                                                                                                                            |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md`                        | Kiteport product README                                                                                                                            |
-| `AGENTS.md`, `CLAUDE.md`           | Kiteport agent rules (`CLAUDE.md` is `@AGENTS.md`); replaces upstream AGENTS.md                                                                    |
-| `LICENSE`                          | GPL-3.0 (Kiteport)                                                                                                                                 |
-| `LICENSE-t3code`                   | Upstream T3 Code MIT notice                                                                                                                        |
-| `SECURITY.md`                      | Kiteport security policy (`security@kiteport.dev`)                                                                                                 |
-| `docs/**`                          | Kiteport docs, decisions, research, fixtures; inherited `docs/user/*`, `docs/operations/*`, `docs/internals/*` still describe stock `t3`/port 3773 |
-| `packages/claude-cloud/**`         | Claude Cloud protocol client, gateway, transport profiles, store                                                                                   |
-| `apps/server/src/kiteport/**`      | Driver, query runner, runtime, browser login, CLI commands                                                                                         |
-| `scripts/kiteport/**`              | CI helpers: upstream diff check, compat probe, agent prompt, policy                                                                                |
-| `scripts/kiteport-launcher/**`     | npm launcher source and staging script                                                                                                             |
-| `.github/workflows/kiteport-*.yml` | CI, release, compatibility sentinel workflows                                                                                                      |
-| `.gitignore`                       | adds `tmp/`                                                                                                                                        |
+| Path                           | Purpose                                                                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`                    | Kiteport product README                                                                                                                            |
+| `AGENTS.md`, `CLAUDE.md`       | Kiteport agent rules (`CLAUDE.md` is `@AGENTS.md`); replaces upstream AGENTS.md                                                                    |
+| `LICENSE`                      | GPL-3.0 (Kiteport)                                                                                                                                 |
+| `LICENSE-t3code`               | Upstream T3 Code MIT notice                                                                                                                        |
+| `SECURITY.md`                  | Kiteport security policy (`security@kiteport.dev`)                                                                                                 |
+| `docs/**`                      | Kiteport docs, decisions, research, fixtures; inherited `docs/user/*`, `docs/operations/*`, `docs/internals/*` still describe stock `t3`/port 3773 |
+| `packages/claude-cloud/**`     | Claude Cloud protocol client, gateway, transport profiles, store                                                                                   |
+| `apps/server/src/kiteport/**`  | Driver, query runner, runtime, browser login, CLI commands                                                                                         |
+| `scripts/kiteport/**`          | CI helpers: upstream diff check, compat probe, agent prompt, policy                                                                                |
+| `scripts/kiteport-launcher/**` | npm launcher source and staging script                                                                                                             |
+| `.github/workflows/**`         | Kiteport CI/release/compat workflows plus inherited upstream workflows neutralised to manual `workflow_dispatch` only                              |
+| `.gitignore`                   | adds `tmp/`                                                                                                                                        |
 
 ## Touched upstream files (allowed; keep each patch minimal)
 
@@ -103,3 +103,7 @@ as touched fails the check.
 4. `vp i && vp check && vp run check:changed <new-tag>`, run `kiteport probe` and a real T3 thread
    smoke test (see `docs/t3-compatibility.md`).
 5. Tag the release only after the real-client test passes.
+6. `.github/workflows/**` is owned, so rebases keep our workflow files. New upstream workflows land
+   active unless reduced to `workflow_dispatch` only (upstream jobs target Blacksmith runners, `t3`
+   package filters and upstream secrets). Only Kiteport's `kiteport-*.yml` workflows run on push/PR
+   by default; port an upstream workflow deliberately before giving it automatic triggers.

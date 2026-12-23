@@ -52,16 +52,22 @@ scripts.
   usage, results) is reused unchanged. Worker `control_request`s (`can_use_tool`, including
   `AskUserQuestion`) are answered through `options.canUseTool` → `control_response`; `interrupt`,
   `set_model`, `set_permission_mode`, `apply_flag_settings`, `stop_task` map to cloud control requests.
+  MCP status/reconnect/read-resource/permission-rule controls (and best-effort `mcp_call`) use the
+  same request/response control channel; subagent launch/model lookups read the stored cloud event
+  log instead of local transcripts. Cloud limitations (`supportsDynamicToolCallbacks: false`, no
+  rollback/fork-from-turn, checkpoint rollback off) stay declared on the loaded adapter and session.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog and an
   honest message when not logged in. Capabilities: steering, interrupt, resume and queued messages
   on; conversation rollback/fork limited.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
-  claude.ai/code (used by `kiteport login`/`up`).
+  claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
+  saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.
 - **`CloudSessionImport.ts`**: imports an existing Claude Code cloud session (by id or from
   `GET /v1/code/sessions`) as a T3 thread with its user/assistant/thinking/tool transcript. The
-  cloud id is linked in SQLite, history is ingested so reopening does not refetch it, and re-import
-  returns the existing thread. Exposed through the `t3_cloud_session_import` MCP tool.
+  cloud id is linked in SQLite, history is ingested so reopening does not refetch it, the resume
+  transcript marker is written, and re-import returns the existing thread. Exposed through the
+  `t3_cloud_session_import` MCP tool.
 - **`cli.ts`**: `kiteport up | login | logout | status | doctor | import | probe | cleanup`; other
   commands (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI
   commands with Kiteport defaults and branding.
@@ -83,7 +89,11 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 4. The poller fetches ascending event pages after its cursor, appends them to the SQLite log and
    emits SDK-message payloads into the adapter stream. Cadence adapts to state: running ~2 s,
    requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile; `balanced`/`fast`
-   tighten these).
+   tighten these). It also writes a minimal marker transcript per linked native session under
+   `<home>/cloud/claude-config/projects/kiteport-cloud/` and points the cloud adapter's
+   `CLAUDE_CONFIG_DIR` there: upstream's `ClaudeAdapter.resumeThread` preflight rejects a native
+   session with no local transcript, which would otherwise open a fresh cloud session with a context
+   handoff on every follow-up or post-restart turn.
 5. A worker `control_request` is handed to `ClaudeAdapter`'s `canUseTool`; the UI shows a T3
    approval or question card, and the answer is posted back as a `control_response`.
 6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.

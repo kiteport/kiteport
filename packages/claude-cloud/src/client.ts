@@ -15,7 +15,11 @@ import {
   readClaudeCliAccount,
   readCliOAuthCredentials,
   readOAuthSession,
+  refreshBrowserOAuthRecord,
+  writeBrowserOAuthRecord,
   isCredentialExpired,
+  type BrowserOAuthRecord,
+  type OAuthSessionOptions,
 } from "./oauth.ts";
 import { parseSse, type SseFrame } from "./sse.ts";
 import { CloudStore, type IngestResult, type StoredSession } from "./store.ts";
@@ -102,6 +106,8 @@ export interface ClaudeCloudClientOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly baseUrl?: string;
   readonly tokenProvider?: () => Promise<GatewayAuth | undefined> | GatewayAuth | undefined;
+  /** Overrides for reading Claude credentials (tests, custom homes). */
+  readonly oauthOptions?: Omit<OAuthSessionOptions, "homeDir">;
   readonly maxConcurrent?: number;
   readonly minSpacingMs?: number;
   readonly maxRetries?: number;
@@ -341,7 +347,7 @@ export interface CloudAccountStatus {
   readonly expired: boolean;
   readonly transport: string;
   readonly transportDescription: string;
-  readonly source: "keychain" | "file" | "env" | "none";
+  readonly source: "keychain" | "file" | "env" | "browser" | "none";
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly organizationUuid: string | undefined;
@@ -391,22 +397,27 @@ export class ClaudeCloudClient {
   readonly homeDir: string;
   private readonly tokenProvider: ClaudeCloudClientOptions["tokenProvider"];
   private readonly now: () => number;
+  private readonly oauthOptions: Omit<OAuthSessionOptions, "homeDir">;
+  private readonly fetchImpl: typeof fetch;
+  private refreshInFlight: Promise<BrowserOAuthRecord> | undefined;
 
   constructor(options: ClaudeCloudClientOptions = {}) {
     this.homeDir = options.homeDir ?? defaultKiteportHome();
+    this.now = options.now ?? Date.now;
+    this.oauthOptions = options.oauthOptions ?? {};
+    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     const deviceId = options.deviceId ?? readOrCreateDeviceId(this.homeDir);
-    const session = readOAuthSession();
+    const session = readOAuthSession(this.now(), this.sessionOptions());
     this.profile = resolveTransportProfile(options.transport, {
       hasOAuth: session.credentials !== undefined,
     });
     this.tokenProvider = options.tokenProvider;
-    this.now = options.now ?? Date.now;
     this.pollProfile = POLL_PROFILES[parsePollProfile(options.pollProfile)];
     this.gateway = new ClaudeCloudGateway({
       profile: this.profile,
       deviceId,
       auth: () => this.resolveAuth(),
-      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+      fetch: this.fetchImpl,
       ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
@@ -426,17 +437,82 @@ export class ClaudeCloudClient {
     this.store?.close();
   }
 
+  private sessionOptions(): OAuthSessionOptions {
+    return { ...this.oauthOptions, homeDir: this.homeDir };
+  }
+
+  private async refreshBrowserOAuth(
+    credentials: BrowserOAuthRecord["credentials"],
+    account: BrowserOAuthRecord["account"],
+  ): Promise<BrowserOAuthRecord> {
+    if (this.refreshInFlight !== undefined) return this.refreshInFlight;
+    const record: BrowserOAuthRecord = { credentials, account };
+    const run = (async () => {
+      try {
+        const refreshed = await refreshBrowserOAuthRecord(record, {
+          fetch: this.fetchImpl,
+          now: this.now,
+        });
+        try {
+          writeBrowserOAuthRecord(this.homeDir, refreshed);
+        } catch {
+          throw new ClaudeCloudError(
+            "auth",
+            "Could not save the refreshed Claude login. Run `kiteport login` again.",
+          );
+        }
+        return refreshed;
+      } catch (cause) {
+        if (
+          cause instanceof ClaudeCloudError &&
+          cause.kind === "auth" &&
+          cause.status === undefined
+        ) {
+          throw cause;
+        }
+        throw new ClaudeCloudError(
+          "auth",
+          "The Claude login has expired. Run `kiteport login` (or refresh the Claude Code CLI login) and try again.",
+          { cause },
+        );
+      } finally {
+        this.refreshInFlight = undefined;
+      }
+    })();
+    this.refreshInFlight = run;
+    return run;
+  }
+
   private async resolveAuth(): Promise<GatewayAuth | undefined> {
     if (this.tokenProvider !== undefined) return this.tokenProvider();
-    const live = readOAuthSession(this.now());
+    const now = this.now();
+    const live = readOAuthSession(now, this.sessionOptions());
     const credentials = live.credentials;
     if (credentials === undefined) {
       throw new ClaudeCloudError(
         "auth",
-        "No Claude login found. Run `kiteport login` (or log in with the Claude Code CLI) and try again.",
+        "No Claude login found. Run `kiteport login` (browser sign-in) or log in with the Claude Code CLI, then try again.",
       );
     }
-    if (isCredentialExpired(credentials, this.now())) {
+    if (isCredentialExpired(credentials, now)) {
+      if (
+        credentials.source === "browser" &&
+        credentials.refreshToken !== undefined &&
+        credentials.refreshToken.length > 0
+      ) {
+        const refreshed = await this.refreshBrowserOAuth(
+          credentials as BrowserOAuthRecord["credentials"],
+          live.account,
+        );
+        const organizationUuid =
+          refreshed.credentials.organizationUuid ??
+          refreshed.account.organizationUuid ??
+          live.organizationUuid;
+        return {
+          token: refreshed.credentials.accessToken,
+          ...(organizationUuid !== undefined ? { organizationUuid } : {}),
+        };
+      }
       throw new ClaudeCloudError(
         "auth",
         "The Claude login has expired. Run `kiteport login` (or refresh the Claude Code CLI login) and try again.",
@@ -450,7 +526,7 @@ export class ClaudeCloudClient {
 
   /** Login/account status without making any network request. */
   accountStatus(): CloudAccountStatus {
-    const live = readOAuthSession(this.now());
+    const live = readOAuthSession(this.now(), this.sessionOptions());
     const credentials = live.credentials;
     const plan = planLabel(credentials?.subscriptionType ?? live.account.subscriptionType);
     return {

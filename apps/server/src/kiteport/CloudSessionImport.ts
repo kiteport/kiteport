@@ -31,6 +31,7 @@ import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { ensureCloudTranscript } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 
 const IMPORT_EVENT_PREFIX = "cloud-session-import:v1";
@@ -260,6 +261,11 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       }
     }
 
+    const linkSession = (threadId: ThreadId, nativeSessionId: string) => {
+      runtime.store.linkSession(nativeSessionId, cloudSessionId, threadId);
+      ensureCloudTranscript(runtime.config.homeDir, nativeSessionId);
+    };
+
     const writeHistory = Effect.fn("kiteport.CloudSessionImport.writeHistory")(function* (
       threadId: ThreadId,
       transcript: ReadonlyArray<CloudTranscriptEntry>,
@@ -273,7 +279,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       const written = yield* imports
         .writeImportedHistory({ threadId, events: historyEvents })
         .pipe(Effect.mapError((cause) => failure("orchestration_error", messageFor(cause))));
-      runtime.store.linkSession(nativeSessionId, cloudSessionId, threadId);
+      linkSession(threadId, nativeSessionId);
       return written ? transcript.length : 0;
     });
 
@@ -284,10 +290,9 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
         )?.nativeThreadRef?.nativeId ?? undefined;
       const hasHistory = existing.thread.historyOrigin === "v1_import" || existing.runs.length > 0;
       if (hasHistory) {
-        runtime.store.linkSession(
-          nativeThreadId ?? stored?.nativeSessionId ?? (yield* random.uuidV4()),
-          cloudSessionId,
+        linkSession(
           existingThreadId,
+          nativeThreadId ?? stored?.nativeSessionId ?? (yield* random.uuidV4()),
         );
         return {
           threadId: existingThreadId,
