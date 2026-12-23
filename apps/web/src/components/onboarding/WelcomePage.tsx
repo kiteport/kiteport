@@ -50,6 +50,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
+import { KiteportUnofficialNote } from "../../kiteport/KiteportUnofficialNote";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
@@ -452,23 +453,26 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   const telemetryOff =
     managedTelemetryOffMessage(useManagedPolicy(environmentId), messages) ?? lockedOff;
   return (
-    <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
+    <div className="mt-auto space-y-1 pt-12 text-2xs leading-relaxed text-muted-foreground/70">
+      <KiteportUnofficialNote className="text-muted-foreground/70" />
       {telemetryOff === undefined ? (
-        <T>
-          T3 Code collects pseudonymous product usage data to improve the app. To change the level
-          or turn it off, open Settings. For details, see the{" "}
-          <a
-            className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-            href={PRIVACY_POLICY_URL}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            privacy policy
-          </a>
-          .
-        </T>
+        <p>
+          <T>
+            T3 Code collects pseudonymous product usage data to improve the app. To change the level
+            or turn it off, open Settings. For details, see the{" "}
+            <a
+              className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
+              href={PRIVACY_POLICY_URL}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              privacy policy
+            </a>
+            .
+          </T>
+        </p>
       ) : (
-        <>
+        <p>
           {telemetryOff}{" "}
           <T>
             See the{" "}
@@ -482,9 +486,9 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
             </a>
             .
           </T>
-        </>
+        </p>
       )}
-    </p>
+    </div>
   );
 }
 

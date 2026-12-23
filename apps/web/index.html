@@ -499,6 +499,21 @@
         line-height: 1.4;
       }
 
+      #boot-shell-note {
+        position: absolute;
+        right: 16px;
+        bottom: 16px;
+        left: 16px;
+        margin: 0;
+        font: 11px/1.4 system-ui;
+        text-align: center;
+        opacity: 0.6;
+      }
+
+      #boot-shell:has(> #boot-error) #boot-shell-note {
+        display: none;
+      }
+
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
       #boot-shell:has(> #boot-error) {
         height: 100%;
@@ -735,13 +750,13 @@
       if (desktopDisplayName) document.title = desktopDisplayName;
     </script>
     <!-- vite.config.ts stamps the web build's channel into this title. -->
-    <title>T3 Code</title>
+    <title>Kiteport (Unofficial)</title>
   </head>
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="T3 Code splash screen">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />
+        <div id="boot-shell-card" aria-label="Kiteport splash screen">
+          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="Kiteport" />
           <div id="boot-shell-progress" hidden>
             <p id="boot-shell-progress-title">Finishing update</p>
             <div id="boot-shell-progress-track" aria-hidden="true">
@@ -753,10 +768,13 @@
               ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
             </p>
             <p id="boot-shell-progress-hint" hidden>
-              This step can take a while with a lot of chat history. T3 Code opens when it's done.
+              This step can take a while with a lot of chat history. Kiteport opens when it's done.
             </p>
           </div>
         </div>
+        <p id="boot-shell-note">
+          Kiteport is unofficial, not affiliated with T3 Tools, Inc. or Anthropic.
+        </p>
       </div>
     </div>
     <script>
