@@ -36,8 +36,8 @@ scripts.
   across a gap-free prefix; gaps trigger reconciliation.
 - **Client** (`client.ts`): environments, sessions (create via `POST /v1/sessions?beta=true`),
   events (ascending cursor), user messages, control requests/responses, interrupt, archive/rename,
-  presence, watch and per-session event SSE feeds, poll profiles (`polite` default) and account
-  status.
+  presence, watch and per-session event SSE feeds (typed `client_event` consumption with
+  `Last-Event-ID` reconnect), poll profiles (`polite` default) and account status.
 
 ### `apps/server/src/kiteport/` (server integration)
 
@@ -47,7 +47,8 @@ scripts.
 - **`CloudQueryRunner.ts`**: implements the `ClaudeAgentSdkQueryRunner` interface of upstream's
   `ClaudeAdapter` with a cloud session instead of a local `claude` child process. On `open` it
   resolves/creates the cloud session (persisted link), pushes the thread's GitHub branch when
-  needed, and starts an adaptive event poller. Cloud `stream-json` payloads are already SDK
+  needed, and prefers the per-session `/events/stream` SSE with an adaptive polling fallback.
+  Cloud `stream-json` payloads are already SDK
   messages, so the upstream 18k-line `ClaudeAdapter` mapping (messages, thinking, tools, subagents,
   usage, results) is reused unchanged. Worker `control_request`s (`can_use_tool`, including
   `AskUserQuestion`) are answered through `options.canUseTool` → `control_response`; `interrupt`,
@@ -86,10 +87,13 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
    with `POST /v1/sessions` for the selected cloud environment and model, with the checkout's GitHub
    branch as source when available (the branch is pushed first when it exists only locally).
 3. `offer()` posts the user message as a stream-json `user` event (`POST /v1/code/sessions/{id}/events`).
-4. The poller fetches ascending event pages after its cursor, appends them to the SQLite log and
-   emits SDK-message payloads into the adapter stream. Cadence adapts to state: running ~2 s,
-   requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile; `balanced`/`fast`
-   tighten these). It also writes a minimal marker transcript per linked native session under
+4. The runner opens `/events/stream` from the SQLite cursor, appends live `client_event` envelopes
+   to the log (reconciling gaps from the start when needed) and emits SDK-message payloads into the
+   adapter stream. If the stream is rejected or closes, it falls back to ascending event polling
+   after its cursor and retries the stream with backoff. Poll cadence adapts to state: running
+   ~2 s, requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile;
+   `balanced`/`fast` tighten these). It also writes a minimal marker transcript per linked native
+   session under
    `<home>/cloud/claude-config/projects/kiteport-cloud/` and points the cloud adapter's
    `CLAUDE_CONFIG_DIR` there: upstream's `ClaudeAdapter.resumeThread` preflight rejects a native
    session with no local transcript, which would otherwise open a fresh cloud session with a context
@@ -97,8 +101,8 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 5. A worker `control_request` is handed to `ClaudeAdapter`'s `canUseTool`; the UI shows a T3
    approval or question card, and the answer is posted back as a `control_response`.
 6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
-7. On session close the poller stops; the cloud session remains on Anthropic's side and is reattached
-   by native id on the next turn or after a server restart.
+7. On session close the stream/poller stops; the cloud session remains on Anthropic's side and is
+   reattached by native id on the next turn or after a server restart.
 
 ## Coexistence and data
 

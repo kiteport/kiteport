@@ -34,6 +34,42 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function sse(body: string, signal?: AbortSignal | null): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(body));
+      controller.close();
+    },
+  });
+  if (signal !== undefined && signal !== null) {
+    signal.addEventListener(
+      "abort",
+      () => {
+        try {
+          stream.cancel();
+        } catch {
+          // already closed
+        }
+      },
+      { once: true },
+    );
+  }
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+const clientEventFrame = (seq: number, payload: Record<string, unknown>, id?: string) =>
+  `${id === undefined ? "" : `id: ${id}\n`}event: client_event\ndata: ${JSON.stringify({
+    sequence_num: String(seq),
+    event_id: `e${seq}`,
+    event_type: String(payload.type ?? "unknown"),
+    source: "worker",
+    payload,
+  })}\n\n`;
+
 function makeClient(
   handler: (request: Recorded) => Response | Promise<Response>,
   options: { readonly store?: CloudStore; readonly now?: () => number } = {},
@@ -303,6 +339,81 @@ describe("ClaudeCloudClient", () => {
       "3",
     ]);
     store.close();
+  });
+
+  it("consumes SSE session events and reconnects with Last-Event-ID without duplicates", async () => {
+    const first = [
+      ":keepalive\n\n",
+      'event: session_update\ndata: {"id":"cse_stream"}\n\n',
+      clientEventFrame(1, { type: "assistant", message: { role: "assistant", content: [] } }, "1"),
+      // Wrapped envelope shape is accepted too.
+      `id: 2\nevent: client_event\ndata: ${JSON.stringify({
+        client_event: {
+          sequence_num: "2",
+          event_id: "e2",
+          event_type: "result",
+          source: "worker",
+          payload: { type: "result", subtype: "success" },
+        },
+      })}\n\n`,
+    ].join("");
+    const second = [
+      clientEventFrame(2, { type: "result", subtype: "success" }),
+      'event: ephemeral_event\ndata: {"sequence_num":"99","payload":{"type":"assistant"}}\n\n',
+      clientEventFrame(3, { type: "assistant", message: { role: "assistant", content: [] } }),
+    ].join("");
+    let streamCalls = 0;
+    const { client, requests } = makeClient(() => {
+      streamCalls += 1;
+      if (streamCalls === 1) return sse(first);
+      if (streamCalls === 2) return sse(second);
+      return json({}, 404);
+    });
+
+    const events = [];
+    for await (const event of client.streamSessionEventEnvelopes("cse_stream", {
+      fromSequenceNum: 0,
+      maxReconnects: 1,
+    })) {
+      events.push(event);
+    }
+    expect(events.map((event) => event.sequenceNum)).toEqual(["1", "2", "3"]);
+    expect(events.map((event) => event.payload.type)).toEqual(["assistant", "result", "assistant"]);
+    expect(requests.length).toBe(2);
+    const firstUrl = new URL(requests[0]!.url);
+    expect(firstUrl.pathname).toBe("/v1/code/sessions/cse_stream/events/stream");
+    expect(firstUrl.searchParams.get("from_sequence_num")).toBe("0");
+    expect(requests[0]!.headers.get("last-event-id")).toBe("0");
+    const secondUrl = new URL(requests[1]!.url);
+    expect(secondUrl.searchParams.get("from_sequence_num")).toBe("2");
+    expect(requests[1]!.headers.get("last-event-id")).toBe("2");
+  });
+
+  it("ends a single-connection stream on close and throws rejections for polling fallback", async () => {
+    const { client, requests } = makeClient(() =>
+      sse(clientEventFrame(1, { type: "assistant", message: { role: "assistant", content: [] } })),
+    );
+    const events = [];
+    for await (const event of client.streamSessionEventEnvelopes("cse_stream", {
+      fromSequenceNum: 0,
+      maxReconnects: 0,
+    })) {
+      events.push(event);
+    }
+    expect(events.map((event) => event.sequenceNum)).toEqual(["1"]);
+    expect(requests.length).toBe(1);
+
+    const rejecting = makeClient(() => json({ error: { message: "no stream" } }, 404));
+    await expect(
+      (async () => {
+        for await (const _event of rejecting.client.streamSessionEventEnvelopes("cse_stream", {
+          fromSequenceNum: 0,
+          maxReconnects: 0,
+        })) {
+          // no events
+        }
+      })(),
+    ).rejects.toMatchObject({ status: 404, kind: "not_found" });
   });
 
   it("exposes poll profiles and budgets", () => {
