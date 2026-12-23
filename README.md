@@ -80,7 +80,7 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 | `kiteport up`                                                  | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
 | `kiteport pair`                                                | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR. `--json` for scripts.                                                                                                                    |
 | `kiteport serve`                                               | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`.                                                                                                                              |
-| `kiteport login` / `kiteport logout`                           | Open the browser profile for claude.ai login / clear the stored login.                                                                                                                                                                           |
+| `kiteport login` / `kiteport logout`                           | Browser login + Claude API authorization / clear the browser login, OAuth grant and environment pick.                                                                                                                                            |
 | `kiteport status`                                              | Login/account, selected cloud environment, transport profile, port/service/version, request stats. `--json`, `--api-stats`.                                                                                                                      |
 | `kiteport doctor`                                              | Checks login, API reachability, stored cloud environment, service, server, real T3 on 3773, state DB, and prints the disclaimer.                                                                                                                 |
 | `kiteport service install\|status\|restart\|uninstall\|update` | Manage the background service (`dev.kiteport.server` on macOS, `kiteport.service` on Linux, `Kiteport` task on Windows).                                                                                                                         |
@@ -154,8 +154,11 @@ resolves `$SUDO_USER`'s `~/.t3` (#19). Both servers appear in the T3 Code app as
 | `KITEPORT_LOG_LEVEL`           | `info`                     | Server log level                                            |
 
 - **Browser profile:** `~/.kiteport/browser` (persistent; holds the claude.ai login and Cloudflare
-  clearance). Never committed, never logged. The Claude API transport currently authenticates with
-  the Claude Code CLI login (keychain on macOS / `~/.claude/.credentials.json`), reused automatically.
+  clearance). Never committed, never logged. `kiteport login` completes Claude Code's OAuth
+  authorization in that browser session and stores the browser-derived token grant at
+  `~/.kiteport/oauth.json` (0600, refreshed on use). Precedence: `KITEPORT_CLAUDE_ACCESS_TOKEN` env
+  override, then a valid Claude Code CLI login (keychain on macOS /
+  `~/.claude/.credentials.json`), then the browser-derived grant.
 - **Cloud environment picker:** `kiteport up` lists your Claude cloud environments; change later
   with `kiteport up --environment <env_id>` or `KITEPORT_ENVIRONMENT_ID`.
 - **Poll budget profiles:** see [docs/api-etiquette.md](docs/api-etiquette.md). Default is
@@ -169,9 +172,10 @@ resolves `$SUDO_USER`'s `~/.t3` (#19). Both servers appear in the T3 Code app as
 ## Troubleshooting / FAQ
 
 **Not logged in / login expired.** Run `kiteport login`; a browser window opens on
-<https://claude.ai/code>. Kiteport also reuses an existing Claude Code CLI login. If threads fail
-with 401, run `claude` once (or `claude auth login`). `kiteport status` and `kiteport doctor` show
-login state and expiry.
+<https://claude.ai/code>, then Kiteport authorizes Claude API access in the same browser session
+(approve the consent screen if prompted). Kiteport also reuses an existing Claude Code CLI login
+(`claude` / `claude auth login`) when present. `kiteport status` and `kiteport doctor` show login
+state, source and expiry.
 
 **A Cloudflare challenge appears.** Complete it in the window; the persistent profile keeps the
 clearance cookie. If it loops, delete `~/.kiteport/browser` and run `kiteport login` again.
@@ -191,8 +195,9 @@ cloud branch is planned, not wired yet.
 
 **Update stuck.** Run `kiteport update` from a terminal, then `kiteport service restart`.
 
-**Reset.** `kiteport logout` clears the login; delete `~/.kiteport/browser` to reset the browser
-profile; delete `~/.kiteport` to start completely fresh.
+**Reset.** `kiteport logout` clears the browser login, browser-derived OAuth grant and environment
+pick; delete `~/.kiteport/browser` to reset the browser profile; delete `~/.kiteport` to start
+completely fresh.
 
 **Logs.** `~/.kiteport/userdata/logs/` (`server.log`, `boot-service.log`). Request stats:
 `kiteport status --api-stats`.

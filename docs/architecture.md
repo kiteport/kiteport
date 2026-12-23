@@ -61,7 +61,8 @@ scripts.
   honest message when not logged in. Capabilities: steering, interrupt, resume and queued messages
   on; conversation rollback/fork limited.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
-  claude.ai/code (used by `kiteport login`/`up`).
+  claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
+  saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.
 - **`cli.ts`**: `kiteport up | login | logout | status | doctor | probe | cleanup`; other commands
   (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI commands with
   Kiteport defaults and branding.

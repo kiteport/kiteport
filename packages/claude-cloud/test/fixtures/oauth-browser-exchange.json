@@ -1,0 +1,64 @@
+{
+  "note": "Redacted shapes of the Claude OAuth authorization-code exchange and profile lookups observed from Claude Code's OAuth client (no real tokens or account identifiers).",
+  "token": {
+    "token_type": "Bearer",
+    "access_token": "sk-ant-oat01-example-access-token",
+    "refresh_token": "sk-ant-ort01-example-refresh-token",
+    "expires_in": 28800,
+    "refresh_token_expires_in": 2592000,
+    "scope": "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+    "account": {
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "email_address": "user@example.com"
+    },
+    "organization": {
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "name": "Example Organization"
+    }
+  },
+  "profile": {
+    "account": {
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "full_name": "Example User",
+      "display_name": "Example",
+      "email": "user@example.com",
+      "has_claude_max": true,
+      "has_claude_pro": false
+    },
+    "organization": {
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "name": "Example Organization",
+      "organization_type": "claude_max",
+      "billing_type": "stripe_subscription",
+      "rate_limit_tier": "default_claude_max_5x",
+      "subscription_status": "active"
+    },
+    "application": {
+      "uuid": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+      "name": "Claude Code",
+      "slug": "claude-code"
+    },
+    "scopes": [
+      "user:file_upload",
+      "user:inference",
+      "user:mcp_servers",
+      "user:profile",
+      "user:sessions:claude_code"
+    ]
+  },
+  "refreshedToken": {
+    "token_type": "Bearer",
+    "access_token": "sk-ant-oat01-example-refreshed-token",
+    "refresh_token": "sk-ant-ort01-example-rotated-refresh-token",
+    "expires_in": 28800,
+    "scope": "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+    "account": {
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "email_address": "user@example.com"
+    },
+    "organization": {
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "name": "Example Organization"
+    }
+  }
+}

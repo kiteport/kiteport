@@ -7,12 +7,12 @@ on Anthropic's side.
 
 ## Reverse-engineering status (2026-12-22)
 
-| Client                            | Binary RE done?                                                                                                                                      | Live API verified?                                                                                                                | What exists today                                                                                                                                      |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261218.19` (App Store latest) unpacked and statically analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) | **Yes** — full cloud-session loop with the derived iOS headers + CLI OAuth bearer; session `origin` = `ios`                       | `ios` profile sends the decoded app identity headers (platform, app, version, build, OS version, form factor, device id, IANA timezone)                |
-| **Android**                       | **No** — no APK downloaded/analyzed                                                                                                                  | **No**                                                                                                                            | Profile implemented from the same app conventions (`android` platform, same app id/version/device id, okhttp UA); `verifiedLive: false` in the fixture |
-| **Web** (claude.ai/code)          | **No** — no HAR capture of the frontend                                                                                                              | Partly: `api.anthropic.com` endpoints with `web_claude_ai` headers work; website endpoints are Cloudflare-protected (403 to curl) | `web` transport profile (platform header + Chrome UA) as a fallback; browser persistent profile is used for the login window today                     |
-| **Claude Code CLI** (`cli-oauth`) | Not needed — OAuth login read from the keychain / credentials file                                                                                   | **Yes** — original black-box probe path                                                                                           | `cli-oauth` profile + the OAuth bearer used by every transport profile today                                                                           |
+| Client                            | Binary RE done?                                                                                                                                      | Live API verified?                                                                                                                | What exists today                                                                                                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261218.19` (App Store latest) unpacked and statically analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) | **Yes** — full cloud-session loop with the derived iOS headers + CLI OAuth bearer; session `origin` = `ios`                       | `ios` profile sends the decoded app identity headers (platform, app, version, build, OS version, form factor, device id, IANA timezone)                                              |
+| **Android**                       | **No** — no APK downloaded/analyzed                                                                                                                  | **No**                                                                                                                            | Profile implemented from the same app conventions (`android` platform, same app id/version/device id, okhttp UA); `verifiedLive: false` in the fixture                               |
+| **Web** (claude.ai/code)          | **No** — no HAR capture of the frontend                                                                                                              | Partly: `api.anthropic.com` endpoints with `web_claude_ai` headers work; website endpoints are Cloudflare-protected (403 to curl) | `web` transport profile (platform header + Chrome UA) as a fallback; the persistent browser profile's claude.ai login is exchanged for a Claude Code OAuth grant by `kiteport login` |
+| **Claude Code CLI** (`cli-oauth`) | Not needed — OAuth login read from the keychain / credentials file                                                                                   | **Yes** — original black-box probe path                                                                                           | `cli-oauth` profile + the OAuth bearer used by every transport profile today                                                                                                         |
 
 ## iOS app analysis (Claude `1.261218.19`, build `50433805564`)
 
@@ -59,10 +59,12 @@ does not guess them): `Anthropic-Client-Capabilities`, `Anthropic-Client-Content
   `oauth/device`, plus `X-Authorization` and `Bearer %@` header support.
 - API hosts: `https://api.anthropic.com`, `https://claude.ai/api`, staging equivalents
   (`api-staging.anthropic.com`, `claude-ai.staging.ant.dev/api`).
-- **Difference from Kiteport**: Kiteport currently authenticates with the Claude Code CLI OAuth
-  bearer rather than a `sessionKey`. The CLI bearer is verified live against
+- **Difference from Kiteport**: Kiteport authenticates with a Claude Code OAuth bearer rather than
+  a raw `sessionKey`: either the CLI's login or a grant minted in the persistent browser profile via
+  `claude.ai/oauth/authorize` + `platform.claude.com/v1/oauth/token` (`~/.kiteport/oauth.json`,
+  0600, auto-refreshed on use). The CLI bearer is verified live against
   `api.anthropic.com/v1/code/*`; the `sessionKey` / device-bound-session path is inferred from the
-  binary and not exercised by Kiteport yet. The CLI token is account-level, not an iOS-app token.
+  binary and not exercised by Kiteport. The OAuth token is account-level, not an iOS-app token.
 
 ### Cloud-session protocol surface used by the app
 
@@ -117,9 +119,9 @@ HTTP client would need the app's App Attest flow or should fall back to `web`/`c
   (12–14 across runs depending on poll timing), and the session list/origin behaves as an
   iOS-client session.
 - **Remaining caveats (honest)**:
-  - The bearer token comes from the Claude Code CLI OAuth login; the real app uses a `sessionKey`
-    cookie / app OAuth credentials. An inspector correlating token origin with client headers could
-    notice.
+  - The bearer token comes from a Claude Code OAuth grant (CLI keychain or browser-login exchange);
+    the real app uses a `sessionKey` cookie plus a device-bound session proof. An inspector
+    correlating token origin with client headers could notice.
   - Some iOS headers (`Anthropic-Client-Capabilities`, `Content-Width`, `Analytics`,
     `Request-Reason`, `anthropic-client-hour-cycle`, `X-Client-Request-Id`) are known by name but
     omitted because their value formats were not decoded.
@@ -164,6 +166,16 @@ version, device id, okhttp UA) but have not been verified live or against the AP
   headers; `cli-oauth` is the original verified CLI-platform profile.
 - **Attestation**: optional for normal sessions; fall back to `web`/`cli-oauth` if an org enforces
   trusted devices.
+
+## Auth from the browser login (2026-12-23)
+
+The iOS binary also knows `/cai/oauth/authorize`, `oauth/authorize|code|device` and the OAuth code
+flow. Kiteport uses the same Claude Code OAuth client (`9d1c250a-e61b-44d9-88ed-5944d1962f5e`) in
+the persistent Playwright profile after claude.ai login: `kiteport login` runs PKCE authorize in
+the browser session and stores the token grant at `~/.kiteport/oauth.json` (0600). Precedence is env
+override → valid CLI OAuth → valid browser-derived OAuth; see
+[`docs/decisions/0002-claude-cloud-transport-and-auth.md`](decisions/0002-claude-cloud-transport-and-auth.md).
+The app's own `sessionKey` cookie and device-bound proof still differ from this token grant.
 
 ## Clean-room hygiene rule (amended 2026-12-22)
 

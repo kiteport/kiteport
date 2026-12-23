@@ -55,6 +55,27 @@ describe("golden fixtures (shape drift detection)", () => {
     expect(session.tags).toEqual(["kiteport"]);
   });
 
+  it("oauth-browser-exchange carries the redacted token/profile fields the browser login reads", () => {
+    const exchange = readJson("oauth-browser-exchange.json");
+    expect(exchange.token).toMatchObject({
+      access_token: expect.stringMatching(/^sk-ant-oat01-/),
+      refresh_token: expect.stringMatching(/^sk-ant-ort01-/),
+      expires_in: 28_800,
+    });
+    expect(exchange.token).toMatchObject({
+      account: { uuid: expect.any(String), email_address: expect.stringContaining("@") },
+      organization: { uuid: expect.any(String), name: expect.any(String) },
+    });
+    expect(exchange.profile).toMatchObject({
+      account: { email: expect.stringContaining("@"), has_claude_max: true },
+      organization: { uuid: expect.any(String), organization_type: "claude_max" },
+    });
+    expect(exchange.refreshedToken).toMatchObject({
+      access_token: expect.any(String),
+      refresh_token: expect.any(String),
+    });
+  });
+
   it("normalizes a wrapped session detail response", () => {
     const detail = {
       response_shape: { id: "cse_abc", status: "active", worker_status: "running" },

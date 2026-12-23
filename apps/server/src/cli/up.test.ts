@@ -171,7 +171,7 @@ it.layer(
     },
     {
       label: "the local network opens",
-      prints: ["Run `t3 pair --base-dir <baseDir>`."],
+      prints: ["Run `kiteport pair --base-dir <baseDir>`."],
       installed: true,
       env: "KITEPORT_LAN=false\n",
       args: ["--lan"],
@@ -196,12 +196,12 @@ it.layer(
       installs: 1,
       restarts: 0,
       envAfter:
-        'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\nT3CODE_LAN=true\n',
+        'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\nKITEPORT_LAN=true\n',
     },
     {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
+      prints: ["Fix that, then run `kiteport up --base-dir <baseDir>` again."],
       installed: true,
       status: { current: false },
       installFails: true,
@@ -354,12 +354,12 @@ it("rewrites only the named service.env keys and keeps the user's lines", () => 
   ).toBe(["# my settings", "KITEPORT_PORT=4000", "KITEPORT_LAN=true", ""].join("\n"));
   expect(upsertServiceEnv("", { KITEPORT_LAN: "false" })).toBe("KITEPORT_LAN=false\n");
   expect(
-    upsertServiceEnv('KITEPORT_LAN="a\nb"\nCUSTOM="x\nT3CODE_LAN=y"\nT3CODE_LAN=true\n', {
+    upsertServiceEnv('KITEPORT_LAN="a\nb"\nCUSTOM="x\nKITEPORT_LAN=y"\nKITEPORT_LAN=true\n', {
       KITEPORT_LAN: "false",
     }),
-  ).toBe('KITEPORT_LAN=false\nCUSTOM="x\nT3CODE_LAN=y"\n');
+  ).toBe('KITEPORT_LAN=false\nCUSTOM="x\nKITEPORT_LAN=y"\n');
   expect(
-    upsertServiceEnv('KITEPORT_LAN=\u00a0"unused\nCUSTOM=keep\nEND="\nT3CODE_LAN=true\n', {
+    upsertServiceEnv('KITEPORT_LAN=\u00a0"unused\nCUSTOM=keep\nEND="\nKITEPORT_LAN=true\n', {
       KITEPORT_LAN: "false",
     }),
   ).toBe('KITEPORT_LAN=false\nCUSTOM=keep\nEND="\n');
