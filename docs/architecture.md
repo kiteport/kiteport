@@ -120,7 +120,6 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 | Env vars          | `T3CODE_*`                                      | `KITEPORT_*`                                                    |
 | Environment label | machine name                                    | `Kiteport` (`KITEPORT_LABEL=hostname` opts into the host label) |
 
-Kiteport never reads or writes `~/.t3` in normal use (exception: `kiteport browser setup` under sudo
-still resolves `$SUDO_USER`'s `~/.t3`, issue #19) and ignores `T3CODE_*` for its own defaults. T3 Connect
+Kiteport never reads or writes `~/.t3` and ignores `T3CODE_*` for its own defaults. T3 Connect
 keeps working through the upstream cloud code and public relay identifiers from `.env.example`
 (`t3code` relay) when `--connect` is passed.

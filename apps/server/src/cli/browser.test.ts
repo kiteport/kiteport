@@ -20,8 +20,10 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { browserCommand, openBrowserUrl } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
-const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
+const HOME = "/home/me";
+const DEFAULT_BROWSER_ROOT = `${HOME}/.kiteport/tools/chrome-headless-shell`;
+const browserRoot = (baseDir: string) => `${baseDir}/tools/chrome-headless-shell`;
+const browserPath = (root: string) => `${root}/linux64/154/chrome-headless-shell`;
 
 const notFound = (method: string, path: string) =>
   PlatformError.systemError({
@@ -38,21 +40,25 @@ const notFound = (method: string, path: string) =>
 const runSetupAsRoot = (input: {
   readonly profile: string | undefined;
   readonly missingAudioLibrary?: boolean;
+  readonly baseDir?: string | undefined;
 }) => {
   const environment = { SUDO_USER: "me", LC_ALL: "fr_FR.UTF-8" };
+  const root = input.baseDir === undefined ? DEFAULT_BROWSER_ROOT : browserRoot(input.baseDir);
+  const browser = browserPath(root);
   const files = new Map([
     [USERNS_RESTRICTION, input.missingAudioLibrary ? "0\n" : "1\n"],
-    [BROWSER, ""],
+    [browser, ""],
     ["/usr/bin/apt-get", ""],
   ]);
   if (input.profile !== undefined) {
     files.set(PreviewBrowserHost.APPARMOR_PROFILE_PATH, input.profile);
   }
   const directories = new Map([
-    [BROWSER_ROOT, ["linux64"]],
-    [`${BROWSER_ROOT}/linux64`, ["154"]],
+    [root, ["linux64"]],
+    [`${root}/linux64`, ["154"]],
   ]);
   const commands: Array<string> = [];
+  const lookedUpDirectories: Array<string> = [];
   const fileSystem = FileSystem.makeNoop({
     exists: (path) => Effect.succeed(files.has(path)),
     readFileString: (path) => {
@@ -62,6 +68,7 @@ const runSetupAsRoot = (input: {
         : Effect.succeed(content);
     },
     readDirectoryEntries: (path) => {
+      lookedUpDirectories.push(path);
       const entries = directories.get(path);
       return entries === undefined
         ? Effect.fail(notFound("readDirectoryEntries", path))
@@ -75,8 +82,11 @@ const runSetupAsRoot = (input: {
       const { command: name, args, options } = command;
       commands.push([name, ...args].join(" "));
       let output = "";
+      if (name === "getent" && args[0] === "passwd" && args[1] === environment.SUDO_USER) {
+        output = `me:x:1000:1000:Me:${HOME}:/bin/bash\n`;
+      }
       if (name === "fc-match") output = "/usr/share/fonts/sans.ttf";
-      if (name === BROWSER) {
+      if (name === browser) {
         output = input.missingAudioLibrary
           ? "error while loading shared libraries: libasound.so.2: cannot open shared object file\n"
           : "Chrome 154\n";
@@ -102,15 +112,15 @@ const runSetupAsRoot = (input: {
     }),
   );
   return Effect.gen(function* () {
-    yield* Command.runWith(browserCommand, { version: packageJson.version })([
-      "setup",
-      "--base-dir",
-      "/home/me/.t3",
-    ]);
+    yield* Command.runWith(browserCommand, { version: packageJson.version })(
+      input.baseDir === undefined ? ["setup"] : ["setup", "--base-dir", input.baseDir],
+    );
     return {
       output: (yield* TestConsole.logLines).join("\n"),
       profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
       loads: commands.filter((command) => command.startsWith("apparmor_parser")),
+      lookedUpDirectories,
+      browserRoot: root,
       audioPackages: commands
         .find((command) => command.startsWith("apt-get install "))
         ?.split(" ")
@@ -138,16 +148,25 @@ const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
 
 it.effect.each([
   {
-    label: "writes and loads a missing profile",
+    label: "writes and loads a missing profile using $SUDO_USER's ~/.kiteport",
     profile: undefined,
+    baseDir: undefined,
+    written: PreviewBrowserHost.APPARMOR_PROFILE,
+    said: "Wrote and loaded",
+  },
+  {
+    label: "writes and loads a missing profile for --base-dir",
+    profile: undefined,
+    baseDir: "/srv/kiteport",
     written: PreviewBrowserHost.APPARMOR_PROFILE,
     said: "Wrote and loaded",
   },
 ])("t3 browser setup as root $label", (input) =>
   Effect.gen(function* () {
-    const result = yield* runSetupAsRoot({ profile: input.profile });
+    const result = yield* runSetupAsRoot({ profile: input.profile, baseDir: input.baseDir });
     expect(result.loads).toEqual([LOAD]);
     expect(result.profile).toBe(input.written);
+    expect(result.lookedUpDirectories).toContain(result.browserRoot);
     expect(result.output).toContain(input.said);
     expect(result.output).toContain("This host is ready for T3's browser.");
   }),
