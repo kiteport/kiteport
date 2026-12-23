@@ -227,7 +227,7 @@ export function decodeCloudMcpServerStatuses(
   });
 }
 
-export function decodeCloudPermissionRules(response: unknown): ReadonlyArray<ClaudePermissionRule> {
+function decodeCloudPermissionRules(response: unknown): ReadonlyArray<ClaudePermissionRule> {
   const state = asRecord(asRecord(response)?.state);
   if (state === undefined) throw new Error("Cloud list_permission_rules response had no state");
   if (Array.isArray(state.errors) && state.errors.length > 0) {
@@ -255,7 +255,7 @@ export function decodeCloudPermissionRules(response: unknown): ReadonlyArray<Cla
   });
 }
 
-export function decodeCloudMcpResource(response: unknown): {
+function decodeCloudMcpResource(response: unknown): {
   readonly contents: ReadonlyArray<unknown>;
 } {
   const contents = asRecord(response)?.contents;
@@ -265,7 +265,7 @@ export function decodeCloudMcpResource(response: unknown): {
   return { contents };
 }
 
-export function decodeCloudMcpAuthenticate(response: unknown): string | null {
+function decodeCloudMcpAuthenticate(response: unknown): string | null {
   const reply = asRecord(response);
   return reply?.requiresUserAction === true && typeof reply.authUrl === "string"
     ? reply.authUrl
