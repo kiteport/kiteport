@@ -114,6 +114,234 @@ export interface ClaudeCloudClientOptions {
   readonly onRequest?: (entry: RequestLogEntry) => void;
 }
 
+/** `session_<id>` and `cse_<id>` name the same cloud session; store and link one form. */
+export function normalizeCloudSessionId(sessionId: string): string {
+  const trimmed = sessionId.trim();
+  const match = /^(?:session|cse)_(.+)$/i.exec(trimmed);
+  return match?.[1] === undefined ? trimmed : `session_${match[1]}`;
+}
+
+export type CloudSessionImportErrorCode = "missing" | "archived" | "not_cloud";
+
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain protocol client errors are native Error subclasses
+export class CloudSessionImportError extends Error {
+  readonly code: CloudSessionImportErrorCode;
+  readonly sessionId: string;
+
+  constructor(
+    code: CloudSessionImportErrorCode,
+    sessionId: string,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "CloudSessionImportError";
+    this.code = code;
+    this.sessionId = sessionId;
+  }
+}
+
+export type CloudTranscriptEntry =
+  | {
+      readonly type: "user";
+      readonly text: string;
+      readonly createdAt: string | undefined;
+    }
+  | {
+      readonly type: "assistant";
+      readonly text: string;
+      readonly createdAt: string | undefined;
+    }
+  | {
+      readonly type: "reasoning";
+      readonly text: string;
+      readonly createdAt: string | undefined;
+    }
+  | {
+      readonly type: "tool";
+      readonly toolUseId: string;
+      readonly toolName: string;
+      readonly input: unknown;
+      readonly output: string | undefined;
+      readonly isError: boolean;
+      readonly createdAt: string | undefined;
+      readonly completedAt: string | undefined;
+    };
+
+export interface CloudSessionTranscript {
+  readonly entries: ReadonlyArray<CloudTranscriptEntry>;
+  readonly nativeSessionId: string | undefined;
+}
+
+function contentBlocks(content: unknown): ReadonlyArray<Record<string, unknown>> {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (block): block is Record<string, unknown> =>
+      block !== null && typeof block === "object" && !Array.isArray(block),
+  );
+}
+
+function joinTextBlocks(blocks: ReadonlyArray<Record<string, unknown>>): string {
+  return blocks
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text as string)
+    .join("\n")
+    .trim();
+}
+
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const parts: Array<string> = [];
+    for (const block of content) {
+      if (block === null || typeof block !== "object") continue;
+      const record = block as Record<string, unknown>;
+      if (typeof record.text === "string") parts.push(record.text);
+      else if (record.type === "image") parts.push("[image]");
+      else if (record.content !== undefined) parts.push(toolResultText(record.content));
+    }
+    return parts.join("\n");
+  }
+  if (content === undefined || content === null) return "";
+  try {
+    return JSON.stringify(content) ?? String(content);
+  } catch {
+    return String(content);
+  }
+}
+
+const isSubagentPayload = (payload: Record<string, unknown>): boolean =>
+  typeof payload.parent_tool_use_id === "string" && payload.parent_tool_use_id.length > 0;
+
+/**
+ * Map a Claude Code cloud event log to the conversation shown in an imported T3 thread:
+ * user/assistant text, thinking, and tool calls paired with their results. Tool-result user
+ * events are folded into their tool entries instead of appearing as user messages.
+ */
+export function transcriptFromEvents(
+  events: ReadonlyArray<CloudEventEnvelope>,
+): CloudSessionTranscript {
+  const entries: Array<CloudTranscriptEntry> = [];
+  const toolIndexById = new Map<string, number>();
+  const pendingResults = new Map<
+    string,
+    { readonly output: string; readonly isError: boolean; readonly completedAt: string | undefined }
+  >();
+  let nativeSessionId: string | undefined;
+  let assistantTextSinceUser = false;
+  let syntheticToolId = 0;
+
+  const applyResult = (
+    toolUseId: string,
+    output: string,
+    isError: boolean,
+    completedAt: string | undefined,
+  ) => {
+    const index = toolIndexById.get(toolUseId);
+    if (index === undefined) {
+      pendingResults.set(toolUseId, { output, isError, completedAt });
+      return;
+    }
+    const existing = entries[index];
+    if (existing?.type !== "tool") return;
+    entries[index] = { ...existing, output, isError, completedAt };
+  };
+
+  for (const event of events) {
+    const payload = event.payload;
+    const type = typeof payload.type === "string" ? payload.type : event.eventType;
+    const createdAt = event.createdAt;
+    if (typeof payload.session_id === "string" && payload.session_id.trim().length > 0) {
+      nativeSessionId ??= payload.session_id.trim();
+    }
+    const message =
+      payload.message !== null && typeof payload.message === "object"
+        ? (payload.message as Record<string, unknown>)
+        : undefined;
+
+    if (type === "user") {
+      const blocks = contentBlocks(message?.content ?? payload.content);
+      for (const block of blocks) {
+        if (block.type !== "tool_result") continue;
+        const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : undefined;
+        if (toolUseId === undefined) continue;
+        applyResult(toolUseId, toolResultText(block.content), block.is_error === true, createdAt);
+      }
+      if (isSubagentPayload(payload) || payload.isReplay === true) continue;
+      const text = joinTextBlocks(blocks.filter((block) => block.type !== "tool_result"));
+      if (text.length === 0) continue;
+      entries.push({ type: "user", text, createdAt });
+      assistantTextSinceUser = false;
+      continue;
+    }
+
+    if (type === "assistant") {
+      if (isSubagentPayload(payload)) continue;
+      const blocks = contentBlocks(message?.content ?? payload.content);
+      for (const block of blocks) {
+        if (block.type === "text" && typeof block.text === "string") {
+          const text = block.text.trim();
+          if (text.length === 0) continue;
+          entries.push({ type: "assistant", text, createdAt });
+          assistantTextSinceUser = true;
+        } else if (block.type === "thinking") {
+          const raw =
+            typeof block.thinking === "string"
+              ? block.thinking
+              : typeof block.text === "string"
+                ? block.text
+                : "";
+          const text = raw.trim();
+          if (text.length === 0) continue;
+          entries.push({ type: "reasoning", text, createdAt });
+        } else if (block.type === "tool_use") {
+          const toolUseId =
+            typeof block.id === "string" && block.id.length > 0
+              ? block.id
+              : `tool_${++syntheticToolId}`;
+          const toolName =
+            typeof block.name === "string" && block.name.trim().length > 0
+              ? block.name.trim()
+              : "tool";
+          const pending = pendingResults.get(toolUseId);
+          if (pending !== undefined) pendingResults.delete(toolUseId);
+          entries.push({
+            type: "tool",
+            toolUseId,
+            toolName,
+            input: block.input,
+            output: pending?.output,
+            isError: pending?.isError ?? false,
+            createdAt,
+            completedAt: pending?.completedAt,
+          });
+          toolIndexById.set(toolUseId, entries.length - 1);
+        }
+      }
+      continue;
+    }
+
+    if (type === "result" && payload.subtype === "success") {
+      const result = typeof payload.result === "string" ? payload.result.trim() : "";
+      if (!assistantTextSinceUser && result.length > 0) {
+        entries.push({ type: "assistant", text: result, createdAt });
+        assistantTextSinceUser = true;
+      }
+    }
+  }
+
+  return { entries, nativeSessionId };
+}
+
+export interface CloudSessionImport {
+  readonly sessionId: string;
+  readonly session: CloudSession;
+  readonly events: ReadonlyArray<CloudEventEnvelope>;
+  readonly transcript: ReadonlyArray<CloudTranscriptEntry>;
+  readonly nativeSessionId: string | undefined;
+}
+
 export interface CloudAccountStatus {
   readonly authenticated: boolean;
   readonly expired: boolean;
@@ -460,9 +688,115 @@ export class ClaudeCloudClient {
       cacheTtlMs: 3_000,
       ...(options.fresh === true ? { fresh: true } : {}),
     });
-    const session = normalizeSession(response.body);
+    const normalized = normalizeSession(response.body);
+    const session = { ...normalized, id: normalizeCloudSessionId(normalized.id) };
     if (this.store !== undefined) this.store.upsertSession(session);
     return session;
+  }
+
+  /** Fetch a session for import, with clear errors for missing, archived and non-cloud sessions. */
+  async getSessionForImport(
+    sessionId: string,
+    options: { fresh?: boolean } = {},
+  ): Promise<{ readonly sessionId: string; readonly session: CloudSession }> {
+    const requestedId = normalizeCloudSessionId(sessionId);
+    let session: CloudSession;
+    try {
+      session = await this.getSession(requestedId, { fresh: options.fresh ?? true });
+    } catch (error) {
+      if (
+        error instanceof ClaudeCloudError &&
+        (error.kind === "not_found" || error.status === 404 || error.status === 410)
+      ) {
+        throw new CloudSessionImportError(
+          "missing",
+          requestedId,
+          `Cloud session ${requestedId} was not found.`,
+          error,
+        );
+      }
+      throw error;
+    }
+    const resolvedId =
+      session.id.trim().length > 0 ? normalizeCloudSessionId(session.id) : requestedId;
+    if (
+      session.status === "archived" ||
+      (session.raw.archived_at !== undefined &&
+        session.raw.archived_at !== null &&
+        session.raw.archived_at !== false)
+    ) {
+      throw new CloudSessionImportError(
+        "archived",
+        resolvedId,
+        `Cloud session ${resolvedId} is archived. Unarchive it in Claude before importing.`,
+      );
+    }
+    if (session.environmentKind !== "anthropic_cloud") {
+      const kind =
+        typeof session.environmentKind === "string" && session.environmentKind.trim().length > 0
+          ? session.environmentKind.trim()
+          : "unknown";
+      throw new CloudSessionImportError(
+        "not_cloud",
+        resolvedId,
+        `Session ${resolvedId} is not a Claude Code cloud session (environment kind: ${kind}).`,
+      );
+    }
+    return { sessionId: resolvedId, session: { ...session, id: resolvedId } };
+  }
+
+  /** Walk the full ascending event log from the start, ingesting each page into the store. */
+  async fetchAllEvents(
+    sessionId: string,
+    options: { limit?: number; maxPages?: number } = {},
+  ): Promise<ReadonlyArray<CloudEventEnvelope>> {
+    const limit = options.limit ?? 200;
+    const maxPages = options.maxPages ?? 100;
+    const all: Array<CloudEventEnvelope> = [];
+    let cursor = 0;
+    for (let page = 0; page < maxPages; page++) {
+      const fetched = await this.fetchEvents(sessionId, cursor, { limit });
+      if (fetched.events.length === 0) break;
+      all.push(...fetched.events);
+      if (this.store !== undefined) this.store.ingestEvents(sessionId, fetched.events);
+      const lastSeq = Number(fetched.events[fetched.events.length - 1]!.sequenceNum);
+      if (!Number.isFinite(lastSeq) || lastSeq <= cursor) break;
+      cursor = lastSeq;
+      if (fetched.events.length < limit) break;
+    }
+    return all;
+  }
+
+  /** Fetch and ingest the session history, then map it to transcript entries. */
+  async readSessionHistory(
+    sessionId: string,
+    options: { limit?: number; maxPages?: number } = {},
+  ): Promise<{
+    readonly events: ReadonlyArray<CloudEventEnvelope>;
+    readonly transcript: ReadonlyArray<CloudTranscriptEntry>;
+    readonly nativeSessionId: string | undefined;
+  }> {
+    const events = await this.fetchAllEvents(sessionId, options);
+    const mapped = transcriptFromEvents(events);
+    return {
+      events,
+      transcript: mapped.entries,
+      nativeSessionId: mapped.nativeSessionId,
+    };
+  }
+
+  async loadSessionForImport(
+    sessionId: string,
+    options: { fresh?: boolean; limit?: number; maxPages?: number } = {},
+  ): Promise<CloudSessionImport> {
+    const { sessionId: canonical, session } = await this.getSessionForImport(sessionId, {
+      fresh: options.fresh ?? true,
+    });
+    const history = await this.readSessionHistory(canonical, {
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+      ...(options.maxPages === undefined ? {} : { maxPages: options.maxPages }),
+    });
+    return { sessionId: canonical, session, ...history };
   }
 
   async createSession(input: CreateCloudSessionInput): Promise<CloudSession> {

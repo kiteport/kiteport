@@ -40,6 +40,7 @@ import type { connectCommand } from "./cli/up.ts";
 import type {
   kiteportCleanupCommand,
   kiteportDoctorCommand,
+  kiteportImportCommand,
   kiteportLoginCommand,
   kiteportLogoutCommand,
   kiteportProbeCommand,
@@ -139,6 +140,7 @@ type LoadedCliSubcommand =
   | typeof kiteportLoginCommand
   | typeof kiteportLogoutCommand
   | typeof kiteportDoctorCommand
+  | typeof kiteportImportCommand
   | typeof kiteportProbeCommand
   | typeof kiteportCleanupCommand
   | typeof serviceCommand
@@ -279,6 +281,12 @@ function makeSubcommandEntries(
       description:
         "Check Kiteport's Claude login, API reachability, cloud environment, service, port coexistence and state database.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportDoctorCommand),
+    },
+    {
+      name: "import",
+      description:
+        "Import an existing Claude Code cloud session as a T3 thread in a project, with its transcript. The next turn continues the same cloud session.",
+      load: () => import("./kiteport/cli.ts").then((m) => m.kiteportImportCommand),
     },
     {
       name: "probe",

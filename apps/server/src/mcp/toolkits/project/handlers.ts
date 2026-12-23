@@ -36,6 +36,9 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as ServerConfig from "../../../config.ts";
+import { getCloudRuntime } from "../../../kiteport/CloudRuntime.ts";
+import { importCloudSession } from "../../../kiteport/CloudSessionImport.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -880,6 +883,23 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           );
       }),
     // A moved thread carries the link that moved it, like a launch.
+    "stamped",
+  ),
+  t3_cloud_session_import: McpToolAccess.startsThreads(
+    () => ({}),
+    (input, { runtimeMode, interactionMode }) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const runtime = getCloudRuntime(config.baseDir);
+        return yield* importCloudSession({
+          runtime,
+          projectId: input.projectId,
+          cloudSessionId: input.cloudSessionId,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          runtimeMode,
+          interactionMode,
+        });
+      }),
     "stamped",
   ),
   t3_project_list: McpToolAccess.reads((input) =>
