@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
 
+import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
 import {
   cloudClaudeConfigDir,
   cloudSubagentLaunchToolUseId,
@@ -291,7 +292,9 @@ function makeRunner() {
     },
     store,
     client: client as unknown as CloudRuntime["client"],
+    coordinator: new ClientConnectionCoordinator(),
     resolveEnvironmentId: async () => "env_test",
+    enableClientPauseGate: () => undefined,
     close: () => {
       store.close();
     },
@@ -579,7 +582,9 @@ function makeHarness(
     },
     store,
     client,
+    coordinator: new ClientConnectionCoordinator(),
     resolveEnvironmentId: async () => "env_1",
+    enableClientPauseGate: () => undefined,
     close: () => store.close(),
   };
   store.linkSession("native-1", "cse_1", "thread-1");

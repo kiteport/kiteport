@@ -44,6 +44,9 @@ scripts.
 - **`CloudRuntime.ts`**: one runtime per home: store at `<home>/cloud/state.sqlite`, gateway,
   request log at `<home>/cloud/requests.log`, and cloud environment selection
   (`KITEPORT_ENVIRONMENT_ID`, stored `default-environment-id`, or the first active environment).
+- **`ClientConnectionCoordinator.ts`**: counts connected T3 WebSocket clients from `ws.ts` and
+  pauses/resumes the gateway at zero clients (logged transitions; no secrets); CLI runtimes stay
+  unpaused.
 - **`CloudQueryRunner.ts`**: implements the `ClaudeAgentSdkQueryRunner` interface of upstream's
   `ClaudeAdapter` with a cloud session instead of a local `claude` child process. On `open` it
   resolves/creates the cloud session (persisted link), pushes the thread's GitHub branch when

@@ -165,6 +165,11 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
+import {
+  formatClientGateTransition,
+  recordT3ClientConnected,
+  recordT3ClientDisconnected,
+} from "./kiteport/ClientConnectionCoordinator.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -5170,6 +5175,9 @@ export const makeWsRoute = <E, R>(
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sessions = yield* SessionStore.SessionStore;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const clientBaseDir = Option.getOrUndefined(
+        yield* Effect.serviceOption(ServerConfig.ServerConfig),
+      )?.baseDir;
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
           failEnvironmentAuthInvalid(
@@ -5248,7 +5256,17 @@ export const makeWsRoute = <E, R>(
         ),
       );
       return yield* Effect.acquireUseRelease(
-        sessions.markConnected(session.sessionId),
+        Effect.gen(function* () {
+          yield* sessions.markConnected(session.sessionId);
+          const transition =
+            clientBaseDir !== undefined ? recordT3ClientConnected(clientBaseDir) : undefined;
+          if (transition !== undefined) {
+            yield* Effect.logInfo(formatClientGateTransition(transition), {
+              connectedClients: transition.connectedClients,
+              paused: transition.paused,
+            });
+          }
+        }),
         () =>
           Effect.raceFirst(
             framedRpcWebSocketHttpEffect,
@@ -5260,7 +5278,18 @@ export const makeWsRoute = <E, R>(
               }),
             ),
           ),
-        () => sessions.markDisconnected(session.sessionId),
+        () =>
+          Effect.gen(function* () {
+            const transition =
+              clientBaseDir !== undefined ? recordT3ClientDisconnected(clientBaseDir) : undefined;
+            if (transition !== undefined) {
+              yield* Effect.logInfo(formatClientGateTransition(transition), {
+                connectedClients: transition.connectedClients,
+                paused: transition.paused,
+              });
+            }
+            yield* sessions.markDisconnected(session.sessionId);
+          }),
       );
     }).pipe(
       Effect.catchTags({
