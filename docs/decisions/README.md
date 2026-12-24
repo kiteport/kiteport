@@ -15,3 +15,4 @@ Short architecture decision records. Newest decisions are appended as `YYYY-MM-D
 | [2026-12-22 — Mobile app study artifacts outside git; only derived facts committed](./2026-12-22-clean-room-artifacts-outside-git.md)                   | accepted (user constraint)            |
 | [2026-12-23 — Compatibility sentinel runs as a T3 Code scheduled task on the always-on Mac](./2026-12-23-compatibility-sentinel-in-t3-code.md)          | accepted (user decision)              |
 | [2026-12-23 — Kiteport icon, hero and web icons: a kite moored to a port light](./2026-12-23-brand-identity.md)                                         | accepted                              |
+| [2026-12-24 — The sentinel merges and releases its own compatibility PRs](./2026-12-24-sentinel-merges-and-releases.md)                                 | accepted (user decision)              |

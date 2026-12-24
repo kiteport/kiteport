@@ -14,7 +14,8 @@ and follows `scripts/kiteport/compat-agent-prompt.md`. The task covers both trac
 - **App reverse engineering + Claude probe**: run one tiny Claude Cloud probe session and archive it,
   check App Store and Google Play versions against the fixtures, download new IPA/APK artifacts
   outside git, statically analyze changed apps, update fixtures/transport/docs/tests, run a live
-  transport smoke, and open a PR for changes.
+  transport smoke, and open a PR for changes. (Amended 2026-12-24: the sentinel also merges and
+  releases that PR, see [the decision](./2026-12-24-sentinel-merges-and-releases.md).)
 
 The task uses the local Claude Code login (keychain / `~/.kiteport/oauth.json`) and local `gh` auth;
 no GitHub repository secrets are configured or needed. Reports and artifacts live under
