@@ -164,6 +164,10 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
   thread prefers the per-session event SSE with adaptive polling fallback, and the pause coordinator
   stops Anthropic traffic at zero connected T3 clients; account-wide watch/list polling is still a
   client capability.
+- **Usage analytics:** off by default. Kiteport inherits T3 Code's usage events, which go to T3 Tools
+  (`ingest.t3.codes`), and sends them only if you set `T3CODE_TELEMETRY_ENABLED=true`. They cover
+  things like provider, model, outcome and token counts, not prompts or file contents
+  ([details](docs/user/telemetry.md)).
 - **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
   links the environment through T3's relay (configured from upstream; end-to-end verification is
   still open).

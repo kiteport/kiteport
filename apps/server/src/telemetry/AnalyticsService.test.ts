@@ -197,6 +197,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
+  it.effect("sends nothing unless the user opts in", () =>
+    Effect.gen(function* () {
+      const sent = (env: NodeJS.ProcessEnv) =>
+        sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+            yield* analytics.record("test.default");
+            yield* analytics.flush;
+          }),
+          undefined,
+          {},
+        ).pipe(Effect.provideService(HostProcess.Environment, env));
+      assert.deepEqual(yield* sent({}), []);
+      assert.deepEqual(yield* sent({ T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" }), []);
+    }),
+  );
+
   it.effect("sends nothing while DO_NOT_TRACK is set", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };

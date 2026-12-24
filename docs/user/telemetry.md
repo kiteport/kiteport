@@ -1,5 +1,8 @@
 # Product usage data and diagnostics
 
+> **Kiteport:** this page describes stock T3 Code. Kiteport servers send no product usage events
+> unless you set `T3CODE_TELEMETRY_ENABLED=true`.
+
 T3 Code sends lightweight product usage events and relay connection traces to keep the app reliable and fast. Prompts, responses, file contents, and credentials are never included (unless you explicitly approve an [agent feedback](#agent-feedback) card with conversation text attached).
 
 ## Product usage events
