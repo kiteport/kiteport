@@ -8,14 +8,13 @@ import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/te
 import "vite-plus/test/config";
 import { defineConfig, type Connect, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
-import pkg from "./package.json" with { type: "json" };
+import serverPkg from "../server/package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
-import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
@@ -408,13 +407,9 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 export default defineConfig(({ command, mode }) => {
-  // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
-  // manifest version. Only a production build is paired with a packed server.
-  const configuredAppVersion =
-    process.env.APP_VERSION?.trim() ||
-    (command === "build" && !builtDev
-      ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
-      : pkg.version);
+  // The client compares this with every server it connects to and asks T3 servers to install it,
+  // so it is the T3 Code base, never the Kiteport version or tag.
+  const configuredAppVersion = process.env.APP_VERSION?.trim() || serverPkg.t3codeBase;
   return {
     run: {
       tasks: {},

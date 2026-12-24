@@ -110,13 +110,13 @@ the T3 Code app as separate environments.
   when launched by the Kiteport service launcher); `server.getNpmRelease` looks up the npm package
   **`kiteport`** through npm's configured registry (the server environment, e.g.
   `npm_config_registry` in `service.env`); `server.updateServer` stages the release and restarts via
-  the launcher. Version scheme: `<upstream-base>-kiteport.<build>` (e.g. `0.1.17-kiteport.0`); the
-  app compares the core semver (`0.1.17`) with its own version, so a same-base Kiteport release
-  never shows a version-mismatch banner and, in T3 Code 0.1.17, is not offered by the app Update
-  button (issue #48; use `kiteport update` or a newer-base release). Verified 2026-12-23 in the real
-  T3 Code (Beta) 0.1.17 app against a scratch service: Update everything called
-  `server.getNpmRelease`, staged `0.1.18-kiteport.0` through `server.updateServer`, restarted the
-  service on it and the app reconnected.
+  the launcher. Kiteport has its own semver (`1.0.0`); the T3 base is `t3codeBase` in
+  `apps/server/package.json` (see `docs/decisions/0006-packaging-updates-and-identity.md`, "Version
+  numbering"). The app's button only offers a Kiteport release when the app has its own update and
+  its Local environment is off, so **`kiteport update` is the supported path**. Verified 2026-12-23
+  in the real T3 Code (Beta) 0.1.17 app against a scratch service, with a mock desktop feed and the
+  old scheme: Update everything called `server.getNpmRelease`, staged `0.1.18-kiteport.0` through
+  `server.updateServer`, restarted the service on it and the app reconnected.
 - **First release published**: `v0.1.17-kiteport.0` (GitHub Release + npm `kiteport` latest) exists,
   so `service install`/`up` can download the runtime.
 
@@ -124,7 +124,7 @@ For a source checkout, pre-create the pinned runtime under the base dir (default
 `--base-dir <scratch>` use `<scratch>/runtime/versions/`):
 
 ```sh
-version=0.1.17-kiteport.0
+version=1.0.0   # apps/server/package.json version
 base="${KITEPORT_HOME:-$HOME/.kiteport}"   # or the scratch --base-dir you pass to service install/up
 dir="$base/runtime/versions/$version"
 mkdir -p "$dir"
@@ -144,7 +144,7 @@ therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src
 
 To exercise the real app's Update button without publishing a release:
 
-- Serve a staged newer-base release (e.g. `0.1.18-kiteport.0`, archive + `SHA256SUMS`) under
+- Serve a staged newer release (e.g. `1.0.1`, archive + `SHA256SUMS`) under
   `KITEPORT_RELEASE_BASE_URL`, and point npm at a local registry via `npm_config_registry` in
   `service.env`. The registry needs a `kiteport` packument with `dist-tags.latest` and
   `versions[<v>].kiteport.databaseMigration` set so `npm view kiteport@latest version kiteport`
@@ -155,13 +155,14 @@ To exercise the real app's Update button without publishing a release:
   404 if only the server update is checked) for the staged version. After the startup update check
   (~15 s), the app shows the Update everything button, calls `server.getNpmRelease` in the confirm
   dialog, and its Update button restarts the Kiteport service on the staged release and reconnects.
-  A same-base `0.1.17-kiteport.1` can also be moved through Settings → About → Update track with a
-  mock `nightly` dist-tag, but the app then labels the stable-versioned server as still Stable.
+  Offer a plain T3 version (e.g. `0.1.18`) in the mock desktop feed, as the real one does; the
+  2026-12-23 run offered a Kiteport version there, which hid that the app requests T3's version.
 
 ## Releasing
 
 1. `main` must contain the release commit and `apps/server/package.json` must carry the release
-   version (`0.1.17-kiteport.<build>`; `scripts/kiteport-launcher/build.mjs` uses the same version).
+   version (own semver; `scripts/kiteport-launcher/build.mjs` uses the same version). `t3codeBase`
+   there names the T3 base and goes into the release notes.
 2. **One-time npm bootstrap.** npm cannot attach a trusted publisher to a package name that has
    never been published. Before the first tag, create the `kiteport` package once from your machine
    with your npm login and 2FA:
@@ -177,7 +178,7 @@ To exercise the real app's Update button without publishing a release:
    by default and expire after 2 days if unused). After that, release workflows publish via OIDC
    with provenance and need no npm token.
 
-3. Push tag `v0.1.17-kiteport.0` (or the next build tag). `.github/workflows/kiteport-release.yml`
+3. Push tag `v<version>` (next: `v1.0.0`). `.github/workflows/kiteport-release.yml`
    builds the web client/server bundle once, then on native runners for darwin-arm64, linux-x64,
    linux-arm64, win32-x64 and win32-arm64 builds the resource monitor, single executable and
    archive, smoke-tests each archive (`--version` and a live `serve`), creates the GitHub Release
@@ -186,12 +187,11 @@ To exercise the real app's Update button without publishing a release:
    - On a clean home (`KITEPORT_HOME` in a scratch dir, unused port), `npx kiteport up` downloads
      the runtime, installs the service and prints a working pairing link.
    - `kiteport update` switches to a staged newer release: publish or serve
-     `0.1.17-kiteport.1` assets under `KITEPORT_RELEASE_BASE_URL`, then run
-     `kiteport update 0.1.17-kiteport.1 --yes` and confirm the launcher/service restarts on it.
+     `1.0.1` assets under `KITEPORT_RELEASE_BASE_URL`, then run
+     `kiteport update 1.0.1 --yes` and confirm the launcher/service restarts on it.
    - The T3 Code app's Update button stages a newer release via `server.getNpmRelease` /
-     `server.updateServer` and reconnects. In the 0.1.17 app this needs a newer-base release (e.g.
-     `0.1.18-kiteport.0`); see "Updating" for the local mock-registry/mock-update-feed recipe and
-     issue #48 for same-base builds.
+     `server.updateServer` and reconnects, within the limits under "Updating" (which also has the
+     local mock-registry/mock-update-feed recipe).
 
 ## GitHub Actions: Kiteport workflows, secrets and variables
 

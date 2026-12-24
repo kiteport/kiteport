@@ -249,7 +249,7 @@ export const make = Effect.gen(function* () {
           ? {
               ...event.properties,
               $process_person_profile: false,
-              t3CodeVersion: packageJson.version,
+              t3CodeVersion: packageJson.t3codeBase,
               telemetryChannel: ServerConfig.telemetryChannel,
             }
           : {
@@ -259,7 +259,7 @@ export const make = Effect.gen(function* () {
               platform: hostPlatform,
               wsl: wslDistro,
               arch: hostArchitecture,
-              t3CodeVersion: packageJson.version,
+              t3CodeVersion: packageJson.t3codeBase,
               telemetryChannel: ServerConfig.telemetryChannel,
               clientType,
               serverOs: serverOsFromNodePlatform(hostPlatform),

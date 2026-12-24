@@ -135,6 +135,7 @@ export const kiteportStatusCommand = Command.make("status", {
       const report = {
         product: "kiteport",
         version: packageJson.version,
+        t3codeBase: packageJson.t3codeBase,
         disclaimer: DISCLAIMER,
         cloud: {
           authenticated: cloud.authenticated,
@@ -189,7 +190,7 @@ export const kiteportStatusCommand = Command.make("status", {
         ? `installed${setup.service.installedVersion !== undefined ? ` (v${setup.service.installedVersion})` : ""}`
         : "not installed (run `kiteport up` or `kiteport service install`)";
       const lines = [
-        `Kiteport v${packageJson.version}  -  ${DISCLAIMER}`,
+        `Kiteport v${packageJson.version} (T3 Code ${packageJson.t3codeBase})  -  ${DISCLAIMER}`,
         "",
         `Claude       ${loginLine}`,
         `Transport    ${cloud.transport} (poll profile: ${runtime.config.pollProfile}, scope: ${runtime.config.sessionScope})`,
@@ -424,7 +425,7 @@ export const kiteportDoctorCommand = Command.make("doctor", {
         return;
       }
       const lines = [
-        `Kiteport doctor  -  v${packageJson.version}`,
+        `Kiteport doctor  -  v${packageJson.version} (T3 Code ${packageJson.t3codeBase})`,
         "",
         ...checks.map((check) => `${check.ok ? "✓" : "✗"} ${check.name}: ${check.detail}`),
         "",

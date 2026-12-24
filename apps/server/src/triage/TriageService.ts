@@ -75,7 +75,8 @@ const make = Effect.gen(function* () {
   // clone in progress must not look like a stale entry. Same filesystem, so the
   // finished clone moves in with a rename.
   const stagingDir = `${sourceDir}-staging`;
-  const serverVersion = packageJson.version;
+  // The clone is of T3 Code, whose tags follow the upstream base, not the Kiteport version.
+  const serverVersion = packageJson.t3codeBase;
 
   const runGit = (operation: string, cwd: string, args: ReadonlyArray<string>, timeoutMs: number) =>
     git.execute({ operation: `TriageService.${operation}`, cwd, args, timeoutMs, env: GIT_ENV });
@@ -241,7 +242,7 @@ const make = Effect.gen(function* () {
         baseDir: config.baseDir,
         paths: config,
         entry: { kind: "app", client: describeClient(input.client) },
-        server: `running (pid ${String(process.pid)}, version ${serverVersion}); this session runs inside it`,
+        server: `running (pid ${String(process.pid)}, Kiteport ${packageJson.version} on T3 Code ${serverVersion}); this session runs inside it`,
         sourceClone,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),

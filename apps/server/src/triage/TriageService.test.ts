@@ -45,7 +45,7 @@ const makeTriage = (
   ) => Effect.Effect<string, GitCommandError> = (command) =>
     Effect.succeed(
       command === "ls-remote"
-        ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+        ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.t3codeBase}\n`
         : command === "rev-parse"
           ? `${RELEASE_COMMIT}\n`
           : "",
@@ -200,7 +200,7 @@ it.effect("keeps clones of earlier builds that hold local work", () =>
         ? git.execute(input).pipe(Effect.map((result) => result.stdout))
         : Effect.succeed(
             command === "ls-remote"
-              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.t3codeBase}\n`
               : `${RELEASE_COMMIT}\n`,
           ),
     );

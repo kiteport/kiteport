@@ -22,11 +22,10 @@
   `apps/server/src/cloud/{npmRelease,pinnedRuntime,selfUpdate}.ts`, `cli/update.ts`,
   `serviceLauncher.ts`. The server advertises `npmReleaseLookup`; `serverSelfUpdate` appears when
   launched by the Kiteport service launcher (upstream logic).
-- **Versioning**: `<upstream-base>-kiteport.<build>` (current `0.1.17-kiteport.0`). The app strips
-  the prerelease and compares `0.1.17` with its own version; later Kiteport builds increment the
-  build number, and a rebase onto a newer T3 base publishes a new base version. Because of that
-  core-semver comparison, the T3 Code 0.1.17 app's Update button does not offer same-base builds
-  (`.0` → `.1`); `kiteport update` or a newer-base release moves them (issue #48).
+- **Versioning** (changed 2026-12-24, user decision on issue #48): Kiteport has its own semver,
+  starting at `1.0.0`. The T3 Code base is a separate fact, `t3codeBase` in
+  `apps/server/package.json`. See "Version numbering" below. The first release,
+  `0.1.17-kiteport.0`, used the old `<upstream-base>-kiteport.<build>` scheme.
 - **Independence**: own port 3774, home `~/.kiteport`, service units (`dev.kiteport.server`,
   `kiteport.service`, `Kiteport` task), `KITEPORT_*` env vars, runtime cache, environment id. Never
   shells out to `t3`, never reads/writes `~/.t3`.
@@ -38,34 +37,46 @@
   service from `0.1.17-kiteport.0` to a staged local `0.1.18-kiteport.0` release and reconnected
   (issue #1). npm trusted publishing is configured for `kiteport/kiteport` + workflow
   `kiteport-release.yml`.
-- Same-base Kiteport builds (`.0` → `.1`) are not offered by the T3 Code 0.1.17 Update button
-  because the app compares core semver; see issue #48.
 - Web-client branding inside `apps/web` is minimal: Kiteport naming and the unofficial note, while
   upstream T3 Code copy and icons remain (issue #16).
 
-## Open: version numbering for app updates (issue #48, not decided)
+## Version numbering
+
+Kiteport and T3 Code version independently, like Flutter and Dart: a Kiteport release may or may not
+move the T3 base. A new T3 base is normally a minor bump; Kiteport-only features and fixes get normal
+minor and patch bumps. Whether an app can talk to a server is decided by
+`orchestrationProtocolVersion`, not by these versions.
+
+`t3codeBase` must equal `baseTag` in `scripts/kiteport/upstream-policy.json`
+(`check-upstream-diff.mjs` fails otherwise). It is what `--version`, `status`, `doctor` and the
+release notes show, and it replaces the package version wherever upstream code means "the T3 Code
+version": provider compatibility ranges, the triage source tag, telemetry's `t3CodeVersion`, and the
+bundled web client's `APP_VERSION`. The web client must not carry the Kiteport version: it asks every
+older T3 server it is connected to to install its own version.
 
 Checked 2026-12-24 by running candidate version strings through the T3 Code `v0.1.17` update
 functions (`resolveVersionMismatch`, `resolveFleetTargetVersion`, `collectServerUpdateTargets`,
-`newestCliReleaseVersion`). This was a function-level check, not an end-to-end app run.
+`newestCliReleaseVersion`), not in an end-to-end app run:
 
-- **The app asks for upstream's version, not ours.** The environment row's Update button always
-  requests the app's own version. Update everything requests the app's new version unless our npm
-  version sorts higher, and `0.1.18-kiteport.0` sorts below `0.1.18`. After a real T3 0.1.18 release
-  the app would therefore request `kiteport@0.1.18`, which we do not publish (404). The 2026-12-23
-  verification did not show this because its mock desktop feed also offered `0.1.18-kiteport.0`.
-- **Mobile has this today.** It compares with upstream's GitHub releases, so it offers a
-  `0.1.17-kiteport.N` server `0.1.17`.
-- **No static number shows the button for a same-base build while the app itself is current.** In
-  that state the app compares only the installed core version with its own and never asks npm.
-- **`servedAppReleaseAtom` will not fix the desktop app.** It is on an unmerged upstream branch
-  (`factory/issue-58811-a1797533265`, `0815b8b56e4`) and returns nothing in Electron.
+- **The app asks for upstream's version, not ours.** The environment row's Update button requests the
+  app's own version, and mobile requests upstream's newest release. With `0.1.17-kiteport.N` that
+  meant requests for `kiteport@0.1.17` or `kiteport@0.1.18`, which are never published (404).
+  `1.0.0` sorts above T3's versions, so neither prompts.
+- **The app's Update button is not a dependable update path.** While the app itself is current it
+  never asks npm, so no version string can show a new Kiteport build. It offers one only when the app
+  has its own update and its Local environment is off, and then also sends the Kiteport version to
+  ordinary T3 servers in the same run, where it fails. `kiteport update` is the supported path.
+- **Once T3 passes `1.0.0`**, apps newer than the installed Kiteport version will prompt again and
+  request T3's version. Before then, have the server answer a T3 version with the newest Kiteport
+  release; the client adopts the `targetVersion` in the reply.
+- **Upstream's `servedAppReleaseAtom` does not help the desktop app.** It is on an unmerged branch
+  (`0815b8b56e4`) and returns nothing in Electron.
 
-| Candidate                                  | Result in the 0.1.17 app                                                                                                                                                                                                                                                  |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep `X.Y.Z-kiteport.N`, remap on server   | Recommended. The server answers a bare `X.Y.Z` request with the newest Kiteport release; the client adopts the `targetVersion` in the reply. Not implemented or tested yet.                                                                                               |
-| Packed patch `0.1.1700`, `0.1.1701`        | Requests a real Kiteport version only when the app has its own update and its Local environment is off. Never flags a server on an old base within the same minor, and can send `0.1.1701` to ordinary T3 servers. Base patch 0 is ambiguous (`0.2.0` build 1 = `0.2.1`). |
-| Own semver `1.x`                           | Same as packed patch, and the base is no longer visible.                                                                                                                                                                                                                  |
-| Below upstream, `0.0.x`                    | Permanent update prompt that requests an unpublished version; sorts below the published `0.1.17-kiteport.0`.                                                                                                                                                              |
-| Nightly-shaped `0.1.17-nightly.<date>.<n>` | Skipped by stable apps as a different channel, and mislabels the build.                                                                                                                                                                                                   |
-| Build metadata `0.1.17+kiteport.N`         | Builds compare as equal, so the service launcher rejects the update.                                                                                                                                                                                                      |
+| Rejected                                   | Why                                                                                                 |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Keep `X.Y.Z-kiteport.N`                    | False update prompts that request unpublished versions, even when Kiteport has nothing newer.       |
+| Packed patch `0.1.1700`, `0.1.1701`        | Behaves like own semver, but harder to read; base patch 0 is ambiguous (`0.2.0` build 1 = `0.2.1`). |
+| Own semver from `0.2.0`                    | Overtaken as soon as T3 reaches `0.2.1`.                                                            |
+| Below upstream, `0.0.x`                    | Permanent update prompt; sorts below the published `0.1.17-kiteport.0`.                             |
+| Nightly-shaped `0.1.17-nightly.<date>.<n>` | Skipped by stable apps as a different channel, and mislabels the build.                             |
+| Build metadata `0.1.17+kiteport.N`         | Builds compare as equal, so the service launcher rejects the update.                                |
