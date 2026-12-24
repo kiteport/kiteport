@@ -212,6 +212,7 @@ jobs:
           else
             gh release create "v${version}" release-assets/* \
               --title "Kiteport v${version}" \
+              --notes "Built on T3 Code v$(jq -r .t3codeBase apps/server/package.json)." \
               --generate-notes
           fi
 

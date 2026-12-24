@@ -15,6 +15,16 @@ const policy = JSON.parse(
 );
 const base = process.argv[2] ?? policy.baseTag;
 
+const { t3codeBase } = JSON.parse(
+  fs.readFileSync(path.join(root, "apps/server/package.json"), "utf8"),
+);
+if (`v${t3codeBase}` !== policy.baseTag) {
+  console.error(
+    `apps/server/package.json t3codeBase (${t3codeBase}) does not match upstream-policy.json baseTag (${policy.baseTag}).`,
+  );
+  process.exit(1);
+}
+
 const git = (args) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 

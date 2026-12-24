@@ -10,10 +10,10 @@ export function printCliVersion(): void {
     !NO_COLOR &&
     ((!!FORCE_COLOR && FORCE_COLOR !== "0" && FORCE_COLOR.toLowerCase() !== "false") ||
       process.stdout.isTTY === true);
-  const { version } = packageJson;
+  const { version, t3codeBase } = packageJson;
   process.stdout.write(
     color
-      ? `\x1b[1mkiteport\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m\n\x1b[2mUnofficial; not affiliated with T3 Tools, Inc. or Anthropic.\x1b[0m\n`
-      : `kiteport v${version}\nUnofficial; not affiliated with T3 Tools, Inc. or Anthropic.\n`,
+      ? `\x1b[1mkiteport\x1b[0m \x1b[2mv\x1b[0m\x1b[1m${version}\x1b[0m (T3 Code ${t3codeBase})\n\x1b[2mUnofficial; not affiliated with T3 Tools, Inc. or Anthropic.\x1b[0m\n`
+      : `kiteport v${version} (T3 Code ${t3codeBase})\nUnofficial; not affiliated with T3 Tools, Inc. or Anthropic.\n`,
   );
 }

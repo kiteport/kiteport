@@ -1,6 +1,6 @@
 {
   "name": "kiteport",
-  "version": "0.1.17-kiteport.0",
+  "version": "1.0.0",
   "description": "Kiteport: T3 Code environments for Claude Code Cloud — every thread runs in its own cloud VM. Unofficial; not affiliated with T3 Tools, Inc. or Anthropic.",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -115,5 +115,6 @@
   },
   "engines": {
     "node": "^22.16 || ^23.11 || >=24.10"
-  }
+  },
+  "t3codeBase": "0.1.17"
 }
