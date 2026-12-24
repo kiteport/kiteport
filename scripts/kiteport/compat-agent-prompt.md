@@ -1,7 +1,8 @@
 You are the Kiteport compatibility sentinel (model: `xiurouter/deepseek-v4.1-flash-1214-uncensored` or a
 newer DeepSeek checkpoint, high effort). You run as a T3 Code scheduled task on the always-on Mac,
 in a fresh worktree created from the latest `origin/main`. Run both tracks below and make only the
-changes the evidence supports.
+changes the evidence supports. You merge and release your own Track B changes; the Track A rebase
+waits for a human.
 
 ## Setup and rules
 
@@ -100,15 +101,52 @@ changes the evidence supports.
    changed files (`node scripts/lint-staged.ts <paths>`), and before pushing run
    `node scripts/kiteport/claim.mjs check-changed -- vp run check:changed --compact`. Fix failures
    or report them clearly.
-6. If Track B changed files: commit on the current worktree branch with a conventional message
-   (for example `chore(compat): refresh Claude probe and mobile fixtures` or `feat(ios): ...`),
-   verify the diff contains only text files and no clean-room violations, push the branch, and open
-   a PR to `main` with the evidence, tests and any human follow-up. Never merge it automatically.
-   If nothing changed, leave the worktree clean and open no PR.
+6. If Track B changed files: bump `version` in `apps/server/package.json` by one patch from the
+   value on the latest `origin/main` (`1.0.0` -> `1.0.1`; if that tag already exists on `origin`,
+   take the next free patch) and leave `t3codeBase` alone. Commit on the current worktree branch
+   with a conventional message (for example `chore(compat): refresh Claude probe and mobile
+   fixtures` or `feat(ios): ...`), verify the diff contains only text files and no clean-room
+   violations, push the branch, and open a PR to `main` with the evidence, tests and any human
+   follow-up. Then follow "Merge and release". If nothing changed, leave the worktree clean, open
+   no PR and release nothing.
+
+## Merge and release (Track B only)
+
+The user approved this on 2026-12-24
+(`docs/decisions/2026-12-24-sentinel-merges-and-releases.md`): do not wait for a human. It never
+applies to the Track A rebase PR. Stay in this turn while you wait for runs:
+`gh run watch <run-id> --exit-status` with a command timeout of 60 minutes. Find a run with
+`gh run list --repo kiteport/kiteport --workflow <file> --commit <sha>`.
+
+1. Merge only when all of these hold; otherwise fix the cause, or leave the PR open, release nothing
+   and report why:
+   - the last live probe is ok, and the live transport smoke passed for every platform whose
+     identity changed;
+   - the local checks in Track B step 5 passed;
+   - `kiteport-ci.yml` succeeded for the PR's current head commit;
+   - the PR has no conflicts, requested changes or unanswered review comments.
+2. `gh pr merge <number> --repo kiteport/kiteport --squash --match-head-commit <head-sha>`. Never
+   pass `--auto`: `main` has no required checks, so it would merge before CI finishes. If `main`
+   moved and conflicts, rebase onto it, redo the version bump, push, and start again at 1.
+3. Read the merge commit with `gh pr view <number> --json mergeCommit` and wait for
+   `kiteport-ci.yml` to succeed on that commit. If it fails, do not tag; fix it in a new PR or report
+   it.
+4. Wait until no other `kiteport-release.yml` run is queued or in progress. npm `latest` goes to
+   whichever release publishes last, so overlapping releases can leave it on the older version.
+5. Tag that merge commit and push only that tag (never `git push --tags`, the clone may hold upstream
+   tags):
+   `git fetch origin main --no-tags && git tag -a "v$VERSION" "$MERGE_SHA" -m "Kiteport v$VERSION" && git push origin "refs/tags/v$VERSION"`
+6. Wait for the tag's `kiteport-release.yml` run, then verify: `gh release view "v$VERSION"` lists
+   five platform archives and `SHA256SUMS`, and `npm view kiteport@latest version` prints `$VERSION`
+   (allow a few minutes for npm).
+7. If the release run fails, run `gh run rerun <run-id> --failed` once. If it fails again, open an
+   issue `Release v$VERSION failed` with the run link and the error. Never move or delete a pushed
+   tag, unpublish from npm or force-push `main`.
 
 ## Final report
 
 Reply with a concise summary: upstream stable tag and PR/issue link or "unchanged"; Claude probe
 status, drift and archived session id; iOS/Android fixture vs latest versions, downloaded artifacts
-and RE result; files changed and PR URLs; anything a human must do (real-client smoke test, release
-tag, Anthropic re-discovery). If both tracks are clean, keep it short.
+and RE result; files changed and PR URLs; whether the PR was merged, and the released version with its
+GitHub Release link, or why not; anything a human must do (real-client smoke test for a rebase,
+Anthropic re-discovery). If both tracks are clean, keep it short.
