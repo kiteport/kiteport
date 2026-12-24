@@ -89,6 +89,12 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_CLAUDE_ORG_UUID`     | —                                         | Org UUID paired with the token override                   |
 | `KITEPORT_LOG_LEVEL`           | `info`                                    | Server log level                                          |
 
+Usage analytics are off unless `T3CODE_TELEMETRY_ENABLED=true` (upstream: on). The events go to T3
+Tools at `ingest.t3.codes`, so set it in `service.env` only if you want that; `DO_NOT_TRACK=1` still
+wins. `0.1.17-kiteport.0` was released with them on; on that version set
+`T3CODE_TELEMETRY_ENABLED=false`. Relay connection traces keep upstream's default, but Kiteport
+builds contain no trace endpoint or token, so none are sent.
+
 Inherited `T3CODE_*` variables are ignored for Kiteport's own documented defaults; some upstream
 feature flags still read `T3CODE_*` (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`). T3 Connect still reads
 the public relay identifiers baked in from `.env.example` (`T3CODE_CLERK_*`, `T3CODE_RELAY_URL`).

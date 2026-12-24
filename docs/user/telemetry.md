@@ -1,5 +1,8 @@
 # Product usage data and diagnostics
 
+> **Kiteport:** this page describes stock T3 Code. Kiteport servers send no product usage events
+> unless you set `T3CODE_TELEMETRY_ENABLED=true`.
+
 Choose **Off**, **Minimal** (the default), or **Full** for telemetry. Usage events do not include prompts, responses or file contents. You can include conversation text in an [agent feedback](#agent-feedback) report that you preview and approve.
 
 Change the level in **Settings → General → Privacy & telemetry** in the web and desktop apps. Settings lists a computer only when its level differs from this device. The mobile app has no level: the computer a phone is connected to sends the usage events, at that computer's level.
