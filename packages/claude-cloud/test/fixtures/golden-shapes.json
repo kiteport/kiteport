@@ -36,7 +36,7 @@
   "eventEnvelope": ["sequence_num", "event_id", "event_type", "source", "created_at", "payload"],
   "essentialEventTypes": ["user", "system", "assistant", "result"],
   "mobile": {
-    "iosVersion": "1.261221.19",
-    "androidVersion": "1.261221.19"
+    "iosVersion": "1.261221.51",
+    "androidVersion": "1.261222.19"
   }
 }

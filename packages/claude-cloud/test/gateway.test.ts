@@ -300,7 +300,7 @@ describe("ClaudeCloudGateway", () => {
     expect(seen?.get("x-expected-account")).toBe("account-1");
     expect(seen?.get("x-client-request-id")).toMatch(/^[0-9a-f-]{36}$/);
     expect(seen?.get("anthropic-client-capabilities")).toContain("session_end_code_v1");
-    expect(seen?.get("user-agent")).toBe("Claude/50957381539 CFNetwork/3896.200.61 Darwin/27.2.0");
+    expect(seen?.get("user-agent")).toBe("Claude/51128446449 CFNetwork/3896.200.61 Darwin/27.2.0");
     expect(url).toBe("https://api.anthropic.com/v1/code/sessions?statuses=active&limit=100");
   });
 });

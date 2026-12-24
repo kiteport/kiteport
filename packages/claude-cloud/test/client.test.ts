@@ -127,7 +127,7 @@ describe("ClaudeCloudClient", () => {
     expect(post.url).toContain("/v1/sessions?beta=true");
     expect(post.headers.get("anthropic-beta")).toContain("ccr-byoc-2025-07-29");
     expect(post.headers.get("anthropic-client-platform")).toBe("ios");
-    expect(post.headers.get("anthropic-client-version")).toBe("1.261221.19");
+    expect(post.headers.get("anthropic-client-version")).toBe("1.261221.51");
     expect(post.headers.get("anthropic-device-id")).toBe("device-test");
     expect(post.headers.get("authorization")).toBe("Bearer token-test");
     expect(post.body).toMatchObject({
