@@ -13,19 +13,33 @@ describe("transport profiles", () => {
     const iosHeaders = ios.headers({
       deviceId: "11111111-2222-3333-4444-555555555555",
       timeZone: "Europe/Warsaw",
+      requestId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      accountUuid: "22222222-3333-4444-8555-666666666666",
     });
     expect(iosHeaders["anthropic-client-platform"]).toBe("ios");
     expect(iosHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
     expect(iosHeaders["anthropic-client-version"]).toBe("1.261221.19");
     expect(iosHeaders["anthropic-client-build"]).toBe("50957381539");
-    expect(iosHeaders["anthropic-client-os-version"]).toBe("26.2");
-    expect(iosHeaders["anthropic-client-form-factor"]).toBe("phone");
+    expect(iosHeaders["anthropic-client-os-version"]).toBe("27.2.1");
+    expect(iosHeaders["anthropic-client-form-factor"]).toBeUndefined();
     expect(iosHeaders["anthropic-client-timezone"]).toBe("Europe/Warsaw");
     expect(iosHeaders["anthropic-device-id"]).toBe("11111111-2222-3333-4444-555555555555");
-    expect(iosHeaders["user-agent"]).toContain("Claude/1.261221.19");
+    expect(iosHeaders["user-agent"]).toBe("Claude/50957381539 CFNetwork/3896.200.61 Darwin/27.2.0");
+    expect(iosHeaders["accept-language"]).toBe("en-PL, pl-PL;q=0.9");
+    expect(iosHeaders["anthropic-client-capabilities"]).toContain("session_end_code_v1");
+    expect(iosHeaders["x-client-request-id"]).toBe("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    expect(iosHeaders["x-expected-account"]).toBe("22222222-3333-4444-8555-666666666666");
+    const generated = ios.headers({ deviceId: "d" });
+    expect(generated["x-client-request-id"]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(generated["x-expected-account"]).toBeUndefined();
     expect(
       ios.headers({ deviceId: "d", formFactor: "tablet" })["anthropic-client-form-factor"],
     ).toBe("tablet");
+    expect(
+      ios.headers({ deviceId: "d", clientVersion: "9.9.9", clientBuild: "123" })["user-agent"],
+    ).toBe("Claude/123 CFNetwork/3896.200.61 Darwin/27.2.0");
 
     const android = transportProfile("android");
     const androidHeaders = android.headers({
@@ -84,14 +98,29 @@ describe("transport profiles", () => {
       deviceId: "dev",
       token: "tok",
       organizationUuid: "org",
+      accountUuid: "acct",
+      requestId: "req-1",
       beta: BETA.environments,
     });
     expect(headers.authorization).toBe("Bearer tok");
     expect(headers["anthropic-version"]).toBe("2023-06-01");
     expect(headers["x-organization-uuid"]).toBe("org");
+    expect(headers["x-expected-account"]).toBe("acct");
+    expect(headers["x-client-request-id"]).toBe("req-1");
     expect(headers["anthropic-beta"]).toBe("environments-2025-11-01");
     expect(headers["anthropic-client-platform"]).toBe("ios");
     expect(headers.cookie).toBeUndefined();
+    // The ios profile keeps the captured relative header order for the headers it owns.
+    const order = Object.keys(headers);
+    expect(order.indexOf("x-client-request-id")).toBeLessThan(order.indexOf("user-agent"));
+    expect(order.indexOf("user-agent")).toBeLessThan(order.indexOf("x-expected-account"));
+    expect(order.indexOf("anthropic-client-app")).toBeLessThan(
+      order.indexOf("anthropic-client-build"),
+    );
+    expect(order.indexOf("anthropic-version")).toBeLessThan(order.indexOf("x-organization-uuid"));
+    expect(order.indexOf("x-organization-uuid")).toBeLessThan(
+      order.indexOf("anthropic-client-platform"),
+    );
 
     const androidHeaders = buildRequestHeaders({
       profile: transportProfile("android"),

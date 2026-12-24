@@ -20,7 +20,11 @@ function makeGateway(overrides: Partial<ConstructorParameters<typeof ClaudeCloud
   const gateway = new ClaudeCloudGateway({
     profile: transportProfile("ios"),
     deviceId: "device-1",
-    auth: async () => ({ token: "test-token", organizationUuid: "org-1" }),
+    auth: async () => ({
+      token: "test-token",
+      organizationUuid: "org-1",
+      accountUuid: "account-1",
+    }),
     minSpacingMs: 0,
     sleep: async (ms) => {
       sleeps.push(ms);
@@ -293,6 +297,10 @@ describe("ClaudeCloudGateway", () => {
     expect(seen?.get("authorization")).toBe("Bearer test-token");
     expect(seen?.get("anthropic-client-platform")).toBe("ios");
     expect(seen?.get("x-organization-uuid")).toBe("org-1");
+    expect(seen?.get("x-expected-account")).toBe("account-1");
+    expect(seen?.get("x-client-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(seen?.get("anthropic-client-capabilities")).toContain("session_end_code_v1");
+    expect(seen?.get("user-agent")).toBe("Claude/50957381539 CFNetwork/3896.200.61 Darwin/27.2.0");
     expect(url).toBe("https://api.anthropic.com/v1/code/sessions?statuses=active&limit=100");
   });
 });

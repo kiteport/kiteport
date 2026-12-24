@@ -120,6 +120,19 @@ describe("Claude OAuth credential sources", () => {
     expect(credentials).toBeUndefined();
   });
 
+  it("reads accountUuid from the credentials JSON", () => {
+    const credentials = readCliOAuthCredentials({
+      platform: "darwin",
+      env: {},
+      homedir: NO_HOME,
+      readKeychain: () =>
+        JSON.stringify({
+          claudeAiOauth: { accessToken: "token", accountUuid: "account-uuid" },
+        }),
+    });
+    expect(credentials?.accountUuid).toBe("account-uuid");
+  });
+
   it("reports the env override as an authenticated, non-expired session", () => {
     const session = readOAuthSession(1_000, {
       platform: "linux",

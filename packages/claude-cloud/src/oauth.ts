@@ -23,6 +23,7 @@ export interface CliOAuthCredentials {
 
 export interface ClaudeCliAccount {
   readonly emailAddress?: string;
+  readonly accountUuid?: string;
   readonly organizationUuid?: string;
   readonly organizationName?: string;
   readonly subscriptionType?: string;
@@ -118,6 +119,7 @@ function parseAccountBlock(account: unknown): ClaudeCliAccount {
       : undefined;
   return {
     ...(str("emailAddress") !== undefined ? { emailAddress: str("emailAddress")! } : {}),
+    ...(str("accountUuid") !== undefined ? { accountUuid: str("accountUuid")! } : {}),
     ...(str("organizationUuid") !== undefined
       ? { organizationUuid: str("organizationUuid")! }
       : {}),
@@ -297,6 +299,7 @@ export function writeBrowserOAuthRecord(homeDir: string, record: BrowserOAuthRec
     },
     account: {
       ...(account.emailAddress !== undefined ? { emailAddress: account.emailAddress } : {}),
+      ...(account.accountUuid !== undefined ? { accountUuid: account.accountUuid } : {}),
       ...(account.displayName !== undefined ? { displayName: account.displayName } : {}),
       ...(account.organizationUuid !== undefined
         ? { organizationUuid: account.organizationUuid }
