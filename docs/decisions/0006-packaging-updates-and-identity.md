@@ -42,3 +42,30 @@
   because the app compares core semver; see issue #48.
 - Web-client branding inside `apps/web` is minimal: Kiteport naming and the unofficial note, while
   upstream T3 Code copy and icons remain (issue #16).
+
+## Open: version numbering for app updates (issue #48, not decided)
+
+Checked 2026-12-24 by running candidate version strings through the T3 Code `v0.1.17` update
+functions (`resolveVersionMismatch`, `resolveFleetTargetVersion`, `collectServerUpdateTargets`,
+`newestCliReleaseVersion`). This was a function-level check, not an end-to-end app run.
+
+- **The app asks for upstream's version, not ours.** The environment row's Update button always
+  requests the app's own version. Update everything requests the app's new version unless our npm
+  version sorts higher, and `0.1.18-kiteport.0` sorts below `0.1.18`. After a real T3 0.1.18 release
+  the app would therefore request `kiteport@0.1.18`, which we do not publish (404). The 2026-12-23
+  verification did not show this because its mock desktop feed also offered `0.1.18-kiteport.0`.
+- **Mobile has this today.** It compares with upstream's GitHub releases, so it offers a
+  `0.1.17-kiteport.N` server `0.1.17`.
+- **No static number shows the button for a same-base build while the app itself is current.** In
+  that state the app compares only the installed core version with its own and never asks npm.
+- **`servedAppReleaseAtom` will not fix the desktop app.** It is on an unmerged upstream branch
+  (`factory/issue-58811-a1797533265`, `0815b8b56e4`) and returns nothing in Electron.
+
+| Candidate                                  | Result in the 0.1.17 app                                                                                                                                                                                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep `X.Y.Z-kiteport.N`, remap on server   | Recommended. The server answers a bare `X.Y.Z` request with the newest Kiteport release; the client adopts the `targetVersion` in the reply. Not implemented or tested yet.                                                                                               |
+| Packed patch `0.1.1700`, `0.1.1701`        | Requests a real Kiteport version only when the app has its own update and its Local environment is off. Never flags a server on an old base within the same minor, and can send `0.1.1701` to ordinary T3 servers. Base patch 0 is ambiguous (`0.2.0` build 1 = `0.2.1`). |
+| Own semver `1.x`                           | Same as packed patch, and the base is no longer visible.                                                                                                                                                                                                                  |
+| Below upstream, `0.0.x`                    | Permanent update prompt that requests an unpublished version; sorts below the published `0.1.17-kiteport.0`.                                                                                                                                                              |
+| Nightly-shaped `0.1.17-nightly.<date>.<n>` | Skipped by stable apps as a different channel, and mislabels the build.                                                                                                                                                                                                   |
+| Build metadata `0.1.17+kiteport.N`         | Builds compare as equal, so the service launcher rejects the update.                                                                                                                                                                                                      |
