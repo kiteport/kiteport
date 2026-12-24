@@ -184,8 +184,9 @@ To exercise the real app's Update button without publishing a release:
    by default and expire after 2 days if unused). After that, release workflows publish via OIDC
    with provenance and need no npm token.
 
-3. Push tag `v<version>` (next: `v1.0.0`). `.github/workflows/kiteport-release.yml`
-   builds the web client/server bundle once, then on native runners for darwin-arm64, linux-x64,
+3. Push tag `v<version>`, one release at a time (npm `latest` goes to whichever run publishes
+   last). The daily sentinel does this itself for its own patch releases.
+   `.github/workflows/kiteport-release.yml` builds the web client/server bundle once, then on native runners for darwin-arm64, linux-x64,
    linux-arm64, win32-x64 and win32-arm64 builds the resource monitor, single executable and
    archive, smoke-tests each archive (`--version` and a live `serve`), creates the GitHub Release
    with `SHA256SUMS`, and stages/publishes `kiteport@<version>` to npm via trusted publishing.
@@ -229,7 +230,10 @@ GitHub Actions workflow. It has two tracks, both defined in
 2. **Claude Cloud probe + mobile app RE**: runs one tiny Claude Cloud session through Kiteport's
    client and archives it, checks AI drift against the golden fixtures, compares App Store / Google
    Play app versions with the fixtures, downloads the latest IPA/APK outside git, reverse-engineers
-   changed binaries, updates fixtures/transport/docs, runs tests, and opens a PR for changes.
+   changed binaries, updates fixtures/transport/docs, runs tests, and opens a PR for changes. When
+   the live checks and CI pass, the sentinel merges that PR itself and releases it as the next patch
+   version (see
+   [the decision](./decisions/2026-12-24-sentinel-merges-and-releases.md)). No changes, no release.
 
 The task lives in T3 Code's own state on this Mac. The repo records everything needed to recreate it:
 
