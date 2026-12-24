@@ -106,3 +106,16 @@ scheduled task on the always-on Mac (superseding the workflow-artifact upload no
 `~/kiteport/tmp/mobile-apps/` in the T3 sentinel run (gitignored in the main checkout, outside the
 task worktree), and the sentinel agent archives new versions to the NAS. Downloaded binaries and
 dumps remain outside git; the clean-room rule is unchanged.
+
+## Addendum (2026-12-24, iOS 1.261221.51 and Android 1.261222.19 refresh)
+
+The App Store iOS app was updated to `1.261221.51` (build `51128446449`; IPA 68,368,993 bytes,
+SHA-256 `7647e00dcbfa7c6cc6fde7465c523842598b6fc159d53f98ecbcfdf594078e02`) and Google Play Android
+to `1.261222.19` (versionCode `26122219`; base APK 73,998,652 bytes, SHA-256
+`41c49c84f7c222f777f119d442c7fdd76ba420ddc74a9d9cc341226cff08ffeb`, plus `config.arm64_v8a`
+7,381,936 bytes and `config.xxhdpi` 57,242 bytes). Both were downloaded by the sentinel probe/manual
+`goopdl` into `~/kiteport/tmp/mobile-apps/`, unpacked and re-analyzed outside git with the derived
+facts (version/build, header names, identity disassembly, one new Android `anthropic-client-hour-cycle`
+header) committed. Artifacts and dumps live in `ios/1.261221.51/` and `android/1.261222.19/` (local
+and mirrored to `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/`); no binary content is in
+git.
