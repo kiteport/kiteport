@@ -123,8 +123,9 @@ the T3 Code app as separate environments.
   in the real T3 Code (Beta) 0.1.17 app against a scratch service, with a mock desktop feed and the
   old scheme: Update everything called `server.getNpmRelease`, staged `0.1.18-kiteport.0` through
   `server.updateServer`, restarted the service on it and the app reconnected.
-- **First release published**: `v0.1.17-kiteport.0` (GitHub Release + npm `kiteport` latest) exists,
-  so `service install`/`up` can download the runtime.
+- **Releases**: `v1.0.0` (2026-12-24) is the first with Kiteport's own numbering; the only earlier one
+  is `v0.1.17-kiteport.0`. A plain `kiteport update` from that release to `1.0.0` was verified on macOS
+  arm64, without a background service.
 
 For a source checkout, pre-create the pinned runtime under the base dir (default `~/.kiteport`; with
 `--base-dir <scratch>` use `<scratch>/runtime/versions/`):
@@ -190,6 +191,9 @@ To exercise the real app's Update button without publishing a release:
    linux-arm64, win32-x64 and win32-arm64 builds the resource monitor, single executable and
    archive, smoke-tests each archive (`--version` and a live `serve`), creates the GitHub Release
    with `SHA256SUMS`, and stages/publishes `kiteport@<version>` to npm via trusted publishing.
+   If a build job ends as cancelled with "The job was not acquired by Runner", GitHub had no runner
+   free and nothing was published: `gh run rerun <run-id> --failed -R kiteport/kiteport` finishes the
+   same tag. npm can take a few minutes to list the version after the publish step succeeds.
 4. Verify the published paths:
    - On a clean home (`KITEPORT_HOME` in a scratch dir, unused port), `npx kiteport up` downloads
      the runtime, installs the service and prints a working pairing link.
