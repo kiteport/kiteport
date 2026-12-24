@@ -5,14 +5,14 @@ The mobile apps are official Claude Code cloud-session clients: they reach `api.
 without claude.ai's Cloudflare wall and their client identity marks messages as human controllers
 on Anthropic's side.
 
-## Reverse-engineering status (2026-12-23)
+## Reverse-engineering status (2026-12-23; iOS runtime capture 2026-12-23)
 
-| Client                            | Binary RE done?                                                                                                                                                    | Live API verified?                                                                                                                | What exists today                                                                                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261221.19` (App Store latest on 2026-12-23) unpacked and statically analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) | **Yes** — full cloud-session loop with the derived iOS headers + CLI OAuth bearer; session `origin` = `ios`                       | `ios` profile sends the decoded app identity headers (platform, app, version, build, OS version, form factor, device id, IANA timezone)                                              |
-| **Android**                       | **Yes** — Google Play APK `1.261221.19` (base + 2 config splits) unpacked and statically analyzed (`jadx`, `strings`)                                              | **Yes** — full cloud-session loop with the derived Android headers + CLI OAuth bearer; session `origin` = `android`               | `android` profile sends the decoded app identity headers (platform, app, version, build=versionCode, OS version=API level, device id, IANA timezone)                                 |
-| **Web** (claude.ai/code)          | **No** — no HAR capture of the frontend                                                                                                                            | Partly: `api.anthropic.com` endpoints with `web_claude_ai` headers work; website endpoints are Cloudflare-protected (403 to curl) | `web` transport profile (platform header + Chrome UA) as a fallback; the persistent browser profile's claude.ai login is exchanged for a Claude Code OAuth grant by `kiteport login` |
-| **Claude Code CLI** (`cli-oauth`) | Not needed — OAuth login read from the keychain / credentials file                                                                                                 | **Yes** — original black-box probe path                                                                                           | `cli-oauth` profile + the OAuth bearer used by every transport profile today                                                                                                         |
+| Client                            | Binary RE done?                                                                                                                                                                       | Live API verified?                                                                                                                | What exists today                                                                                                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261221.19` unpacked/analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) plus a live Proxyman capture of the app on iOS 27.2.1 (2026-12-23) | **Yes** — full cloud-session loop with the runtime-captured iOS headers + CLI OAuth bearer; session `origin` = `ios`              | `ios` profile sends the runtime-captured identity headers (platform, app, version, build, OS version, device id, IANA timezone, capabilities, per-request request id, expected account) |
+| **Android**                       | **Yes** — Google Play APK `1.261221.19` (base + 2 config splits) unpacked and statically analyzed (`jadx`, `strings`)                                                                 | **Yes** — full cloud-session loop with the derived Android headers + CLI OAuth bearer; session `origin` = `android`               | `android` profile sends the decoded app identity headers (platform, app, version, build=versionCode, OS version=API level, device id, IANA timezone)                                    |
+| **Web** (claude.ai/code)          | **No** — no HAR capture of the frontend                                                                                                                                               | Partly: `api.anthropic.com` endpoints with `web_claude_ai` headers work; website endpoints are Cloudflare-protected (403 to curl) | `web` transport profile (platform header + Chrome UA) as a fallback; the persistent browser profile's claude.ai login is exchanged for a Claude Code OAuth grant by `kiteport login`    |
+| **Claude Code CLI** (`cli-oauth`) | Not needed — OAuth login read from the keychain / credentials file                                                                                                                    | **Yes** — original black-box probe path                                                                                           | `cli-oauth` profile + the OAuth bearer used by every transport profile today                                                                                                            |
 
 ## iOS app analysis (Claude `1.261221.19`, build `50957381539`)
 
@@ -40,24 +40,30 @@ traced as an HTTP header, `CCR_SESSION_REPLY` became `CCR_SESSION_MESSAGE_REPLY`
 
 The binary builds an Anthropic client-header set (`ClaudeNetworkingCommon`), including:
 
-| Header                         | Value the app sends                                        | How it was derived                                                    |
-| ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------- |
-| `Anthropic-Client-Platform`    | `ios`                                                      | header name in binary; `ios` accepted live and yields `origin: ios`   |
-| `Anthropic-Client-App`         | `com.anthropic.claude`                                     | code reads `Bundle.main` identifier and puts it in this header        |
-| `Anthropic-Client-Version`     | `CFBundleShortVersionString` → `1.261221.19`               | disassembly of the header builder (`CFBundleShortVersionString`)      |
-| `Anthropic-Client-Build`       | `CFBundleVersion` → `50957381539`                          | disassembly (`CFBundleVersion`)                                       |
-| `Anthropic-Client-OS-Version`  | current iOS version                                        | header builder; Kiteport emulates `26.2`                              |
-| `Anthropic-Client-Form-Factor` | `phone`, `tablet`, or `computer`                           | decoded string literals in the form-factor function                   |
-| `Anthropic-Device-ID`          | persistent random device UUID                              | header name in binary; same name used by Kiteport                     |
-| `anthropic-client-timezone`    | `TimeZone.current.identifier` (IANA, e.g. `Europe/Warsaw`) | disassembly calls `TimeZone.current.identifier` then sets this header |
+| Header                          | Value the app sends                                                                                                                                               | How it was derived                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `Anthropic-Client-Platform`     | `ios`                                                                                                                                                             | binary + runtime capture                                                                                                         |
+| `Anthropic-Client-App`          | `com.anthropic.claude`                                                                                                                                            | binary (`Bundle.main` identifier) + runtime capture                                                                              |
+| `Anthropic-Client-Version`      | `CFBundleShortVersionString` → `1.261221.19`                                                                                                                      | binary + runtime capture (`1.261218.19` in capture)                                                                              |
+| `Anthropic-Client-Build`        | `CFBundleVersion` → `50957381539`                                                                                                                                 | binary + runtime capture (`50433805564` in capture)                                                                              |
+| `Anthropic-Client-OS-Version`   | current iOS version → capture `27.2.1`                                                                                                                            | header builder; Kiteport emulates `27.2.1`                                                                                       |
+| `Anthropic-Client-Form-Factor`  | `phone`, `tablet`, or `computer`                                                                                                                                  | decoded in binary; only `/api/.../experiences` sent `phone`; absent on all captured `/v1/code/*` and `/v1/environment*` requests |
+| `Anthropic-Device-ID`           | persistent random device UUID                                                                                                                                     | binary + runtime capture                                                                                                         |
+| `anthropic-client-timezone`     | `TimeZone.current.identifier` (IANA, e.g. `Europe/Warsaw`)                                                                                                        | binary + runtime capture (present on reads, absent on POST/PUT)                                                                  |
+| `User-Agent`                    | `Claude/<build> CFNetwork/3896.200.61 Darwin/27.2.0`                                                                                                              | runtime capture: uses **build** (`50433805564` for 1.261218.19; Kiteport substitutes `50957381539`), not version                 |
+| `Accept-Language`               | `en-PL, pl-PL;q=0.9` (device locale)                                                                                                                              | runtime capture                                                                                                                  |
+| `X-Client-Request-Id`           | fresh UUID per request                                                                                                                                            | runtime capture                                                                                                                  |
+| `X-Expected-Account`            | account UUID                                                                                                                                                      | runtime capture; every captured request carried it                                                                               |
+| `Anthropic-Client-Capabilities` | endpoint-specific comma list (e.g. `artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1`) | runtime capture; variants recorded below                                                                                         |
 
-Header names also present in the binary whose exact value formats were **not** decoded (Kiteport
-does not guess them): `Anthropic-Client-Capabilities`, `Anthropic-Client-Content-Width`,
-`Anthropic-Client-Analytics`, `Anthropic-Client-Request-Reason`, `anthropic-client-hour-cycle`,
-`X-Client-Request-Id`. The app also has `X-Ccr-Reads-Ahead-Of-Record` (events reads),
-`X-Claude-Local-Route`, `anthropic-alt-hosts` (request failover), and trusted-device headers
-(`X-Trusted-Device-Id`, `X-Trusted-Device-Timestamp`, `X-Trusted-Device-Signature`,
-`X-Trusted-Device-Token`, `X-Target-Device-Id`).
+Header names known from the binary whose values were **absent from every captured cloud-session
+request** (kept omitted rather than invented): `Anthropic-Client-Content-Width`,
+`Anthropic-Client-Analytics`, `Anthropic-Client-Request-Reason`, `anthropic-client-hour-cycle`.
+The app also has `X-Ccr-Reads-Ahead-Of-Record` (events reads), `X-Claude-Local-Route`,
+`anthropic-alt-hosts` (request failover), and trusted-device headers (`X-Trusted-Device-Id`,
+`X-Trusted-Device-Timestamp`, `X-Trusted-Device-Signature`, `X-Trusted-Device-Token`,
+`X-Target-Device-Id`). Captured cloud-session requests also carried Datadog RUM/APM headers
+(`traceparent`, `tracestate`, `baggage`, `x-datadog-*`) which Kiteport omits.
 
 ### Auth model observed in the binary
 
@@ -77,6 +83,10 @@ does not guess them): `Anthropic-Client-Capabilities`, `Anthropic-Client-Content
   0600, auto-refreshed on use). The CLI bearer is verified live against
   `api.anthropic.com/v1/code/*`; the `sessionKey` / device-bound-session path is inferred from the
   binary and not exercised by Kiteport. The OAuth token is account-level, not an iOS-app token.
+- **Runtime capture (2026-12-23)**: the real app routed cloud-session traffic to
+  `https://claude.ai/v1/code/*` with `Cookie: sessionKey=…; __cf_bm=…; _cfuvid=…`,
+  `X-Expected-Account: <account uuid>`, and **no `Authorization` header** (captured on app
+  `1.261218.19` / build `50433805564`, iOS `27.2.1`). Kiteport still sends the OAuth bearer.
 
 ### Cloud-session protocol surface used by the app
 
@@ -227,6 +237,44 @@ App links for `https://claude.ai` and `https://claude-ai.staging.ant.dev`; URL s
 `claude-artifact-mute`, `claude-hub-permission`, `claude-question-reply`; OnePassword callback
 path `/v1/code/<id>/onepassword/callback`.
 
+## Runtime capture (2026-12-23)
+
+A live Proxyman capture of the App Store app (`1.261218.19`, build `50433805564`) on an iPhone running
+iOS `27.2.1` covered the Code tab list, create, events send, watch SSE, session detail, presence,
+rename and RPC calls. Derived facts (no cookies, ids or raw HAR committed):
+
+- **Every captured request** used the same UA (`Claude/50433805564 CFNetwork/3896.200.61
+  Darwin/27.2.0`), `Accept-Language: en-PL, pl-PL;q=0.9`, `Anthropic-Client-OS-Version: 27.2.1`,
+  a fresh `X-Client-Request-Id` UUID, `X-Expected-Account`, `x-organization-uuid`,
+  `Anthropic-Client-Version/Build/App/Device-ID` and `Anthropic-Client-Platform: ios`.
+  `Anthropic-Client-Form-Factor` was **not** sent on `/v1/code/*` (only two `/api/.../experiences`
+  requests carried `phone`).
+- **Observed header order** for a cloud-session GET (telemetry omitted): `Host`,
+  `X-Client-Request-Id`, `Anthropic-Client-Version`, `User-Agent`, `Cookie`,
+  `Anthropic-Client-OS-Version`, `X-Expected-Account`, `anthropic-client-timezone`,
+  `Anthropic-Client-App`, `Anthropic-Beta`, `Anthropic-Device-ID`, `Connection`,
+  `Anthropic-Client-Build`, `Accept-Language`, `Anthropic-Version`, `x-organization-uuid`,
+  `Anthropic-Client-Capabilities`, `Accept`, `Accept-Encoding`, `Anthropic-Client-Platform`.
+  URLSession's dictionary iteration still swaps a few unrelated pairs between requests; the ios
+  transport keeps this captured relative order for the headers it owns.
+- **Capabilities** varied by endpoint: list `artifacts_newest_first_v1,no_record_plans_v1,
+  session_end_code_v1,voice_device_lock_v1`; watch/create/presence
+  `artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,
+  session_end_code_v1,voice_device_lock_v1`; session detail added `foreground_v1,server_rows_v1`;
+  events send added `offline_refusal_v1` and `message_sender_v1`.
+- **Body shapes**: create is `POST /v1/code/sessions` with
+  `{config:{effort_level,model,sources}, environment_id, idempotency_key, product_surface:
+  "code-remote", title, title_generated}` and returns `{deduplicated, session}` (session id
+  `cse_…`). Events send is `{session_id, events:[{payload:{type:"user", uuid, message:{role:"user",
+  content:"Reply with OK"}}}, …]}` (plain string content for simple text) and returns
+  `{attestation_feedback, results:[{event_id, sequence_num, duplicate}]}`. Watch is
+  `GET /v1/code/sessions/watch?session_ids=<id>` (`Accept: text/event-stream`) with SSE events
+  `added`, `changed`, `sync`.
+- **Differences from Kiteport**: the app uses `claude.ai` + `sessionKey` cookie, Datadog trace
+  headers, `POST /v1/code/sessions` for create, and a plain-string user message content; Kiteport
+  still uses `api.anthropic.com` + OAuth bearer, `POST /v1/sessions?beta=true`, and content blocks
+  (both accepted live; switching create/auth is follow-up work).
+
 ## How closely are requests emulated?
 
 - Each transport profile has **one consistent client identity**: platform, app id, version, build,
@@ -234,10 +282,14 @@ path `/v1/code/<id>/onepassword/callback`.
   `~/.kiteport/device-id`), device IANA timezone, matching User-Agent and `Accept-Language`, plus
   `anthropic-version` and the account's OAuth bearer. Headers from different profiles are never
   mixed, and every request for a thread uses the same profile and device id.
-- The `ios` profile now sends the decoded identity headers above. Verified live (2026-12-22) with
-  the expanded header set: `kiteport probe` completed a cloud turn in ~7.5 s with 13 requests
-  (12–14 across runs depending on poll timing), and the session list/origin behaves as an
-  iOS-client session.
+- The `ios` profile sends the runtime-captured headers above: exact UA/build/OS/Accept-Language
+  template from the capture, `X-Client-Request-Id` (fresh UUID each request), `X-Expected-Account`
+  when the account UUID is available, `Anthropic-Client-Capabilities`, IANA timezone, device id,
+  and captured relative header order. `Anthropic-Client-Form-Factor` is omitted on cloud-session
+  requests unless a caller explicitly overrides it.
+- Verified live: `kiteport probe` completed cloud turns on 2026-12-22 (~7.5 s, 13 requests) and
+  re-verified on 2026-12-23 after adding the captured headers/UA (14 requests, all 200, session
+  `origin` = `ios`).
 - The `android` profile sends the decoded Android identity headers above (including
   `Anthropic-Client-Build: 26122119`, API-level `Anthropic-Client-OS-Version: 36`, IANA timezone
   and the derived Android User-Agent). Verified live (2026-12-23):
@@ -247,18 +299,23 @@ path `/v1/code/<id>/onepassword/callback`.
   - The bearer token comes from a Claude Code OAuth grant (CLI keychain or browser-login exchange);
     the real apps use a `sessionKey` cookie plus a device-bound session proof. An inspector
     correlating token origin with client headers could notice.
-  - Some iOS headers (`Anthropic-Client-Capabilities`, `Content-Width`, `Analytics`,
-    `Request-Reason`, `anthropic-client-hour-cycle`, `X-Client-Request-Id`) are known by name but
-    omitted because their value formats were not decoded.
+  - iOS telemetry headers (`traceparent`/`tracestate`/`baggage`/`x-datadog-*`) and Cloudflare
+    cookies are omitted; `Content-Width`, `Analytics`, `Request-Reason` and
+    `anthropic-client-hour-cycle` were absent from the captured cloud-session traffic and stay
+    omitted.
+  - iOS capabilities are sent with one representative cloud-session value (watch/create/presence)
+    rather than varying per endpoint; form factor is optional; `anthropic-client-timezone` is sent
+    on POSTs too where the app omits it on some writes. Header order is the captured relative order
+    for headers the client sets; Node's fetch stack still adds `Host`, `Connection`,
+    `Content-Length` and `Accept-Encoding` in its own positions.
+  - Kiteport's create path (`POST /v1/sessions?beta=true`) and block-style message content still
+    differ from the app's captured `POST /v1/code/sessions` body; auth/create changes are
+    follow-up work (issue #9 scope is the transport profile).
   - Android sends dynamic headers (`Anthropic-Client-Capabilities` with per-endpoint feature lists,
     `Anthropic-Client-Content-Width`, `Anthropic-Client-Analytics`,
     `anthropic-client-request-reason`, `X-Client-Request-Id`) that Kiteport omits; Play Integrity
-    and trusted-device enrollment are not implemented.
-  - The iOS User-Agent mimics `URLSession`'s default shape (`Claude/<version> CFNetwork/… Darwin/…`);
-    the CFNetwork/Darwin build numbers are approximated for the emulated OS version. The Android
-    User-Agent is the derived app format with the emulated API level `36`.
-  - No request was compared against a live capture from the running app; all facts are static
-    binary analysis plus live API acceptance tests.
+    and trusted-device enrollment are not implemented. The Android User-Agent is the derived app
+    format with the emulated API level `36`.
 
 ## Artifacts
 
@@ -272,7 +329,7 @@ path `/v1/code/<id>/onepassword/callback`.
 
 Metadata is tracked in `packages/claude-cloud/test/fixtures/mobile-app-versions.json`.
 
-## What was verified live (2026-12-22 iOS, 2026-12-23 iOS 1.261221.19 and Android)
+## What was verified live (2026-12-22 iOS, 2026-12-23 iOS 1.261221.19 + runtime headers and Android)
 
 With the iOS profile headers and the account's Claude Code OAuth bearer:
 
@@ -285,12 +342,13 @@ With the iOS profile headers and the account's Claude Code OAuth bearer:
 - `POST …/archive` → 200.
 - No device attestation / App Attest challenge appeared on any of these calls.
 
-With the iOS profile bumped to `1.261221.19` / build `50957381539` (2026-12-23):
+With the iOS profile bumped to `1.261221.19` / build `50957381539` (2026-12-23) and again after
+adding the runtime-captured headers/UA:
 
-- `KITEPORT_TRANSPORT=ios node apps/server/src/bin.ts probe` completed a cloud turn in ~8.2 s with
-  15 requests (all 200): `environments.list`, `sessions.create`, `sessions.get`, `events.send`,
-  `events.list`, `sessions.archive`; transcript contained `user`, `system/init`, `assistant`
-  (`pong`) and `result/success`, and the session was archived.
+- `node apps/server/src/bin.ts probe` completed cloud turns in ~8 s with 14–15 requests (all 200):
+  `environments.list`, `sessions.create`, `sessions.get`, `events.send`, `events.list`,
+  `sessions.archive`; transcript contained `user`, `system/init`, `assistant` (`pong`) and
+  `result/success`, and the session was archived.
 
 With `KITEPORT_TRANSPORT=android` and the decoded Android headers (2026-12-23):
 

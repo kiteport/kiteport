@@ -17,8 +17,17 @@ export const TRANSPORT_SETTINGS: ReadonlyArray<TransportSetting> = [
 /** From the decrypted Claude 1.261221.19 IPA (CFBundleShortVersionString / CFBundleVersion). */
 export const IOS_CLIENT_VERSION = "1.261221.19";
 export const IOS_CLIENT_BUILD = "50957381539";
-/** Emulated device OS version reported in Anthropic-Client-OS-Version (iOS 26.2; app binaries use SDK 27.2). */
-export const IOS_EMULATED_OS_VERSION = "26.2";
+/** Emulated device OS version reported in Anthropic-Client-OS-Version (runtime capture 2026-12-23). */
+export const IOS_EMULATED_OS_VERSION = "27.2.1";
+/** Real iOS 27.2.1 URLSession User-Agent captured from the running app (build, not app version). */
+export const IOS_USER_AGENT = `Claude/${IOS_CLIENT_BUILD} CFNetwork/3896.200.61 Darwin/27.2.0`;
+export const IOS_ACCEPT_LANGUAGE = "en-PL, pl-PL;q=0.9";
+/**
+ * Capability list the app sends on watch/create/presence requests in the 2026-12-23 capture.
+ * It negotiates optional server rows; per-endpoint subsets are documented in docs/mobile-transport.md.
+ */
+export const IOS_CLIENT_CAPABILITIES =
+  "artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1";
 /** From the Google Play Claude 1.261221.19 APK (versionName / versionCode). */
 export const ANDROID_CLIENT_VERSION = "1.261221.19";
 export const ANDROID_CLIENT_BUILD = "26122119";
@@ -44,6 +53,10 @@ export interface TransportProfile {
     readonly osVersion?: string | undefined;
     readonly formFactor?: "phone" | "tablet" | "computer" | undefined;
     readonly timeZone?: string | undefined;
+    readonly requestId?: string | undefined;
+    readonly accountUuid?: string | undefined;
+    readonly capabilities?: string | undefined;
+    readonly acceptLanguage?: string | undefined;
   }): Record<string, string>;
   /** Browser cookies (web profile only; optional). */
   readonly cookieHeader?: string;
@@ -68,24 +81,42 @@ const iosProfile: TransportProfile = {
   authMode: "oauth",
   description:
     "Claude for iOS (anthropic-client-platform: ios) with the account's OAuth bearer (primary mobile-first transport)",
-  headers: ({ deviceId, clientVersion, clientBuild, osVersion, formFactor, timeZone }) => {
+  headers: ({
+    deviceId,
+    clientVersion,
+    clientBuild,
+    osVersion,
+    formFactor,
+    timeZone,
+    requestId,
+    accountUuid,
+    capabilities,
+    acceptLanguage,
+  }) => {
     const version = clientVersion ?? IOS_CLIENT_VERSION;
-    // Derived from the Claude 1.261221.19 IPA (see docs/mobile-transport.md). The app also sends
-    // Anthropic-Client-{Capabilities,Content-Width,Analytics,Request-Reason} and
-    // anthropic-client-hour-cycle; their value formats were not decoded and are omitted rather than
-    // guessed.
+    const build = clientBuild ?? IOS_CLIENT_BUILD;
+    // Runtime capture of the 1.261218.19 app on iOS 27.2.1 (see docs/mobile-transport.md).
+    // `Anthropic-Client-Form-Factor` is absent on /v1/code/* requests (only /api experiences sent
+    // it), and Content-Width/Analytics/Request-Reason/hour-cycle were absent from cloud-session
+    // traffic; Form-Factor stays optional and the rest stay omitted rather than guessed.
     const zone = timeZone ?? defaultTimeZone();
     return {
-      "anthropic-client-platform": "ios",
-      "anthropic-client-app": CLAUDE_MOBILE_APP_ID,
+      // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- plain UUIDv4 request id header
+      "x-client-request-id": requestId ?? globalThis.crypto.randomUUID(),
       "anthropic-client-version": version,
-      "anthropic-client-build": clientBuild ?? IOS_CLIENT_BUILD,
-      "anthropic-client-os-version": osVersion ?? IOS_EMULATED_OS_VERSION,
-      "anthropic-client-form-factor": formFactor ?? "phone",
-      "anthropic-device-id": deviceId,
+      "user-agent": `Claude/${build} CFNetwork/3896.200.61 Darwin/27.2.0`,
+      ...(accountUuid !== undefined && accountUuid.length > 0
+        ? { "x-expected-account": accountUuid }
+        : {}),
       "anthropic-client-timezone": zone,
-      "user-agent": `Claude/${version} CFNetwork/3826.500.141 Darwin/25.1.0`,
-      "accept-language": "en-US,en;q=0.9",
+      "anthropic-client-app": CLAUDE_MOBILE_APP_ID,
+      "anthropic-device-id": deviceId,
+      "anthropic-client-build": build,
+      "accept-language": acceptLanguage ?? IOS_ACCEPT_LANGUAGE,
+      "anthropic-client-capabilities": capabilities ?? IOS_CLIENT_CAPABILITIES,
+      "anthropic-client-os-version": osVersion ?? IOS_EMULATED_OS_VERSION,
+      ...(formFactor !== undefined ? { "anthropic-client-form-factor": formFactor } : {}),
+      "anthropic-client-platform": "ios",
     };
   },
 };
@@ -182,19 +213,74 @@ export function transportProfile(id: TransportProfileId): TransportProfile {
   return PROFILES[id];
 }
 
+/** Relative header order observed on captured iOS /v1/code/* requests (telemetry headers omitted). */
+const IOS_HEADER_ORDER: ReadonlyArray<string> = [
+  "x-client-request-id",
+  "anthropic-client-version",
+  "user-agent",
+  "cookie",
+  "anthropic-client-os-version",
+  "x-expected-account",
+  "anthropic-client-timezone",
+  "anthropic-client-app",
+  "anthropic-beta",
+  "anthropic-device-id",
+  "anthropic-client-build",
+  "accept-language",
+  "anthropic-version",
+  "x-organization-uuid",
+  "anthropic-client-capabilities",
+  "authorization",
+  "accept",
+  "content-type",
+  "anthropic-client-platform",
+  "accept-encoding",
+];
+
+function orderHeaders(
+  headers: Record<string, string>,
+  order: ReadonlyArray<string>,
+): Record<string, string> {
+  const rank = new Map(order.map((name, index) => [name, index]));
+  return Object.fromEntries(
+    Object.entries(headers).toSorted(
+      ([left], [right]) => (rank.get(left) ?? order.length) - (rank.get(right) ?? order.length),
+    ),
+  );
+}
+
 /** Headers every request carries after profile + auth are applied. */
 export function buildRequestHeaders(input: {
   readonly profile: TransportProfile;
   readonly deviceId: string;
   readonly token?: string;
   readonly organizationUuid?: string;
+  readonly accountUuid?: string;
   readonly clientVersion?: string;
+  readonly clientBuild?: string;
+  readonly osVersion?: string;
+  readonly formFactor?: "phone" | "tablet" | "computer";
+  readonly timeZone?: string;
+  readonly requestId?: string;
+  readonly capabilities?: string;
+  readonly acceptLanguage?: string;
   readonly cookieHeader?: string;
   readonly beta?: string;
   readonly extra?: Record<string, string>;
 }): Record<string, string> {
   const headers: Record<string, string> = {
-    ...input.profile.headers({ deviceId: input.deviceId, clientVersion: input.clientVersion }),
+    ...input.profile.headers({
+      deviceId: input.deviceId,
+      ...(input.clientVersion !== undefined ? { clientVersion: input.clientVersion } : {}),
+      ...(input.clientBuild !== undefined ? { clientBuild: input.clientBuild } : {}),
+      ...(input.osVersion !== undefined ? { osVersion: input.osVersion } : {}),
+      ...(input.formFactor !== undefined ? { formFactor: input.formFactor } : {}),
+      ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
+      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+      ...(input.accountUuid !== undefined ? { accountUuid: input.accountUuid } : {}),
+      ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {}),
+      ...(input.acceptLanguage !== undefined ? { acceptLanguage: input.acceptLanguage } : {}),
+    }),
     "anthropic-version": ANTHROPIC_VERSION,
   };
   if (input.token !== undefined && input.token.length > 0) {
@@ -207,7 +293,7 @@ export function buildRequestHeaders(input: {
   if (cookie !== undefined && cookie.length > 0) headers.cookie = cookie;
   if (input.beta !== undefined && input.beta.length > 0) headers["anthropic-beta"] = input.beta;
   for (const [key, value] of Object.entries(input.extra ?? {})) headers[key.toLowerCase()] = value;
-  return headers;
+  return input.profile.id === "ios" ? orderHeaders(headers, IOS_HEADER_ORDER) : headers;
 }
 
 /** Beta flags observed for each endpoint. */

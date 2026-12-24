@@ -591,9 +591,14 @@ export class ClaudeCloudClient {
           refreshed.credentials.organizationUuid ??
           refreshed.account.organizationUuid ??
           live.organizationUuid;
+        const accountUuid =
+          refreshed.credentials.accountUuid ??
+          refreshed.account.accountUuid ??
+          live.account.accountUuid;
         return {
           token: refreshed.credentials.accessToken,
           ...(organizationUuid !== undefined ? { organizationUuid } : {}),
+          ...(accountUuid !== undefined ? { accountUuid } : {}),
         };
       }
       throw new ClaudeCloudError(
@@ -601,9 +606,11 @@ export class ClaudeCloudClient {
         "The Claude login has expired. Run `kiteport login` (or refresh the Claude Code CLI login) and try again.",
       );
     }
+    const accountUuid = credentials.accountUuid ?? live.account.accountUuid;
     return {
       token: credentials.accessToken,
       ...(live.organizationUuid !== undefined ? { organizationUuid: live.organizationUuid } : {}),
+      ...(accountUuid !== undefined ? { accountUuid } : {}),
     };
   }
 

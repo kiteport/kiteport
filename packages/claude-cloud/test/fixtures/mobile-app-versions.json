@@ -34,7 +34,101 @@
       "anthropic-client-hour-cycle",
       "X-Client-Request-Id"
     ],
-    "note": "IPA (1.261221.19, build 50957381539) was decrypted from the App Store, unpacked and statically analyzed (strings + disassembly). Compared with 1.261218.19 the version/build changed and there is app-side string/path churn outside the cloud protocol; no change was found in the identity header set, value derivations, auth model or cloud-session protocol surface Kiteport uses. Artifacts stay outside git: tmp/mobile-apps/ios/1.261221.19/ and NAS data/kiteport/mobile-apps/ios/1.261221.19/. The ios profile sends the decoded identity headers; header names whose value formats were not decoded are documented in docs/mobile-transport.md and omitted from requests."
+    "note": "IPA (1.261221.19, build 50957381539) was decrypted from the App Store, unpacked and statically analyzed (strings + disassembly). Compared with 1.261218.19 the version/build changed and there is app-side string/path churn outside the cloud protocol; no change was found in the identity header set, value derivations, auth model or cloud-session protocol surface Kiteport uses. Artifacts stay outside git: tmp/mobile-apps/ios/1.261221.19/ and NAS data/kiteport/mobile-apps/ios/1.261221.19/. The ios profile sends the decoded identity headers; header names whose value formats were not decoded are documented in docs/mobile-transport.md and omitted from requests. Runtime Proxyman capture (2026-12-23) decoded the remaining header values (Capabilities, X-Client-Request-Id, X-Expected-Account, exact User-Agent/Accept-Language) and showed form factor absent on /v1/code/* traffic; see runtimeCapture.",
+    "emulatedClientOsVersion": "27.2.1",
+    "runtimeCapturedAt": "2026-12-23",
+    "runtimeCapture": {
+      "appVersion": "1.261218.19",
+      "build": "50433805564",
+      "deviceOsVersion": "27.2.1",
+      "userAgent": "Claude/50433805564 CFNetwork/3896.200.61 Darwin/27.2.0",
+      "acceptLanguage": "en-PL, pl-PL;q=0.9",
+      "host": "claude.ai",
+      "auth": "Cookie sessionKey (+ Cloudflare __cf_bm/_cfuvid); no Authorization header",
+      "headerOrder": [
+        "Host",
+        "X-Client-Request-Id",
+        "Anthropic-Client-Version",
+        "User-Agent",
+        "Cookie",
+        "Anthropic-Client-OS-Version",
+        "X-Expected-Account",
+        "anthropic-client-timezone",
+        "Anthropic-Client-App",
+        "Anthropic-Beta",
+        "Anthropic-Device-ID",
+        "Connection",
+        "Anthropic-Client-Build",
+        "Accept-Language",
+        "Anthropic-Version",
+        "x-organization-uuid",
+        "Anthropic-Client-Capabilities",
+        "Accept",
+        "Accept-Encoding",
+        "Anthropic-Client-Platform"
+      ],
+      "headers": {
+        "presentOnAllCloudSessionRequests": [
+          "Anthropic-Client-Platform",
+          "Anthropic-Client-App",
+          "Anthropic-Client-Version",
+          "Anthropic-Client-Build",
+          "Anthropic-Client-OS-Version",
+          "Anthropic-Device-ID",
+          "User-Agent",
+          "Accept-Language",
+          "X-Client-Request-Id",
+          "X-Expected-Account",
+          "x-organization-uuid",
+          "Cookie"
+        ],
+        "conditional": {
+          "anthropic-client-timezone": "GET/read requests (e.g. sessions list/watch/session, environments); omitted on POST/PUT in capture",
+          "Anthropic-Client-Capabilities": "present on /v1/code/* requests with endpoint-specific values",
+          "Anthropic-Beta": "ccr-byoc-2025-07-29 on /v1/code/* and /v1/environment* requests",
+          "Anthropic-Version": "2023-06-01 on /v1/code/* and /v1/environment* requests"
+        },
+        "absentFromCloudSessionRequests": [
+          "Anthropic-Client-Form-Factor",
+          "Anthropic-Client-Content-Width",
+          "Anthropic-Client-Analytics",
+          "Anthropic-Client-Request-Reason",
+          "anthropic-client-hour-cycle",
+          "Authorization"
+        ]
+      },
+      "capabilitiesByEndpoint": {
+        "GET /v1/code/sessions": "artifacts_newest_first_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1",
+        "POST /v1/code/sessions": "artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1",
+        "GET /v1/code/sessions/watch": "artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1",
+        "GET /v1/code/sessions/{id}": "artifacts_newest_first_v1,foreground_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,server_rows_v1,session_end_code_v1,voice_device_lock_v1",
+        "POST /v1/code/sessions/{id}/events": "artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,offline_refusal_v1,session_end_code_v1,voice_device_lock_v1"
+      },
+      "endpoints": {
+        "list": "GET /v1/code/sessions?limit=200&include_pinned_beyond_page=true&include_files_at_risk=true&statuses=active&statuses=paused&statuses=provision_failed",
+        "create": "POST /v1/code/sessions",
+        "events": "POST /v1/code/sessions/{id}/events",
+        "stream": "GET /v1/code/sessions/watch?session_ids={id} (text/event-stream)"
+      },
+      "bodies": {
+        "createRequestKeys": [
+          "config",
+          "environment_id",
+          "idempotency_key",
+          "product_surface",
+          "title",
+          "title_generated"
+        ],
+        "createConfigKeys": ["effort_level", "model", "sources"],
+        "createResponseKeys": ["deduplicated", "session"],
+        "eventsRequestKeys": ["events", "session_id"],
+        "eventsResponseKeys": ["attestation_feedback", "results"],
+        "eventsResultsKeys": ["duplicate", "event_id", "sequence_num"],
+        "userMessageContent": "plain string in capture"
+      },
+      "watchEventTypes": ["added", "changed", "sync"],
+      "note": "Derived facts from a Proxyman capture of the real 1.261218.19 app (build 50433805564) on iOS 27.2.1; the header set matches the 1.261221.19 profile with build substituted in the User-Agent. No account ids, cookies, device ids or raw HARs are stored in git."
+    }
   },
   "android": {
     "packageId": "com.anthropic.claude",

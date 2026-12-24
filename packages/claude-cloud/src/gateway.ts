@@ -5,6 +5,7 @@ import { buildRequestHeaders, ANTHROPIC_API_BASE, type TransportProfile } from "
 export interface GatewayAuth {
   readonly token: string;
   readonly organizationUuid?: string;
+  readonly accountUuid?: string;
 }
 
 export interface GatewayOptions {
@@ -236,6 +237,7 @@ export class ClaudeCloudGateway {
       deviceId: this.deviceId,
       ...(auth?.token !== undefined ? { token: auth.token } : {}),
       ...(auth?.organizationUuid !== undefined ? { organizationUuid: auth.organizationUuid } : {}),
+      ...(auth?.accountUuid !== undefined ? { accountUuid: auth.accountUuid } : {}),
       ...(this.clientVersion !== undefined ? { clientVersion: this.clientVersion } : {}),
       ...(init.beta !== undefined ? { beta: init.beta } : {}),
       ...(init.headers !== undefined ? { extra: init.headers } : {}),
