@@ -35,6 +35,9 @@ as touched fails the check.
    (`git fetch upstream --no-tags tag <new-tag>`); a `--tags`/default fetch pulls ~2 GB. If the clone
    is shallow (`.git/shallow`), pushing fails with `remote: fatal: did not receive expected object
    …`; run `git fetch upstream --unshallow --no-tags` first.
+8. After adding the `upstream` remote to a clone, run `gh repo set-default kiteport/kiteport`. Without
+   it both `gh` and T3 Code prefer the remote named `upstream`, so the T3 project shows
+   `pingdotgg/t3code` and its pull requests instead of ours. Worktrees share the setting.
 
 ## Owned files (ours; rebase keeps ours)
 
@@ -122,7 +125,7 @@ as touched fails the check.
 | `apps/server/src/cli/up.test.ts`, `apps/server/src/cli/uninstall.test.ts`                                                                                         | follow the renamed env vars/service strings                                                                                                                      |
 | `apps/server/src/cli/**` (context keys only), `apps/server/src/**`, `apps/server/testkit/**`                                                                      | Effect `Context.Service` key rename `t3/...` → `kiteport/...` (allowed by policy; no other change)                                                               |
 | `knip.jsonc`                                                                                                                                                      | knip ignores for unregistered drivers, `packages/claude-cloud` entry and `scripts/kiteport/{claim,compat-probe,export-brand-assets,upstream-status}.mjs` entries |
-| `t3.json`                                                                                                                                                         | `iconPath` points at `docs/assets/brand/icon.svg`, the icon T3 Code shows for this project                                                                       |
+| `t3.json`                                                                                                                                                         | `iconPath` points at `docs/assets/brand/icon.svg`, the icon T3 Code shows for this project; `ignoreRepositories` keeps scratch repositories in `tmp/` out of it  |
 | `apps/web/public/*.png`, `apps/web/public/favicon.ico`                                                                                                            | Kiteport icons from `scripts/kiteport/export-brand-assets.mjs`; upstream `icons:export` would undo them                                                          |
 | `scripts/lib/brand-assets.ts`                                                                                                                                     | the server build bundles the `apps/web/public` icons, not the T3 Code blueprint set                                                                              |
 | `pnpm-lock.yaml`                                                                                                                                                  | workspace dependency `@kiteport/claude-cloud`                                                                                                                    |
