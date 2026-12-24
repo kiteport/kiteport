@@ -108,12 +108,17 @@ the T3 Code app as separate environments.
   switches the launcher/service. `KITEPORT_RELEASE_BASE_URL` overrides the download base (tests).
 - The T3 Code app's Update button: the server advertises `npmReleaseLookup` (and `serverSelfUpdate`
   when launched by the Kiteport service launcher); `server.getNpmRelease` looks up the npm package
-  **`kiteport`**; `server.updateServer` stages the release and restarts via the launcher. Version
-  scheme: `<upstream-base>-kiteport.<build>` (e.g. `0.1.17-kiteport.0`); the app compares the core
-  semver (`0.1.17`) with its own version, so a Kiteport release on the same T3 base never shows a
-  version-mismatch banner.
-- **Requires a published release**: until the first GitHub Release `v0.1.17-kiteport.0` exists,
-  `service install` cannot download the runtime.
+  **`kiteport`** through npm's configured registry (the server environment, e.g.
+  `npm_config_registry` in `service.env`); `server.updateServer` stages the release and restarts via
+  the launcher. Version scheme: `<upstream-base>-kiteport.<build>` (e.g. `0.1.17-kiteport.0`); the
+  app compares the core semver (`0.1.17`) with its own version, so a same-base Kiteport release
+  never shows a version-mismatch banner and, in T3 Code 0.1.17, is not offered by the app Update
+  button (issue #48; use `kiteport update` or a newer-base release). Verified 2026-12-23 in the real
+  T3 Code (Beta) 0.1.17 app against a scratch service: Update everything called
+  `server.getNpmRelease`, staged `0.1.18-kiteport.0` through `server.updateServer`, restarted the
+  service on it and the app reconnected.
+- **First release published**: `v0.1.17-kiteport.0` (GitHub Release + npm `kiteport` latest) exists,
+  so `service install`/`up` can download the runtime.
 
 For a source checkout, pre-create the pinned runtime under the base dir (default `~/.kiteport`; with
 `--base-dir <scratch>` use `<scratch>/runtime/versions/`):
@@ -136,6 +141,22 @@ printf '%s\n' "$version" > "$dir/.install-complete"
 (`kiteport __service-preflight --database-path … --launcher-protocol …`) through the wrapper and
 requires JSON with `status: "ready"`, matching `version` and the launcher protocol. The wrapper must
 therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src/bin.ts` directly).
+
+To exercise the real app's Update button without publishing a release:
+
+- Serve a staged newer-base release (e.g. `0.1.18-kiteport.0`, archive + `SHA256SUMS`) under
+  `KITEPORT_RELEASE_BASE_URL`, and point npm at a local registry via `npm_config_registry` in
+  `service.env`. The registry needs a `kiteport` packument with `dist-tags.latest` and
+  `versions[<v>].kiteport.databaseMigration` set so `npm view kiteport@latest version kiteport`
+  returns the staged version and `server.getNpmRelease` finds it.
+- Launch `/Applications/T3 Code (Beta).app` with a scratch `T3CODE_HOME`, Local environment off,
+  paired to the scratch service. Run it with `T3CODE_DESKTOP_MOCK_UPDATES=true` and
+  `T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT=<port>` serving `latest-mac.yml` (and a zip, which may
+  404 if only the server update is checked) for the staged version. After the startup update check
+  (~15 s), the app shows the Update everything button, calls `server.getNpmRelease` in the confirm
+  dialog, and its Update button restarts the Kiteport service on the staged release and reconnects.
+  A same-base `0.1.17-kiteport.1` can also be moved through Settings → About → Update track with a
+  mock `nightly` dist-tag, but the app then labels the stable-versioned server as still Stable.
 
 ## Releasing
 
@@ -168,7 +189,9 @@ therefore forward all arguments to the server CLI (Node 26 runs `apps/server/src
      `0.1.17-kiteport.1` assets under `KITEPORT_RELEASE_BASE_URL`, then run
      `kiteport update 0.1.17-kiteport.1 --yes` and confirm the launcher/service restarts on it.
    - The T3 Code app's Update button stages a newer release via `server.getNpmRelease` /
-     `server.updateServer` and reconnects.
+     `server.updateServer` and reconnects. In the 0.1.17 app this needs a newer-base release (e.g.
+     `0.1.18-kiteport.0`); see "Updating" for the local mock-registry/mock-update-feed recipe and
+     issue #48 for same-base builds.
 
 ## GitHub Actions: Kiteport workflows, secrets and variables
 

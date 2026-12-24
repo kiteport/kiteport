@@ -24,16 +24,21 @@
   launched by the Kiteport service launcher (upstream logic).
 - **Versioning**: `<upstream-base>-kiteport.<build>` (current `0.1.17-kiteport.0`). The app strips
   the prerelease and compares `0.1.17` with its own version; later Kiteport builds increment the
-  build number, and a rebase onto a newer T3 base publishes a new base version.
+  build number, and a rebase onto a newer T3 base publishes a new base version. Because of that
+  core-semver comparison, the T3 Code 0.1.17 app's Update button does not offer same-base builds
+  (`.0` → `.1`); `kiteport update` or a newer-base release moves them (issue #48).
 - **Independence**: own port 3774, home `~/.kiteport`, service units (`dev.kiteport.server`,
   `kiteport.service`, `Kiteport` task), `KITEPORT_*` env vars, runtime cache, environment id. Never
   shells out to `t3`, never reads/writes `~/.t3`.
 
-## Open follow-ups
+## Follow-ups
 
-- The first release must be published (tag `v0.1.17-kiteport.0`) before `service install` can
-  download a runtime or the app Update button can be tested end-to-end against a published release.
-- npm trusted publishing must be configured for `kiteport/kiteport` + workflow
-  `kiteport-release.yml` (or a user-provided token).
+- Done (2026-12-23): `v0.1.17-kiteport.0` is published (GitHub Release + npm `latest` with
+  provenance), and the real T3 Code (Beta) 0.1.17 app's Update button moved a running Kiteport
+  service from `0.1.17-kiteport.0` to a staged local `0.1.18-kiteport.0` release and reconnected
+  (issue #1). npm trusted publishing is configured for `kiteport/kiteport` + workflow
+  `kiteport-release.yml`.
+- Same-base Kiteport builds (`.0` → `.1`) are not offered by the T3 Code 0.1.17 Update button
+  because the app compares core semver; see issue #48.
 - Web-client branding inside `apps/web` is minimal: Kiteport naming and the unofficial note, while
   upstream T3 Code copy and icons remain (issue #16).
