@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable t3code/namespace-node-imports -- plain node staging script
 // Stages the publishable `kiteport` npm launcher package.
-// Usage: node scripts/kiteport-launcher/build.mjs --version 0.1.17-kiteport.0 [--output-dir dist-npm]
+// Usage: node scripts/kiteport-launcher/build.mjs --version 1.0.0 [--output-dir dist-npm]
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

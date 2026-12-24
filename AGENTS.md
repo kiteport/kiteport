@@ -20,6 +20,7 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 - Never log or commit tokens, cookies, pairing codes or browser-profile contents. Credentials live in the OS keychain and `~/.kiteport` (see `docs/operations.md`).
 - Compatibility agents run `deepseek-v4.1-flash-1214-uncensored` or a newer DeepSeek checkpoint at high effort (T3 Code scheduled task model/variant); never write just "DeepSeek V4.1 Flash".
 - Keep upstream diffs small: Kiteport code lives in owned files; any upstream file you touch must be added to `docs/upstream-sync.md` and `scripts/kiteport/upstream-policy.json` in the same change.
+- Kiteport has its own semver (`version` in `apps/server/package.json`), independent of T3 Code's; `t3codeBase` beside it is the T3 base. Use `t3codeBase` wherever upstream code means the T3 Code version.
 - `apps/server/package.json` name `kiteport` sets Effect Context key namespaces (`"kiteport/..."`, not `"t3/..."`); upstream `t3/...` keys arriving in a rebase must be renamed (rename-only lines are allowed by policy).
 - Conventional commit titles (`feat(ios): ...`). Do not edit `docs/research/*` historical artifacts except to add marked amendments.
 - Never kill processes by name/pattern; kill only a PID you captured or own.

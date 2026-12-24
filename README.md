@@ -35,10 +35,10 @@ runs in its own Claude Code cloud VM.
 On this machine Kiteport listens on **port 3774** and keeps everything in **`~/.kiteport`**, so it
 can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
 
-> **Project status (2026-12-22):** first build, version `0.1.17-kiteport.0`. The Claude Cloud
-> protocol client, the Claude Code driver inside the T3 server spine, `kiteport probe`, pairing and
-> the background service are working and verified at protocol level. The first public release
-> (GitHub Release + npm publish) and real desktop-app verification are the next steps.
+> **Project status (2026-12-24):** early days. Version `1.0.0` starts Kiteport's own numbering,
+> separate from T3 Code's (this build is based on T3 Code 0.1.17); it is not a promise of stability.
+> Pairing, threads and the background service work and have been checked with the real T3 Code
+> desktop app. Use `kiteport update` to update.
 
 ## How it works
 

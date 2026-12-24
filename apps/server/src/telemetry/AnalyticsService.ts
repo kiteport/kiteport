@@ -268,7 +268,7 @@ export const make = Effect.gen(function* () {
     Option.flatMapNullishOr(telemetryConfig.wslDistroName, wslDistroFamily),
   );
   const releaseContext = {
-    appVersion: packageJson.version,
+    appVersion: packageJson.t3codeBase,
     channel: ServerConfig.telemetryChannel,
   };
   const hostContext = {

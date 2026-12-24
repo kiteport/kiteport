@@ -42,7 +42,8 @@ changes the evidence supports.
      steps (resolve conflicts, update `docs/upstream-sync.md`, real-client smoke, release). Do not
      push a broken branch.
    - Clean: update `baseTag` in `scripts/kiteport/upstream-policy.json`, the pinned base tag in
-     `docs/upstream-sync.md` and the `<base>-kiteport.0` version in `apps/server/package.json`;
+     `docs/upstream-sync.md` and `t3codeBase` in `apps/server/package.json`, and bump
+     the Kiteport `version` there by a minor (it is independent of the T3 version);
      update the touched-upstream list in both files if the rebase changed any upstream file not
      covered by the policy. Run
      `node scripts/kiteport/check-upstream-diff.mjs "$NEWER"`, `vp i`, the Claude Cloud client
