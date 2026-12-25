@@ -81,3 +81,12 @@ jobs:
         run: |
           vp run --filter @t3tools/web build
           node apps/server/scripts/cli.ts build
+
+      # The server build only warns when the web build left nothing to bundle.
+      - name: Check that the bundle contains the web client
+        shell: bash
+        working-directory: apps/server/dist/client
+        run: |
+          test -s index.html
+          test -s .vite/manifest.json
+          test -s third-party-licenses.json
