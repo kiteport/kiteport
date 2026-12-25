@@ -73,10 +73,16 @@ scripts.
   limited. Models come from upstream's `ModelManifest` service, which fetches T3 Code's published
   `model-manifest.json`, so new Claude models appear without a Kiteport release. The bundled copy is
   used only offline or when the "provider update checks" setting is off.
-- **`KiteportUsage.ts`**: replaces the upstream usage scan with an empty summary. The agent history on
-  this machine belongs to local tools and T3 Code's own server; reporting it from Kiteport too
-  doubled the Usage page whenever the two servers had saved different hostnames. Upstream's
-  `UsageService` stays in the tree, unused. Cloud session tokens are not reported yet (#58).
+- **`KiteportUsage.ts`**: replaces the upstream usage scan with one built from the `result` events in
+  the cloud event store, so the Usage page counts cloud sessions without any API request. Each turn
+  counts once: a turn is a result `uuid`, and its tokens come from `model_usage_since_last_result`
+  because `modelUsage` is a running total (see `claude-cloud-protocol.md`). Costs are the ones Claude
+  Code reports. The agent history on this machine is never read: it belongs to local tools and T3
+  Code's own server, and reporting it from Kiteport too doubled the Usage page whenever the two
+  servers had saved different hostnames. The usage source is named after the event store
+  (`usage-source-id` in its `kv` table), not the machine, so clients cannot merge it with a local
+  `~/.claude`. Two Kiteport homes that both imported one cloud session each count it. Upstream's
+  `UsageService` stays in the tree, unused.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
   claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
   saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.

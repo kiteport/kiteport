@@ -268,6 +268,20 @@ A cloud turn that spawns a `general-purpose` Agent subagent emits:
 Resumed subagents can emit a `task_started` whose `tool_use_id` is the SendMessage call while child
 frames still reference the original launch call.
 
+### Token usage on `result` events
+
+Checked 2026-12-25 with Claude Code 2.1.358 against a fake local Messages API, across two turns, a
+resume, a fork and `/clear`; stored cloud events carry the same fields:
+
+| Field                           | Covers                                                                                                                                                                                                                                               |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model_usage_since_last_result` | This turn's share of `modelUsage`, also right after a resume, fork or `/clear`. Not in the Agent SDK types.                                                                                                                                          |
+| `modelUsage`, `total_cost_usd`  | Running total per model, subagents included (SDK types). A resumed session goes on from the saved total and a fork starts with its parent's, so adding results up counts turns again. `/clear` restarts it; a crash result can be empty (SDK types). |
+| `usage`                         | This turn, main agent loop only: no subagents or compaction (SDK types).                                                                                                                                                                             |
+
+`costUSD` is an estimate at list prices; with `costBasis: "unknown"` it is a guess at another
+model's price.
+
 ### Usage-limit mapping (`rate_limit_event` and session `rate_limit_info`)
 
 Live `rate_limit_event` payloads carry `rate_limit_info.unifiedWindows.{five_hour,seven_day}` with
