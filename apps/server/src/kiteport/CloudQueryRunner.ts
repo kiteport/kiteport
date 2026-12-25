@@ -397,7 +397,7 @@ export function makeCloudQueryRunner(
 
   const ensureCloudSession = async (
     input: ClaudeAgentSdkQueryOpenInput,
-  ): Promise<{ cloudSessionId: string; created: boolean }> => {
+  ): Promise<{ cloudSessionId: string; nativeSessionId: string; created: boolean }> => {
     const options = input.options;
     const nativeSessionId = options.resume ?? options.sessionId ?? NodeCrypto.randomUUID();
     const existing = findCloudSessionId(nativeSessionId, input.threadId);
@@ -405,7 +405,7 @@ export function makeCloudQueryRunner(
       ensureCloudTranscript(config.homeDir, nativeSessionId);
       // Claude rejects messages to an archived session, so a settled thread reopens first.
       await runtime.archiver.ensureActive(existing);
-      return { cloudSessionId: existing, created: false };
+      return { cloudSessionId: existing, nativeSessionId, created: false };
     }
     const environmentId = await runtime.resolveEnvironmentId();
     const sources = await resolveCloudSources(options.cwd ?? null);
@@ -418,7 +418,7 @@ export function makeCloudQueryRunner(
     });
     store.linkSession(nativeSessionId, session.id, input.threadId);
     ensureCloudTranscript(config.homeDir, nativeSessionId);
-    return { cloudSessionId: session.id, created: true };
+    return { cloudSessionId: session.id, nativeSessionId, created: true };
   };
 
   const handleWorkerControlRequest = async (
@@ -698,7 +698,14 @@ export function makeCloudQueryRunner(
           state.workerStatus = "idle";
           state.settled = true;
         }
-        Queue.offerUnsafe(queue, { _tag: "message", message: payload as unknown as SDKMessage });
+        // Claude Code in the VM has its own session id, and `/clear` changes it. ClaudeAdapter moves
+        // the thread to any new id it sees, but the turn, its resume marker and the session link keep
+        // the id T3 opened, so after a restart T3 would hand off the context instead of resuming.
+        const message =
+          typeof payload.session_id === "string"
+            ? { ...payload, session_id: resolved.nativeSessionId }
+            : payload;
+        Queue.offerUnsafe(queue, { _tag: "message", message: message as unknown as SDKMessage });
       };
 
       /** Deliver the gap-free stored prefix after `apiCursor` in sequence order. */

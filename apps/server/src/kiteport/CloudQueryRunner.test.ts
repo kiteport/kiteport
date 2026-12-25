@@ -799,6 +799,38 @@ const collectMessages = (session: Pick<ClaudeAgentSdkQuerySession, "messages">, 
   );
 
 describe("CloudQueryRunner event stream", () => {
+  it.live("reports the session id T3 opened, whatever id Claude Code uses in the VM", () =>
+    Effect.gen(function* () {
+      const stored = [
+        streamEvent(1, { type: "system", subtype: "init", session_id: "vm-1" }),
+        streamEvent(2, { ...streamAssistant("before /clear"), session_id: "vm-1" }),
+        streamEvent(3, { type: "system", subtype: "init", session_id: "vm-2" }),
+        streamEvent(4, streamAssistant("no id")),
+      ];
+      const harness = makeHarness((request, init) =>
+        request.path.endsWith("/events/stream")
+          ? sseResponse(sseFrames(stored), init, { holdOpen: true })
+          : jsonResponse({ data: [] }),
+      );
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      const messages = yield* collectMessages(session, 4);
+      yield* session.close;
+      expect(messages.map((message) => (message as { session_id?: string }).session_id)).toEqual([
+        "native-1",
+        "native-1",
+        "native-1",
+        undefined,
+      ]);
+      // The Usage page needs Claude Code's own ids to tell when a running total restarts.
+      expect(harness.store.getEvents("cse_1").map((item) => item.payload.session_id)).toEqual([
+        "vm-1",
+        "vm-1",
+        "vm-2",
+        undefined,
+      ]);
+    }),
+  );
+
   it.live(
     "ingests a viewed thread through /events/stream and keeps request counts below polling",
     () =>
