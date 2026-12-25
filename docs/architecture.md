@@ -95,6 +95,12 @@ scripts.
   because Claude answers `409` to a message for an archived session. A session still running in
   Claude is archived once it is idle. T3's own thread archive and delete do not change the cloud
   session.
+- **`CloudThreadTitles.ts`** and **`CloudSessionTitles.ts`**: a thread's title comes from its own cloud
+  session, not from T3's text generation model. Upstream's `ThreadTitleRegenerationService` uses
+  `CloudThreadTitles` when it is provided. `CloudQueryRunner` registers each open session once its
+  worker is up; a new thread waits for that, and a thread whose session T3 has closed is asked
+  directly if its VM is still connected. The events of a direct request are not stored, so messages
+  sent from a Claude app still reach the transcript on the next turn.
 - **`cli.ts`**: `kiteport up | login | logout | status | doctor | import | probe | cleanup`; other
   commands (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI
   commands with Kiteport defaults and branding.
