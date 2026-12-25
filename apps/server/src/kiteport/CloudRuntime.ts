@@ -18,6 +18,7 @@ import {
   type ClientConnectionCoordinator,
   type ClientGateTransition,
 } from "./ClientConnectionCoordinator.ts";
+import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
 import { CloudUsageCache } from "./cloudUsageLimits.ts";
 
 interface KiteportRuntimeConfig {
@@ -35,6 +36,8 @@ export interface CloudRuntime {
   readonly store: CloudStore;
   readonly client: ClaudeCloudClient;
   readonly coordinator: ClientConnectionCoordinator;
+  /** Archives and unarchives cloud sessions as their T3 threads settle and un-settle. */
+  readonly archiver: CloudSessionArchiver;
   /** Resolve the cloud environment used for new sessions (env var, stored pick, or first active). */
   resolveEnvironmentId(): Promise<string>;
   /** Pause the gateway while no T3 client is connected (server mode only; CLI stays unpaused). */
@@ -193,6 +196,7 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     store,
     client,
     coordinator,
+    archiver: new CloudSessionArchiver({ client, store }),
     resolveEnvironmentId,
     enableClientPauseGate: () => coordinator.attachGate(client),
     readUsageLimits: (checkedAt) => {

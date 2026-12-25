@@ -383,6 +383,8 @@ export function makeCloudQueryRunner(
     const existing = findCloudSessionId(nativeSessionId, input.threadId);
     if (existing !== undefined) {
       ensureCloudTranscript(config.homeDir, nativeSessionId);
+      // Claude rejects messages to an archived session, so a settled thread reopens first.
+      await runtime.archiver.ensureActive(existing);
       return { cloudSessionId: existing, created: false };
     }
     const environmentId = await runtime.resolveEnvironmentId();

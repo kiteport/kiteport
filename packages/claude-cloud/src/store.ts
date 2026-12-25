@@ -20,6 +20,9 @@ export interface StoredSession {
   readonly metadataJson: string | undefined;
 }
 
+/** What a cloud session's archive state should become; kept until Claude confirms it. */
+export type ArchiveRequest = "archive" | "unarchive";
+
 export interface IngestResult {
   /** Newly stored events (not seen before). */
   readonly added: ReadonlyArray<CloudEventEnvelope>;
@@ -70,6 +73,10 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (session_id, sequence_num)
 );
 CREATE INDEX IF NOT EXISTS events_session_seq ON events(session_id, sequence_num);
+CREATE TABLE IF NOT EXISTS archive_requests (
+  session_id TEXT PRIMARY KEY,
+  action TEXT NOT NULL
+);
 `;
 
 /**
@@ -207,7 +214,11 @@ export class CloudStore {
       session.environmentId ?? null,
       session.createdAt ?? null,
       session.updatedAt ?? null,
-      session.raw.archived_at !== undefined && session.raw.archived_at !== null ? 1 : 0,
+      // The session API reports `status: "archived"`; `archived_at` is absent from its response.
+      session.status === "archived" ||
+        (session.raw.archived_at !== undefined && session.raw.archived_at !== null)
+        ? 1
+        : 0,
       metadataJson,
     );
   }
@@ -231,6 +242,47 @@ export class CloudStore {
       .prepare("SELECT * FROM sessions WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1")
       .get(threadId) as Record<string, unknown> | undefined;
     return row === undefined ? undefined : this.rowToSession(row);
+  }
+
+  /** Every cloud session a thread has used, newest first. */
+  listSessionsByThreadId(threadId: string): ReadonlyArray<StoredSession> {
+    const rows = this.requireOpen()
+      .prepare("SELECT * FROM sessions WHERE thread_id = ? ORDER BY updated_at DESC")
+      .all(threadId) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.rowToSession(row));
+  }
+
+  setArchived(sessionId: string, archived: boolean): void {
+    this.requireOpen()
+      .prepare("UPDATE sessions SET archived = ? WHERE session_id = ?")
+      .run(archived ? 1 : 0, sessionId);
+  }
+
+  setArchiveRequest(sessionId: string, action: ArchiveRequest): void {
+    this.requireOpen()
+      .prepare(
+        "INSERT INTO archive_requests(session_id, action) VALUES(?, ?) ON CONFLICT(session_id) DO UPDATE SET action = excluded.action",
+      )
+      .run(sessionId, action);
+  }
+
+  getArchiveRequest(sessionId: string): ArchiveRequest | undefined {
+    const row = this.requireOpen()
+      .prepare("SELECT action FROM archive_requests WHERE session_id = ?")
+      .get(sessionId) as { action: ArchiveRequest } | undefined;
+    return row?.action;
+  }
+
+  /** Session ids with an archive or unarchive that Claude has not confirmed yet. */
+  listArchiveRequests(): ReadonlyArray<string> {
+    const rows = this.requireOpen()
+      .prepare("SELECT session_id FROM archive_requests ORDER BY rowid")
+      .all() as Array<{ session_id: string }>;
+    return rows.map((row) => row.session_id);
+  }
+
+  clearArchiveRequest(sessionId: string): void {
+    this.requireOpen().prepare("DELETE FROM archive_requests WHERE session_id = ?").run(sessionId);
   }
 
   listSessions(): ReadonlyArray<StoredSession> {
