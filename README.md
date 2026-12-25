@@ -143,7 +143,7 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`        | Default cloud model when T3 does not supply one            |
 | `KITEPORT_TRANSPORT`           | `auto`                     | `auto` (`cli-oauth`), `ios`, `android`, `web`, `cli-oauth` |
 | `KITEPORT_POLL_PROFILE`        | `polite`                   | `polite`, `balanced`, `fast` — latency vs. quietness       |
-| `KITEPORT_SESSION_SCOPE`       | `shared`                   | `shared` (default); `owned` optional policy                |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                   | `owned`: no requests for idle threads, refresh on use      |
 | `KITEPORT_BROWSER_CHANNEL`     | auto                       | `chrome`, `chromium`, … for the login profile              |
 | `KITEPORT_CHROMIUM_PATH`       | —                          | Explicit Chromium executable for the login profile         |
 | `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases            | Override the release download base (tests)                 |
