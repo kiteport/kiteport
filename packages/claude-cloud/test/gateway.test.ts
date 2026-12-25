@@ -1,8 +1,8 @@
 // oxlint-disable t3code/no-real-time-wait-in-tests, effecttsgo/global-timers, unicorn/no-useless-fallback-in-spread -- small async unit tests for a plain async client
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ClaudeCloudError } from "../src/errors.ts";
-import { ClaudeCloudGateway } from "../src/gateway.ts";
+import { ClaudeCloudGateway, STREAM_CONNECT_TIMEOUT_MS } from "../src/gateway.ts";
 import { transportProfile } from "../src/transport.ts";
 
 function jsonResponse(
@@ -241,6 +241,64 @@ describe("ClaudeCloudGateway", () => {
     expect(settled).toBe(true);
     expect(calls).toBe(1);
     expect(response.status).toBe(200);
+  });
+
+  it("fails and logs a stream request that gets no response headers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { gateway } = makeGateway({
+        fetch: ((_input, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          })) as typeof fetch,
+      });
+      let failure: unknown;
+      gateway
+        .openStream("/v1/code/sessions/cse_1/events/stream", { label: "events.stream" })
+        .catch((error: unknown) => {
+          failure = error;
+        });
+      await vi.advanceTimersByTimeAsync(STREAM_CONNECT_TIMEOUT_MS - 1);
+      expect(failure).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failure).toMatchObject({ kind: "network", retryable: true });
+      expect(gateway.recentRequests()).toMatchObject([
+        { label: "events.stream", status: 0, error: "network" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never cuts a stream that opened", async () => {
+    vi.useFakeTimers();
+    try {
+      let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let signal: AbortSignal | null | undefined;
+      const { gateway } = makeGateway({
+        fetch: (async (_input, init) => {
+          signal = init?.signal;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                feed = controller;
+                signal?.addEventListener("abort", () => controller.error(signal?.reason));
+              },
+            }),
+          );
+        }) as typeof fetch,
+      });
+      const response = await gateway.openStream("/v1/code/sessions/cse_1/events/stream", {
+        label: "events.stream",
+      });
+      await vi.advanceTimersByTimeAsync(48 * 60 * 60 * 1000);
+      expect(signal?.aborted).toBe(false);
+      feed?.enqueue(new TextEncoder().encode(":keepalive\n\n"));
+      feed?.close();
+      expect(await response.text()).toBe(":keepalive\n\n");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pauses retries at the pause gate too", async () => {

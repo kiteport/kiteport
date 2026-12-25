@@ -128,9 +128,9 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 3. `offer()` posts the user message as a stream-json `user` event (`POST /v1/code/sessions/{id}/events`).
 4. The runner opens `/events/stream` from the SQLite cursor, appends live `client_event` envelopes
    to the log (reconciling gaps from the start when needed) and emits SDK-message payloads into the
-   adapter stream. If the stream is rejected or closes, it falls back to ascending event polling
-   after its cursor and retries the stream with backoff. Poll cadence adapts to state: running
-   ~2 s, requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile;
+   adapter stream. If the stream is rejected, does not answer within 10 s or closes, it falls back to
+   ascending event polling after its cursor and retries the stream with backoff. Poll cadence adapts
+   to state: running ~2 s, requires_action ~2.5 s, idle-open ~10 s, settled idle ~60 s (`polite` profile;
    `balanced`/`fast` tighten these). It also writes a minimal marker transcript per linked native
    session under
    `<home>/cloud/claude-config/projects/kiteport-cloud/` and points the cloud adapter's
