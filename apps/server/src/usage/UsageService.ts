@@ -32,7 +32,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -2857,5 +2856,3 @@ function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown)
     )
     .digest("base64url");
 }
-
-export const layer = Layer.effect(UsageService, make);
