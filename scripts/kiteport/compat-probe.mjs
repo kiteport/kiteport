@@ -387,6 +387,18 @@ if (checkMobile) {
         seenTypes.add(event.eventType);
         report.events += 1;
         if (event.eventType === "result") settled = true;
+        // Unstamped user messages reach Claude as if another session had sent them. Only the
+        // cli-oauth identity matches Kiteport's bearer, so pinned mobile profiles are exempt.
+        if (
+          client.profile.id === "cli-oauth" &&
+          event.eventType === "user" &&
+          event.source === "client" &&
+          event.payload.client_platform !== client.profile.clientPlatform
+        ) {
+          report.drift.push(
+            `user message client_platform is ${event.payload.client_platform ?? "missing"}, expected ${client.profile.clientPlatform}`,
+          );
+        }
       }
       if (page.events.length === 0) await new Promise((resolve) => setTimeout(resolve, 1_000));
     }

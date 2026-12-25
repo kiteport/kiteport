@@ -1,10 +1,11 @@
 # 0002 — Mobile-first transport; OAuth bearer for API calls
 
-**Status:** accepted (2026-12-22); amended 2026-12-23 — browser login now yields a working API login.
+**Status:** accepted (2026-12-22); amended 2026-12-23 — browser login now yields a working API login;
+amended 2026-12-25 — `auto` resolves to `cli-oauth`, not `ios`.
 
 ## Decision
 
-- Default transport profile is **`ios`** (`KITEPORT_TRANSPORT=auto` → `ios`, with `android`, `web`,
+- Default transport profile was **`ios`** until the 2026-12-25 amendment below (`KITEPORT_TRANSPORT=auto` → `ios`, with `android`, `web`,
   and `cli-oauth` selectable). Each profile owns one consistent identity (headers, UA, emulated
   client version) and never mixes cookies from another profile.
 - API requests authenticate with a **Claude Code OAuth bearer**, never logged. Credential precedence:
@@ -19,6 +20,20 @@
      it on the next API request when the access token expires.
   4. Expired entries are still reported by `status`/`doctor` (CLI before browser), so an old login
      is distinguishable from no login.
+
+## Amendment 2026-12-25: the default profile matches the bearer
+
+`auto` now resolves to **`cli-oauth`**, and that profile sends `anthropic-client-platform:
+claude_code_cli` instead of `web_claude_ai`. The server only stamps `client_platform` on a message
+when the platform header fits the OAuth client, and Claude treats unstamped messages as coming from
+another Claude session. In live probes `ios`, `android` and `web_claude_ai` were never stamped;
+`claude_code_cli` was. `ios` and `android` remain selectable.
+
+Rejected: writing `client_platform` into the message payload (it is the server's own provenance
+mark), and sending only messages with the CLI platform (it mixes two identities in one thread).
+
+**Reopen if** Kiteport authenticates with the apps' `sessionKey`, which may make a mobile platform
+header acceptable.
 
 ## Evidence
 
@@ -42,4 +57,4 @@ proof. The authorize and token endpoints and client ID are the same ones the Cla
   Kiteport never refreshes or rotates the CLI's refresh token.
 - `kiteport logout` clears the browser profile, `~/.kiteport/oauth.json` and the environment pick;
   the Claude Code CLI login stays managed by `claude`.
-- `KITEPORT_TRANSPORT=cli-oauth` or `web` are quick fallbacks if mobile routes start being gated.
+- `KITEPORT_TRANSPORT=ios` or `android` pin a mobile profile, with the limitation above.

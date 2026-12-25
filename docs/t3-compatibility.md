@@ -127,6 +127,10 @@ node ~/kiteport/apps/server/src/bin.ts thread show <threadId> --base-dir /tmp/kp
 node ~/kiteport/apps/server/src/bin.ts cleanup --base-dir /tmp/kp-scratch/home   # archives Kiteport-created cloud sessions
 ```
 
+`thread start --wait` does not count as a connected T3 client, so with no app open Claude traffic
+stays paused and the command waits forever. Keep an app connected to the scratch server, or use
+`e2e.ts`, which holds its own WebSocket.
+
 `kiteport probe` (`node ~/kiteport/apps/server/src/bin.ts probe`) is the faster live API smoke. The
 environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
 

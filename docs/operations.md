@@ -79,7 +79,7 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_LABEL`               | `Kiteport`                                | Environment label (`hostname` restores the machine label) |
 | `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active                | Claude cloud environment for new sessions                 |
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |
-| `KITEPORT_TRANSPORT`           | `auto` (→ `ios`)                          | `auto`, `ios`, `android`, `web`, `cli-oauth`              |
+| `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                    | `auto`, `ios`, `android`, `web`, `cli-oauth`              |
 | `KITEPORT_POLL_PROFILE`        | `polite`                                  | `polite`, `balanced`, `fast`                              |
 | `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `shared` (only mode in v1); `owned` reserved              |
 | `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                           | Playwright channel for the login profile                  |

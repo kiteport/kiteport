@@ -26,7 +26,7 @@ and [decisions/](./decisions/).
 - [x] Typed client: environments, sessions, events (cursor/high-water), send, controls, archive, rename, tags, presence, SSE watch/stream.
 - [x] Gateway: single-flight, TTL caches, concurrency cap, spacing, Retry-After/backoff, pause gate, request log, stats.
 - [x] SQLite append-only event store with transactional gap-free cursors and reconciliation.
-- [x] Transport profiles: `auto` (→ `ios`), `ios`, `android`, `web`, `cli-oauth`.
+- [x] Transport profiles: `auto` (→ `cli-oauth`), `ios`, `android`, `web`, `cli-oauth`.
 - [x] `kiteport probe`: live smoke run (12–14 requests, ~7 s) + request counts; 33 unit/fixture tests; golden shape fixtures.
 
 ### Phase 2 — Server fork + Claude Cloud driver, end-to-end in the T3 Code app

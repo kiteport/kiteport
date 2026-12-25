@@ -23,7 +23,7 @@ v2, checkpoints and PRs).
 Plain TypeScript (no Effect) protocol client reused by the server, the CLI and compatibility
 scripts.
 
-- **Transport profiles** (`transport.ts`): `ios` (default for `auto`), `android`, `web`, `cli-oauth`.
+- **Transport profiles** (`transport.ts`): `cli-oauth` (default for `auto`), `ios`, `android`, `web`.
   Each profile owns one consistent client identity (headers, user agent, emulated version). Never
   mix cookies/headers between profiles.
 - **Gateway** (`gateway.ts`): the single owner of every Claude API request: at most 4 concurrent
