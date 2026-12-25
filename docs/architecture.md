@@ -136,7 +136,9 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
    `<home>/cloud/claude-config/projects/kiteport-cloud/` and points the cloud adapter's
    `CLAUDE_CONFIG_DIR` there: upstream's `ClaudeAdapter.resumeThread` preflight rejects a native
    session with no local transcript, which would otherwise open a fresh cloud session with a context
-   handoff on every follow-up or post-restart turn.
+   handoff on every follow-up or post-restart turn. The adapter sees the native id T3 opened as
+   every message's `session_id`, never the VM's own: it would move the thread to that id, which has
+   no marker and no turns, and the first message after a restart would hand off the context.
 5. A worker `control_request` is handed to `ClaudeAdapter`'s `canUseTool`; the UI shows a T3
    approval or question card, and the answer is posted back as a `control_response`.
 6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
