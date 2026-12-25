@@ -65,10 +65,12 @@ scripts.
   files with truncation notes, PDF/binary degradation) because the cloud VM cannot read the host's
   attachment paths.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
-  snapshot reports Claude Code ready/authenticated with the bundled Claude model catalog, an
-  honest message when not logged in, and cached Claude plan usage windows when observed.
+  snapshot reports Claude Code ready/authenticated with the Claude model catalog, an honest message
+  when not logged in, and cached Claude plan usage windows when observed.
   Capabilities: steering, interrupt, resume and queued messages on; conversation rollback/fork
-  limited.
+  limited. Models come from upstream's `ModelManifest` service, which fetches T3 Code's published
+  `model-manifest.json`, so new Claude models appear without a Kiteport release. The bundled copy is
+  used only offline or when the "provider update checks" setting is off.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
   claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
   saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.
