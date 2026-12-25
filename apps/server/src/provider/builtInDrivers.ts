@@ -13,6 +13,7 @@ import type {
   ProviderUsageReaderEnv,
 } from "@t3tools/provider-core/server/driver";
 import { ClaudeCloudDriver, type ClaudeCloudDriverEnv } from "../kiteport/ClaudeCloudDriver.ts";
+import * as Context from "effect/Context";
 
 // The env union keeps the same infrastructure services the upstream drivers needed, so the
 // registry hydration types stay unchanged. Only ClaudeCloudDriver is registered: Kiteport ships
@@ -33,6 +34,12 @@ export type BuiltInDriversEnv =
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
   ClaudeCloudDriver,
 ];
+
+/** The drivers the server registers. Tests provide their own to cover drivers Kiteport leaves out. */
+export const RegisteredDrivers = Context.Reference<typeof BUILT_IN_DRIVERS>(
+  "kiteport/provider/builtInDrivers/RegisteredDrivers",
+  { defaultValue: () => BUILT_IN_DRIVERS },
+);
 
 export type BuiltInUsageReadersEnv =
   | ProviderUsageReaderEnv<typeof ClaudeDriver>
