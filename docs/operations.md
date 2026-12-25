@@ -30,6 +30,8 @@ What `kiteport up` does:
 The pairing URL is LAN or loopback depending on the `--lan` setting and how the server was reached.
 `kiteport pair` has no JSON output. Scripts can run `npx kiteport auth pairing create --json`, which
 prints the one-time code as `credential`; add `--base-url <url>` to also get a ready `pairUrl`.
+Unlike `pair`, it does not look for a running server, so for a server with a custom data home pass
+the same `--base-dir` (or `KITEPORT_HOME`). A code from another home is not valid on that server.
 
 ## Commands
 
