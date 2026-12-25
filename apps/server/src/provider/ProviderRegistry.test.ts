@@ -55,6 +55,8 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
 import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import { RegisteredDrivers } from "./builtInDrivers.ts";
+import { CodexDriver } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
@@ -3386,8 +3388,7 @@ it.layer(
       );
     });
 
-    // quarantine: #36 only ClaudeCloudDriver is registered, so no codex provider instance is hydrated
-    it.effect.skip("re-probes when settings change the codex binaryPath", () =>
+    it.effect("re-probes when settings change the codex binaryPath", () =>
       Effect.gen(function* () {
         const firstMissing = `t3code_codex_first_`;
         const secondMissing = `t3code_codex_second_`;
@@ -3424,6 +3425,8 @@ it.layer(
             ProviderInstanceRegistryHydration.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
+                  // ClaudeCloudDriver, the only driver Kiteport registers, has no binary to probe.
+                  Layer.succeed(RegisteredDrivers, [CodexDriver]),
                   PortScanner.layerTest,
                   ProviderInstallationGate.layer,
                   SqlitePersistence.layerMemory,
