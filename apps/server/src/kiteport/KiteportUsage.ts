@@ -141,7 +141,7 @@ interface CloudTurnUsage {
  * turns again. `model_usage_since_last_result` is the turn's own share; results from Claude Code
  * versions without it fall back to the growth of the running total.
  */
-export function cloudTurnUsage(results: ReadonlyArray<StoredEvent>): ReadonlyArray<CloudTurnUsage> {
+function cloudTurnUsage(results: ReadonlyArray<StoredEvent>): ReadonlyArray<CloudTurnUsage> {
   const turns: Array<CloudTurnUsage> = [];
   const seen = new Set<string>();
   const ledgers = new Map<string, ModelLedger>();
