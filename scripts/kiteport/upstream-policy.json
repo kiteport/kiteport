@@ -108,6 +108,7 @@
     "packages/shared/src/t3McpToolPresentation.ts",
     "pnpm-lock.yaml",
     "scripts/build-cli-archive.ts",
+    "scripts/check-changed.ts",
     "scripts/lib/brand-assets.ts",
     "t3.json",
     "scripts/smoke-cli-archive.ts",
