@@ -207,7 +207,8 @@ To exercise the real app's Update button without publishing a release:
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
-client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR) and
+client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, plus a parallel job that
+builds the web client and server bundle the way a release does, on push/PR) and
 `kiteport-release.yml` (tag `v*`: builds, smoke-tests and archives 5 platforms, writes SHA256SUMS,
 creates the GitHub Release and publishes npm via trusted publishing). The CI protocol E2E step is
 `node scripts/kiteport/e2e.ts`; it skips clearly when no Claude credentials are configured. The
