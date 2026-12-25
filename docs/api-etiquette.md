@@ -75,6 +75,9 @@ viewing-running profiles against the coordinator, client and gateway, counting e
   gap, is recorded, and triggers one `reconcileEvents` walk from the start of the session.
 - **Send path**: optimistic local echo is handled by T3's orchestration; the user event `uuid` makes
   retries idempotent (`duplicate: true` acks).
+- **Settle and archive**: settling a thread costs 2 requests (a status read, then the archive) and
+  reopening it costs 1. Failed or postponed requests retry after 1 min, doubling to 1 h. Nothing is
+  sent while no T3 client is connected or when nothing is pending.
 - **Caches**: environments 10 min, model catalog from T3 Code's live manifest on GitHub (no Claude
   request; read at startup, hourly and when the picker opens), account/login state read locally,
   session detail 3 s, session list 15 s. Usage-limit windows come from the local event store and

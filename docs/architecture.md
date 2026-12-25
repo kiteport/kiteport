@@ -79,6 +79,13 @@ scripts.
   cloud id is linked in SQLite, history is ingested so reopening does not refetch it, the resume
   transcript marker is written, and re-import returns the existing thread. Exposed through the
   `t3_cloud_session_import` MCP tool.
+- **`CloudSettleArchive.ts`** and **`CloudSessionArchiver.ts`**: settling a T3 thread (by hand or
+  automatically) archives its Claude cloud session; un-settling, pinning or messaging the thread
+  unarchives it. The wanted state is stored in `archive_requests` until Claude confirms it, so it
+  survives restarts and time with no T3 client connected. `CloudQueryRunner.open()` unarchives first
+  because Claude answers `409` to a message for an archived session. A session still running in
+  Claude is archived once it is idle. T3's own thread archive and delete do not change the cloud
+  session.
 - **`cli.ts`**: `kiteport up | login | logout | status | doctor | import | probe | cleanup`; other
   commands (`pair`, `serve`, `service`, `update`, `uninstall`, `connect`) are the upstream CLI
   commands with Kiteport defaults and branding.
@@ -113,6 +120,8 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
 7. On session close the stream/poller stops; the cloud session remains on Anthropic's side and is
    reattached by native id on the next turn or after a server restart.
+8. Settling the thread archives the cloud session in Claude; the next turn unarchives it and continues
+   the same conversation.
 
 ## Coexistence and data
 

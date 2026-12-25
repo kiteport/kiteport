@@ -1040,6 +1040,7 @@ export class ClaudeCloudClient {
 
   // Session management
 
+  /** Archive a session. Claude accepts a repeat for a session that is already archived. */
   async archiveSession(sessionId: string): Promise<void> {
     await this.gateway.request({
       method: "POST",
@@ -1047,19 +1048,22 @@ export class ClaudeCloudClient {
       label: "sessions.archive",
       body: {},
     });
-    if (this.store !== undefined) {
-      const session = await this.getSession(sessionId, { fresh: true }).catch(() => undefined);
-      if (session !== undefined) this.store.upsertSession(session);
-    }
+    this.store?.setArchived(sessionId, true);
   }
 
+  /** Make a session active again. Claude answers 409 when it already is, which counts as done. */
   async unarchiveSession(sessionId: string): Promise<void> {
-    await this.gateway.request({
-      method: "POST",
-      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/unarchive`,
-      label: "sessions.unarchive",
-      body: {},
-    });
+    try {
+      await this.gateway.request({
+        method: "POST",
+        path: `/v1/code/sessions/${encodeURIComponent(sessionId)}/unarchive`,
+        label: "sessions.unarchive",
+        body: {},
+      });
+    } catch (error) {
+      if (!(error instanceof ClaudeCloudError && error.kind === "conflict")) throw error;
+    }
+    this.store?.setArchived(sessionId, false);
   }
 
   async renameSession(sessionId: string, title: string): Promise<void> {
