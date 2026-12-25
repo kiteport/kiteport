@@ -18,13 +18,13 @@ describe("transport profiles", () => {
     });
     expect(iosHeaders["anthropic-client-platform"]).toBe("ios");
     expect(iosHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(iosHeaders["anthropic-client-version"]).toBe("1.261221.51");
-    expect(iosHeaders["anthropic-client-build"]).toBe("51128446449");
+    expect(iosHeaders["anthropic-client-version"]).toBe("1.261223.19");
+    expect(iosHeaders["anthropic-client-build"]).toBe("51494958882");
     expect(iosHeaders["anthropic-client-os-version"]).toBe("27.2.1");
     expect(iosHeaders["anthropic-client-form-factor"]).toBeUndefined();
     expect(iosHeaders["anthropic-client-timezone"]).toBe("Europe/Warsaw");
     expect(iosHeaders["anthropic-device-id"]).toBe("11111111-2222-3333-4444-555555555555");
-    expect(iosHeaders["user-agent"]).toBe("Claude/51128446449 CFNetwork/3896.200.61 Darwin/27.2.0");
+    expect(iosHeaders["user-agent"]).toBe("Claude/51494958882 CFNetwork/3896.200.61 Darwin/27.2.0");
     expect(iosHeaders["accept-language"]).toBe("en-PL, pl-PL;q=0.9");
     expect(iosHeaders["anthropic-client-capabilities"]).toContain("session_end_code_v1");
     expect(iosHeaders["x-client-request-id"]).toBe("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
@@ -48,18 +48,18 @@ describe("transport profiles", () => {
     });
     expect(androidHeaders["anthropic-client-platform"]).toBe("android");
     expect(androidHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(androidHeaders["anthropic-client-version"]).toBe("1.261222.19");
-    expect(androidHeaders["anthropic-client-build"]).toBe("26122219");
+    expect(androidHeaders["anthropic-client-version"]).toBe("1.261223.19");
+    expect(androidHeaders["anthropic-client-build"]).toBe("26122319");
     expect(androidHeaders["anthropic-client-os-version"]).toBe("36");
     expect(androidHeaders["anthropic-client-timezone"]).toBe("Europe/Warsaw");
     expect(androidHeaders["anthropic-device-id"]).toBe("11111111-2222-3333-4444-555555555555");
     expect(androidHeaders["anthropic-client-form-factor"]).toBeUndefined();
     expect(androidHeaders["user-agent"]).toBe(
-      "Claude com.anthropic.claude/1.261222.19 (Android 36) Claude/1.261222.19",
+      "Claude com.anthropic.claude/1.261223.19 (Android 36) Claude/1.261223.19",
     );
     expect(androidHeaders["accept-language"]).toBe("en-US");
     expect(android.headers({ deviceId: "d", formFactor: "computer" })["user-agent"]).toContain(
-      "(Android 36) large-device Claude/1.261222.19",
+      "(Android 36) large-device Claude/1.261223.19",
     );
     expect(
       android.headers({ deviceId: "d", osVersion: "37", clientBuild: "123" })[
@@ -135,13 +135,13 @@ describe("transport profiles", () => {
     expect(androidHeaders["anthropic-beta"]).toBe("ccr-byoc-2025-07-29");
     expect(androidHeaders["anthropic-client-platform"]).toBe("android");
     expect(androidHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(androidHeaders["anthropic-client-version"]).toBe("1.261222.19");
-    expect(androidHeaders["anthropic-client-build"]).toBe("26122219");
+    expect(androidHeaders["anthropic-client-version"]).toBe("1.261223.19");
+    expect(androidHeaders["anthropic-client-build"]).toBe("26122319");
     expect(androidHeaders["anthropic-client-os-version"]).toBe("36");
     expect(androidHeaders["anthropic-device-id"]).toBe("dev");
     expect(androidHeaders["anthropic-client-timezone"]).toBeTruthy();
     expect(androidHeaders["user-agent"]).toBe(
-      "Claude com.anthropic.claude/1.261222.19 (Android 36) Claude/1.261222.19",
+      "Claude com.anthropic.claude/1.261223.19 (Android 36) Claude/1.261223.19",
     );
   });
 });

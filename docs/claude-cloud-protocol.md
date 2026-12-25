@@ -3,7 +3,9 @@
 Everything here is **undocumented and private**. Facts were verified live against
 `api.anthropic.com` on 2026-12-22 (iOS) and 2026-12-23 (Android) with a Claude Code CLI OAuth login
 (scope `user:sessions:claude_code`) and the mobile-client header profiles; the `ios` profile was
-refined from a live Proxyman capture of the real app on 2026-12-23. The browser-login OAuth
+refined from a live Proxyman capture of the real app on 2026-12-23, and both profiles were
+re-verified live on 2026-12-25 with the refreshed iOS `1.261223.19`/Android `1.261223.19` identities
+(compat probe `ok`, no shape drift, 15 events, archived). The browser-login OAuth
 exchange uses the Claude Code CLI client/endpoints; its authorize redirect was exercised in a real
 Playwright browser and the token endpoint's payload/error shape verified, with a redacted fixture
 in `packages/claude-cloud/test/fixtures/oauth-browser-exchange.json`. Shapes are captured as
@@ -50,19 +52,22 @@ sanitized fixtures in `packages/claude-cloud/test/fixtures/` and checked by
 
 | Profile                    | `anthropic-client-platform` | Extra identity headers                                                                                                                                                                                                                                        | User-Agent                                                                | Verified live                                                                                                     |
 | -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `ios` (default for `auto`) | `ios`                       | `anthropic-client-app`, `-version` `1.261221.51`, `-build` `51128446449`, `-os-version` `27.2.1`, `-timezone`, `-capabilities`, `anthropic-device-id`, `x-client-request-id` (UUID), `x-expected-account` (when known); form-factor omitted on cloud requests | `Claude/51128446449 CFNetwork/3896.200.61 Darwin/27.2.0`                  | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `ios` (re-verified 2026-12-24)     |
-| `android`                  | `android`                   | `anthropic-client-app`, `-version` `1.261222.19`, `-build` `26122219`, `-os-version` `36` (API level), `-timezone`; `anthropic-device-id`                                                                                                                     | `Claude com.anthropic.claude/1.261222.19 (Android 36) Claude/1.261222.19` | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `android` (re-verified 2026-12-24) |
+| `ios` (default for `auto`) | `ios`                       | `anthropic-client-app`, `-version` `1.261223.19`, `-build` `51494958882`, `-os-version` `27.2.1`, `-timezone`, `-capabilities`, `anthropic-device-id`, `x-client-request-id` (UUID), `x-expected-account` (when known); form-factor omitted on cloud requests | `Claude/51494958882 CFNetwork/3896.200.61 Darwin/27.2.0`                  | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `ios` (re-verified 2026-12-25)     |
+| `android`                  | `android`                   | `anthropic-client-app`, `-version` `1.261223.19`, `-build` `26122319`, `-os-version` `36` (API level), `-timezone`; `anthropic-device-id`                                                                                                                     | `Claude com.anthropic.claude/1.261223.19 (Android 36) Claude/1.261223.19` | Yes: list envs/sessions, create, send, poll, archive; session `origin` becomes `android` (re-verified 2026-12-25) |
 | `web`                      | `web_claude_ai`             | —                                                                                                                                                                                                                                                             | Chrome UA                                                                 | Header set accepted; browser endpoints still behind Cloudflare                                                    |
 | `cli-oauth`                | `web_claude_ai`             | —                                                                                                                                                                                                                                                             | `claude-cli/2.1.354 (external, cli)`                                      | Yes                                                                                                               |
 
-### iOS app-derived client identity (Claude 1.261221.51 IPA, 2026-12-24; runtime capture 2026-12-23)
+### iOS app-derived client identity (Claude 1.261223.19 IPA, 2026-12-25; runtime capture 2026-12-23)
 
 The `ios` profile sends the headers the real app sends on cloud-session requests (see
 `docs/mobile-transport.md`): `Anthropic-Client-Platform: ios`, `Anthropic-Client-App:
-com.anthropic.claude`, `Anthropic-Client-Version: 1.261221.51`, `Anthropic-Client-Build:
-51128446449`, `Anthropic-Client-OS-Version: 27.2.1`, `Anthropic-Device-ID`,
-`anthropic-client-timezone`, `User-Agent: Claude/51128446449 CFNetwork/3896.200.61 Darwin/27.2.0`
-(build substituted; runtime capture with build `50433805564` had `Claude/50433805564 ...`),
+com.anthropic.claude`, `Anthropic-Client-Version: 1.261223.19`, `Anthropic-Client-Build:
+51494958882`, `Anthropic-Client-OS-Version: 27.2.1`, `Anthropic-Device-ID`,
+`anthropic-client-timezone`, `User-Agent: Claude/51494958882 CFNetwork/3896.200.61 Darwin/27.2.0`
+(build substituted; runtime capture with build `50433805564` had `Claude/50433805564 ...`;
+the `1.261223.19` binary keeps the same header builder and CFBundle version helper structure as
+`1.261221.51`, built against iOS 27.3 SDK but still supporting iOS 18.0 and sent with the emulated
+`27.2.1` OS version),
 `Accept-Language: en-PL, pl-PL;q=0.9`, `X-Client-Request-Id` (fresh UUID per request),
 `X-Expected-Account` (account UUID), and `Anthropic-Client-Capabilities` (endpoint-specific;
 default representative value for watch/create/presence). `Anthropic-Client-Form-Factor` is absent
@@ -80,22 +85,22 @@ traffic going to `claude.ai/v1/code/*` with `Cookie: sessionKey=…` (+ Cloudfla
 Bearer <token>` to `api.anthropic.com` with `anthropic-version: 2023-06-01` and
 `x-organization-uuid: <org>`; switching to `sessionKey` is a separate task.
 
-### Android app-derived client identity (Claude 1.261222.19 APK, 2026-12-24)
+### Android app-derived client identity (Claude 1.261223.19 APK, 2026-12-25)
 
 Static analysis of the Google Play app (base APK plus `config.arm64_v8a` and `config.xxhdpi` splits;
 see `docs/mobile-transport.md`) shows:
 
 - Identity headers: `Anthropic-Client-Platform` (`android`), `Anthropic-Client-App`
-  (`com.anthropic.claude`), `Anthropic-Client-Version` (`1.261222.19`), `Anthropic-Client-Build`
-  (`String.valueOf(versionCode)` = `26122219`), `Anthropic-Client-OS-Version`
+  (`com.anthropic.claude`), `Anthropic-Client-Version` (`1.261223.19`), `Anthropic-Client-Build`
+  (`String.valueOf(versionCode)` = `26122319`), `Anthropic-Client-OS-Version`
   (`Build.VERSION.SDK_INT`, an API-level integer; Kiteport emulates `36`), `Anthropic-Device-ID`
   (random UUID v4 persisted in SharedPreferences key `device_id`), and lowercase
   `anthropic-client-timezone` (`ZoneId.systemDefault().getId()`, IANA).
-- User-Agent: `Claude com.anthropic.claude/1.261222.19 (Android <SDK_INT>) Claude/1.261222.19`
+- User-Agent: `Claude com.anthropic.claude/1.261223.19 (Android <SDK_INT>) Claude/1.261223.19`
   (the app inserts `large-device ` before the final `Claude/...` on Android PC/ARC). Accept-Language
   joins up to 3 locales with `", "` and `";q=0.9"`, `";q=0.8"`, ... (single `en-US` sends `en-US`).
 - Android does **not** send `Anthropic-Client-Form-Factor` (iOS-only). `anthropic-client-hour-cycle`
-  appears in the `1.261222.19` dex (`h24` or `h12`, attached alongside `anthropic-client-timezone`
+  appears in the `1.261222.19`+ dex (`h24` or `h12`, attached alongside `anthropic-client-timezone`
   when the device 24-hour Boolean is non-null; Kiteport omits it). It does send dynamic headers
   Kiteport omits: `Anthropic-Client-Capabilities` / `anthropic-client-capabilities` (per-endpoint
   feature lists such as `device_binding_v1`, `session_end_code_v1`, `foreground_v1`,
@@ -142,7 +147,7 @@ cookie jar. The device id is random and persisted (0600) at `~/.kiteport/device-
 
 ### Endpoints also seen in the mobile binaries (derived facts)
 
-The Android binary (1.261222.19) builds the same surface: `v1/code/sessions` (list/create),
+The Android binary (1.261223.19) builds the same surface: `v1/code/sessions` (list/create),
 `v1/code/sessions/{id}`, `/events`, `/events/stream` (`from_sequence_num`,
 `Accept: text/event-stream`), `watch`, `:resolve`, `v1/code/session-preselect`, session subpaths
 (`/archive`, `/unarchive`, `/client/presence`, `/mark_read`, `/ping`, `/feedback`, `/share`,
@@ -291,7 +296,7 @@ Failed metadata reads keep the last windows and count against the TTL.
 
 ## Known unknowns / follow-ups
 
-- Both mobile binaries are analyzed and verified live (iOS `1.261221.51` build `51128446449`, Android `1.261222.19`):
+- Both mobile binaries are analyzed and verified live (iOS `1.261223.19` build `51494958882`, Android `1.261223.19`):
   iOS cloud-session headers were captured from the running app on 2026-12-23 (Capabilities and
   `X-Client-Request-Id`/`X-Expected-Account` values decoded; Content-Width/Analytics/Request-Reason/
   hour-cycle were absent and stay omitted); Android's dynamic
