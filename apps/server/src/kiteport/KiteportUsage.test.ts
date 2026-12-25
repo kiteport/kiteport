@@ -40,6 +40,8 @@ const result = (
     readonly turn?: Record<string, unknown>;
     readonly uuid?: string;
     readonly at?: string;
+    /** Claude Code's own session id: kept by a resume, changed by `/clear`. */
+    readonly claudeSession?: string;
   },
 ): CloudEventEnvelope => ({
   eventId: fields.uuid ?? `result-${seq}`,
@@ -50,6 +52,7 @@ const result = (
   payload: {
     type: "result",
     uuid: fields.uuid ?? `result-${seq}`,
+    session_id: fields.claudeSession ?? "claude-1",
     ...(fields.total === undefined ? {} : { modelUsage: fields.total }),
     ...(fields.turn === undefined ? {} : { model_usage_since_last_result: fields.turn }),
   },
@@ -139,11 +142,22 @@ describe("KiteportUsage", () => {
       store.ingestEvents("session_a", [
         result(1, { total: { [SONNET]: requests(2) }, at: "2026-12-20T10:00:00Z" }),
         result(2, { total: { [SONNET]: requests(5) }, at: "2026-12-21T10:00:00Z" }),
-        // A crashed worker reports nothing; the next one goes on from the saved total.
+        // A crashed worker reports nothing or zeros; the next one goes on from the saved total.
         result(3, { total: {}, at: "2026-12-21T11:00:00Z" }),
-        result(4, { total: { [SONNET]: requests(6) }, at: "2026-12-22T10:00:00Z" }),
-        // `/clear` starts the total over.
-        result(5, { total: { [SONNET]: requests(1) }, at: "2026-12-23T10:00:00Z" }),
+        result(4, { total: { [SONNET]: requests(0) }, at: "2026-12-21T12:00:00Z" }),
+        result(5, { total: { [SONNET]: requests(6) }, at: "2026-12-22T10:00:00Z" }),
+        // `/clear` starts the total over, here with a turn larger than everything before it.
+        result(6, {
+          total: { [SONNET]: requests(9) },
+          at: "2026-12-23T10:00:00Z",
+          claudeSession: "claude-2",
+        }),
+        // A worker that lost the saved total starts over too.
+        result(7, {
+          total: { [SONNET]: requests(4) },
+          at: "2026-12-24T10:00:00Z",
+          claudeSession: "claude-2",
+        }),
       ]);
 
       const summary = yield* read(store);
@@ -153,9 +167,10 @@ describe("KiteportUsage", () => {
         ["2026-12-20", 2],
         ["2026-12-21", 3],
         ["2026-12-22", 1],
-        ["2026-12-23", 1],
+        ["2026-12-23", 9],
+        ["2026-12-24", 4],
       ]);
-      expect(summary.buckets.reduce((sum, { costUsd }) => sum + costUsd, 0)).toBeCloseTo(0.07);
+      expect(summary.buckets.reduce((sum, { costUsd }) => sum + costUsd, 0)).toBeCloseTo(0.19);
     }),
   );
 

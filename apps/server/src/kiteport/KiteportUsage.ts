@@ -85,7 +85,7 @@ function readLedger(value: unknown): ModelLedger | undefined {
   return ledger;
 }
 
-/** Growth since `before`, or all of `after` when a counter went back because the total restarted. */
+/** Growth since `before`, or all of `after` when a counter went back: that worker lost the total. */
 function ledgerGrowth(before: ModelLedger, after: ModelLedger): ModelLedger {
   const restarted = [...before].some(([model, { totals }]) => {
     const now = after.get(model)?.totals;
@@ -148,17 +148,21 @@ function cloudTurnUsage(results: ReadonlyArray<StoredEvent>): ReadonlyArray<Clou
   for (const { sessionId: storedId, receivedAt, event } of results) {
     // Older stores hold one session under both its `session_` and `cse_` names.
     const sessionId = normalizeCloudSessionId(storedId);
-    const { uuid } = event.payload;
+    const { uuid, session_id: claudeSessionId } = event.payload;
     const turnKey = typeof uuid === "string" ? uuid : `${sessionId}:${event.sequenceNum}`;
     if (seen.has(turnKey)) continue;
     seen.add(turnKey);
 
+    // Claude Code's own session id: a resume keeps it with the total, `/clear` changes it.
+    const ledgerKey = typeof claudeSessionId === "string" ? claudeSessionId : sessionId;
     const total = readLedger(event.payload.modelUsage);
     const usage =
       readLedger(event.payload.model_usage_since_last_result) ??
-      (total === undefined ? undefined : ledgerGrowth(ledgers.get(sessionId) ?? new Map(), total));
-    // A crashed worker reports an empty total, and the next one continues from the saved total.
-    if (total !== undefined && total.size > 0) ledgers.set(sessionId, total);
+      (total === undefined ? undefined : ledgerGrowth(ledgers.get(ledgerKey) ?? new Map(), total));
+    // A crashed worker reports no or zeroed usage, and the next one goes on from the saved total.
+    if (total !== undefined && [...total.values()].some(({ totals }) => totalTokens(totals) > 0)) {
+      ledgers.set(ledgerKey, total);
+    }
 
     const timestampMs = parseTimestampMs(event.createdAt) ?? receivedAt;
     turns.push({

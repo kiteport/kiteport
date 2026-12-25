@@ -297,6 +297,8 @@ resume, a fork and `/clear`; stored cloud events carry the same fields:
 | `modelUsage`, `total_cost_usd`  | Running total per model, subagents included (SDK types). A resumed session goes on from the saved total and a fork starts with its parent's, so adding results up counts turns again. `/clear` restarts it; a crash result can be empty (SDK types). |
 | `usage`                         | This turn, main agent loop only: no subagents or compaction (SDK types).                                                                                                                                                                             |
 
+A resume keeps the payload's `session_id`; `/clear` and a fork change it.
+
 `costUSD` is an estimate at list prices; with `costBasis: "unknown"` it is a guess at another
 model's price.
 

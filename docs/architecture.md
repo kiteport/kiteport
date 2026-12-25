@@ -80,7 +80,8 @@ scripts.
   the cloud event store, so the Usage page counts cloud sessions without any API request. Each turn
   counts once: a turn is a result `uuid`, and its tokens come from `model_usage_since_last_result`
   because `modelUsage` is a running total (see `claude-cloud-protocol.md`). Costs are the ones Claude
-  Code reports. The agent history on this machine is never read: it belongs to local tools and T3
+  Code reports, unless this server has a price override for the model; a model Claude Code has no
+  price for counts as unpriced. The agent history on this machine is never read: it belongs to local tools and T3
   Code's own server, and reporting it from Kiteport too doubled the Usage page whenever the two
   servers had saved different hostnames. The usage source is named after the event store
   (`usage-source-id` in its `kv` table), not the machine, so clients cannot merge it with a local
