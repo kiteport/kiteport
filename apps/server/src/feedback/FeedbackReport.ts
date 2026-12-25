@@ -225,6 +225,20 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 connect unlink",
 ];
 
+// Kiteport's own commands, beside the ones it takes from `t3`.
+const KITEPORT_CLI_COMMANDS: ReadonlyArray<string> = [
+  "kiteport login",
+  "kiteport logout",
+  "kiteport import",
+  "kiteport probe",
+  "kiteport cleanup",
+];
+
+/** This CLI is `kiteport`, so a report names `t3 thread send` as `kiteport thread send`. */
+const isListedCommand = (subject: string) =>
+  KITEPORT_CLI_COMMANDS.includes(subject) ||
+  T3_CLI_COMMANDS.includes(subject.replace(/^kiteport(?= |$)/u, "t3"));
+
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
@@ -250,6 +264,6 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
+  if (isListedCommand(subject)) return subject;
   return resolveT3ToolName(subject, toolNames) ?? "general";
 };

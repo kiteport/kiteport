@@ -574,11 +574,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '"$2" "$1/job.cjs" & echo $! > "$1/leftover.pid"' sh "$dir" "${process.execPath}"`,
           "cat > /dev/null",
         ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
+      // The job is found by its environment, which macOS hides for Apple's own binaries such as
+      // `sleep`. It opens the FIFO itself, so it is past its exec once the test goes on.
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "job.cjs"),
+        `require("node:fs").openSync(__dirname + "/alive", "w");\nsetTimeout(() => {}, 600_000);\n`,
+      );
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
