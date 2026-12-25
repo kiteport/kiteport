@@ -79,8 +79,7 @@ const iosProfile: TransportProfile = {
   baseUrl: ANTHROPIC_API_BASE,
   clientPlatform: "ios",
   authMode: "oauth",
-  description:
-    "Claude for iOS (anthropic-client-platform: ios) with the account's OAuth bearer (primary mobile-first transport)",
+  description: "Claude for iOS (anthropic-client-platform: ios) with the account's OAuth bearer",
   headers: ({
     deviceId,
     clientVersion,
@@ -168,11 +167,13 @@ const webProfile: TransportProfile = {
 const cliOAuthProfile: TransportProfile = {
   id: "cli-oauth",
   baseUrl: ANTHROPIC_API_BASE,
-  clientPlatform: "web_claude_ai",
+  clientPlatform: "claude_code_cli",
   authMode: "oauth",
   description: "Claude Code CLI OAuth login spoken directly against api.anthropic.com",
   headers: () => ({
-    "anthropic-client-platform": "web_claude_ai",
+    // Must match the OAuth client behind the bearer: the server stamps this value on user messages
+    // as `client_platform`, and the cloud worker treats unstamped ones as another session's.
+    "anthropic-client-platform": "claude_code_cli",
     "user-agent": `claude-cli/${CLAUDE_CODE_CLI_VERSION} (external, cli)`,
     accept: "application/json",
   }),
@@ -194,19 +195,14 @@ export function parseTransportSetting(raw: string | undefined): TransportSetting
 
 /**
  * Resolve `auto` (or a pinned profile) to a concrete profile.
- * `auto` picks the mobile profile (iOS) because the official mobile app is a first-class cloud
- * session client and reaches api.anthropic.com without claude.ai's Cloudflare wall. It falls back
- * to `web` when the caller reports the mobile profile is unavailable.
+ * `auto` picks `cli-oauth` because every Kiteport login is a Claude Code CLI OAuth grant, and only
+ * the matching platform makes the cloud worker treat a message as the user's own (ADR 0002).
  */
 export function resolveTransportProfile(
   setting: TransportSetting | string | undefined,
-  options: { readonly mobileAvailable?: boolean; readonly hasOAuth?: boolean } = {},
 ): TransportProfile {
   const parsed = parseTransportSetting(typeof setting === "string" ? setting : undefined);
-  if (parsed !== "auto") return PROFILES[parsed];
-  if (options.mobileAvailable !== false) return PROFILES.ios;
-  if (options.hasOAuth === false) return PROFILES.web;
-  return PROFILES["cli-oauth"];
+  return PROFILES[parsed === "auto" ? "cli-oauth" : parsed];
 }
 
 export function transportProfile(id: TransportProfileId): TransportProfile {

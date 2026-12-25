@@ -76,20 +76,15 @@ describe("transport profiles", () => {
 
     const cli = transportProfile("cli-oauth");
     expect(cli.headers({ deviceId: "d" })["user-agent"]).toContain("claude-cli/");
-    expect(cli.headers({ deviceId: "d" })["anthropic-client-platform"]).toBe("web_claude_ai");
+    expect(cli.headers({ deviceId: "d" })["anthropic-client-platform"]).toBe("claude_code_cli");
   });
 
-  it("auto resolves to the mobile profile first", () => {
-    expect(resolveTransportProfile("auto").id).toBe("ios");
-    expect(resolveTransportProfile(undefined).id).toBe("ios");
-    expect(resolveTransportProfile("auto", { mobileAvailable: false, hasOAuth: true }).id).toBe(
-      "cli-oauth",
-    );
-    expect(resolveTransportProfile("auto", { mobileAvailable: false, hasOAuth: false }).id).toBe(
-      "web",
-    );
+  it("auto resolves to the profile that matches the CLI OAuth bearer", () => {
+    expect(resolveTransportProfile("auto").id).toBe("cli-oauth");
+    expect(resolveTransportProfile(undefined).id).toBe("cli-oauth");
+    expect(resolveTransportProfile("ios").id).toBe("ios");
     expect(resolveTransportProfile("android").id).toBe("android");
-    expect(resolveTransportProfile("bogus").id).toBe("ios");
+    expect(resolveTransportProfile("bogus").id).toBe("cli-oauth");
   });
 
   it("adds auth, version, org and beta headers without mixing profiles", () => {
