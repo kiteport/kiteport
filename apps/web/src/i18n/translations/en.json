@@ -9188,7 +9188,7 @@
     "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
-      "t": "code",
+      "t": "KiteportCommand",
       "i": 1,
       "c": "t3 auth pairing create"
     },
