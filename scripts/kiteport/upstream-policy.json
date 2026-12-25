@@ -60,6 +60,7 @@
     "apps/server/src/server.ts",
     "apps/server/src/serviceLauncher.ts",
     "apps/server/src/serviceLauncher.test.ts",
+    "apps/server/src/usage/UsageService.ts",
     "apps/server/src/usage/UsageService.test.ts",
     "apps/server/src/cli/app.test.ts",
     "apps/server/src/provider/ProviderRegistry.test.ts",
