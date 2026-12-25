@@ -94,6 +94,10 @@ minimal marker transcript per linked native session in `<home>/cloud/claude-conf
 and `ClaudeCloudDriver` points the adapter's `CLAUDE_CONFIG_DIR` there, so turns resume the linked
 cloud session in place.
 
+Amended 2026-12-25 (#72): the marker alone did not cover a restart, because the adapter had moved the
+thread to the VM's own `session_id`. Since that fix the first message after a restart resumes in
+place too. A thread last used by an older Kiteport hands off once more, then resumes.
+
 Settings → Providers renders an unconfigured Codex card from the client's static provider catalog; that
 is an accepted limit of the upstream client.
 

@@ -211,7 +211,9 @@ iOS binary and runtime-capture facts:
 ### ID forms
 
 `session_<24>` (web/CLI/create response/URLs) and `cse_<same 24>` (list/get) both resolve on
-`/v1/code/sessions/*`. Events also carry the VM's internal Claude Code `session_id` UUID.
+`/v1/code/sessions/*`. Events also carry the VM's internal Claude Code `session_id` UUID. In a
+session Kiteport created it differs from the native id Kiteport allocated, so `CloudQueryRunner`
+replaces it in the messages it hands to the adapter; the event store keeps the original.
 
 ### Attachment mapping (Kiteport → cloud user content)
 
