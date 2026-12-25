@@ -82,7 +82,7 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_LABEL`               | `Kiteport`                                | Environment label (`hostname` restores the machine label) |
 | `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active                | Claude cloud environment for new sessions                 |
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |
-| `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                    | `auto`, `ios`, `android`, `web`, `cli-oauth`              |
+| `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                    | `auto`, `ios`, `android`, `cli-oauth`                     |
 | `KITEPORT_POLL_PROFILE`        | `polite`                                  | `polite`, `balanced`, `fast`                              |
 | `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `owned`: no requests for idle threads (see below)         |
 | `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                           | Playwright channel for the login profile                  |
@@ -97,6 +97,9 @@ restart the service. Idle threads stop following Claude and refresh when you sen
 reconnect; active runs are followed to the end. Details are in `docs/api-etiquette.md`.
 `kiteport status` shows the scope and poll profile the service is configured with: `service.env`
 first, then the shell's environment.
+
+An unsupported `KITEPORT_TRANSPORT`, including `web` (removed after `1.0.2`), falls back to `auto`.
+Kiteport says so on stderr, which for the service is `boot-service.log`.
 
 Usage analytics are off unless `T3CODE_TELEMETRY_ENABLED=true` (upstream: on). The events go to T3
 Tools at `ingest.t3.codes`, so set it in `service.env` only if you want that; `DO_NOT_TRACK=1` still

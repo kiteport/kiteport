@@ -5,6 +5,7 @@ import {
   buildRequestHeaders,
   resolveTransportProfile,
   transportProfile,
+  unsupportedTransportWarning,
 } from "../src/transport.ts";
 
 describe("transport profiles", () => {
@@ -70,10 +71,6 @@ describe("transport profiles", () => {
       android.headers({ deviceId: "d", osVersion: "37", clientBuild: "123" })["user-agent"],
     ).toContain("(Android 37)");
 
-    const web = transportProfile("web");
-    expect(web.headers({ deviceId: "d" })["anthropic-client-platform"]).toBe("web_claude_ai");
-    expect(web.headers({ deviceId: "d" })["anthropic-client-app"]).toBeUndefined();
-
     const cli = transportProfile("cli-oauth");
     expect(cli.headers({ deviceId: "d" })["user-agent"]).toContain("claude-cli/");
     expect(cli.headers({ deviceId: "d" })["anthropic-client-platform"]).toBe("claude_code_cli");
@@ -85,6 +82,16 @@ describe("transport profiles", () => {
     expect(resolveTransportProfile("ios").id).toBe("ios");
     expect(resolveTransportProfile("android").id).toBe("android");
     expect(resolveTransportProfile("bogus").id).toBe("cli-oauth");
+  });
+
+  it("falls back from the removed web profile and says so", () => {
+    expect(resolveTransportProfile("web").id).toBe("cli-oauth");
+    expect(unsupportedTransportWarning(" web ")).toBe(
+      "KITEPORT_TRANSPORT=web is not supported, so Kiteport uses cli-oauth. Supported values: auto, ios, android, cli-oauth.",
+    );
+    for (const honored of [undefined, "", "auto", "iOS", "android", "cli-oauth"]) {
+      expect(unsupportedTransportWarning(honored)).toBeUndefined();
+    }
   });
 
   it("adds auth, version, org and beta headers without mixing profiles", () => {
