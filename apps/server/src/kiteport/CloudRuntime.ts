@@ -8,6 +8,7 @@ import {
   CloudStore,
   defaultKiteportHome,
   parsePollProfile,
+  unsupportedTransportWarning,
   type CloudEventEnvelope,
   type PollProfileId,
   type RequestLogEntry,
@@ -158,6 +159,9 @@ function latestUsageSessionId(store: CloudStore): string | undefined {
 
 function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.env): CloudRuntime {
   const config = readKiteportRuntimeConfig(baseDir, env);
+  // stderr reaches both the terminal and the service log, and keeps `--json` output on stdout clean.
+  const transportWarning = unsupportedTransportWarning(config.transport);
+  if (transportWarning !== undefined) process.stderr.write(`${transportWarning}\n`);
   const store = new CloudStore({ path: config.storePath });
   const client = new ClaudeCloudClient({
     homeDir: config.homeDir,

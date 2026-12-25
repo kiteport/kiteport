@@ -3,14 +3,13 @@
  * Never mix cookies from one profile with another profile's headers.
  */
 
-export type TransportProfileId = "ios" | "android" | "web" | "cli-oauth";
+export type TransportProfileId = "ios" | "android" | "cli-oauth";
 export type TransportSetting = "auto" | TransportProfileId;
 
 export const TRANSPORT_SETTINGS: ReadonlyArray<TransportSetting> = [
   "auto",
   "ios",
   "android",
-  "web",
   "cli-oauth",
 ];
 
@@ -58,12 +57,6 @@ export interface TransportProfile {
     readonly capabilities?: string | undefined;
     readonly acceptLanguage?: string | undefined;
   }): Record<string, string>;
-  /** Browser cookies (web profile only; optional). */
-  readonly cookieHeader?: string;
-}
-
-function chromeUserAgent(version = "142.0.0.0"): string {
-  return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
 }
 
 function defaultTimeZone(): string {
@@ -148,22 +141,6 @@ const androidProfile: TransportProfile = {
   },
 };
 
-const webProfile: TransportProfile = {
-  id: "web",
-  baseUrl: ANTHROPIC_API_BASE,
-  clientPlatform: "web_claude_ai",
-  authMode: "oauth",
-  description: "claude.ai/code web client headers (anthropic-client-platform: web_claude_ai)",
-  headers: () => ({
-    "anthropic-client-platform": "web_claude_ai",
-    "user-agent": chromeUserAgent(),
-    accept: "application/json",
-    "accept-language": "en-US,en;q=0.9",
-    origin: "https://claude.ai",
-    referer: "https://claude.ai/",
-  }),
-};
-
 const cliOAuthProfile: TransportProfile = {
   id: "cli-oauth",
   baseUrl: ANTHROPIC_API_BASE,
@@ -182,7 +159,6 @@ const cliOAuthProfile: TransportProfile = {
 const PROFILES: Record<TransportProfileId, TransportProfile> = {
   ios: iosProfile,
   android: androidProfile,
-  web: webProfile,
   "cli-oauth": cliOAuthProfile,
 };
 
@@ -191,6 +167,13 @@ export function parseTransportSetting(raw: string | undefined): TransportSetting
   return (TRANSPORT_SETTINGS as ReadonlyArray<string>).includes(value)
     ? (value as TransportSetting)
     : "auto";
+}
+
+/** What to tell the user when their transport setting is ignored; undefined when it is honored. */
+export function unsupportedTransportWarning(raw: string | undefined): string | undefined {
+  const value = (raw ?? "").trim();
+  if (value === "" || value.toLowerCase() === parseTransportSetting(value)) return undefined;
+  return `KITEPORT_TRANSPORT=${value} is not supported, so Kiteport uses ${resolveTransportProfile("auto").id}. Supported values: ${TRANSPORT_SETTINGS.join(", ")}.`;
 }
 
 /**
@@ -285,8 +268,9 @@ export function buildRequestHeaders(input: {
   if (input.organizationUuid !== undefined && input.organizationUuid.length > 0) {
     headers["x-organization-uuid"] = input.organizationUuid;
   }
-  const cookie = input.cookieHeader ?? input.profile.cookieHeader;
-  if (cookie !== undefined && cookie.length > 0) headers.cookie = cookie;
+  if (input.cookieHeader !== undefined && input.cookieHeader.length > 0) {
+    headers.cookie = input.cookieHeader;
+  }
   if (input.beta !== undefined && input.beta.length > 0) headers["anthropic-beta"] = input.beta;
   for (const [key, value] of Object.entries(input.extra ?? {})) headers[key.toLowerCase()] = value;
   return input.profile.id === "ios" ? orderHeaders(headers, IOS_HEADER_ORDER) : headers;
