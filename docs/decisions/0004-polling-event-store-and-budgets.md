@@ -18,6 +18,7 @@
   presence 20 s. Budgets and tests are in `docs/api-etiquette.md`.
 - **Scope**: `shared` is the default and only mode in v1; `KITEPORT_SESSION_SCOPE=owned` is parsed
   and reserved as a thin policy seam over the same data path (no second sync model).
+  _Amendment 2026-12-25:_ `owned` is implemented; see below.
 - **Lists** rely on the account-wide watch SSE/list API, never `GET /v1/sessions` (bridge noise).
 
 ## Consequences / limits
@@ -37,3 +38,16 @@
   `from_sequence_num` + `Last-Event-ID` reconnect). Rejection or close of the stream falls back to
   the adaptive `/events` poller and retries the stream with 5 s→60 s backoff; polling stays the
   reliable fallback baseline.
+
+## Amendment (2026-12-25): `owned` scope
+
+- `KITEPORT_SESSION_SCOPE=owned` is implemented as a policy over the same stream, poller, store and
+  cursor (`OwnedSessionFollow` in `CloudQueryRunner`). There is no second sync model or table, and
+  `shared` stays the default.
+- An open session with nothing running makes no requests. A run is followed to its `result` and until
+  its background tasks end, plus a 10 s settle window, viewed or not. Send, control, thread open,
+  window focus and reconnect refresh it; gaps reconcile as before.
+- The pause gate has priority. "Unviewed" means that no client shows the thread, not that no client is
+  connected: with zero T3 clients an active run waits, and reconnecting catches up.
+- T3 clients report focus per window and never name the thread, so focus refreshes the threads that
+  any client has open.

@@ -22,8 +22,9 @@ import { runCloudCommand } from "../cli/connect.ts";
 import { printJson, reportThreadErrors, resolveProject, withThreadTools } from "../cli/thread.ts";
 import { readSetup, setUp } from "../cli/up.ts";
 import * as ServerConfig from "../config.ts";
+import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { runBrowserLogin, type BrowserLoginResult } from "./browserLogin.ts";
-import { getCloudRuntime, summarizeRequestLog } from "./CloudRuntime.ts";
+import { getCloudRuntime, readKiteportRuntimeConfig, summarizeRequestLog } from "./CloudRuntime.ts";
 
 const KITEPORT_DEFAULT_PORT = 3774;
 
@@ -41,6 +42,13 @@ function configuredPort(baseDir: string, explicit?: number): number {
   }
   return KITEPORT_DEFAULT_PORT;
 }
+
+/** Settings the background service runs with: `service.env` entries win over this shell's env. */
+export const configuredRuntimeSettings = async (baseDir: string) =>
+  readKiteportRuntimeConfig(
+    baseDir,
+    await readServiceEnvironment(baseDir).catch(() => process.env),
+  );
 
 const DISCLAIMER =
   "Unofficial project; not affiliated with T3 Tools, Inc. or Anthropic. Uses Anthropic's undocumented Claude APIs with your own account  -  use at your own risk.";
@@ -120,6 +128,7 @@ export const kiteportStatusCommand = Command.make("status", {
         runtime.store.getKv("default-environment-id");
       const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
       const serverPort = configuredPort(config.baseDir);
+      const settings = yield* Effect.promise(() => configuredRuntimeSettings(config.baseDir));
       const descriptor = yield* Effect.promise(() => fetchDescriptor(serverPort));
       const requestStats = flags.apiStats ? summarizeRequestLog(config.baseDir) : undefined;
       const cloudEnvironment =
@@ -148,8 +157,8 @@ export const kiteportStatusCommand = Command.make("status", {
           organizationUuid: cloud.organizationUuid ?? null,
           organizationName: cloud.organizationName ?? null,
           loginExpiresAt: cloud.expiresAt ?? null,
-          pollProfile: runtime.config.pollProfile,
-          sessionScope: runtime.config.sessionScope,
+          pollProfile: settings.pollProfile,
+          sessionScope: settings.sessionScope,
         },
         cloudEnvironment: {
           id: storedEnvironmentId ?? null,
@@ -193,7 +202,7 @@ export const kiteportStatusCommand = Command.make("status", {
         `Kiteport v${packageJson.version} (T3 Code ${packageJson.t3codeBase})  -  ${DISCLAIMER}`,
         "",
         `Claude       ${loginLine}`,
-        `Transport    ${cloud.transport} (poll profile: ${runtime.config.pollProfile}, scope: ${runtime.config.sessionScope})`,
+        `Transport    ${cloud.transport} (poll profile: ${settings.pollProfile}, scope: ${settings.sessionScope})`,
         `Environment  ${storedEnvironmentId ?? "not selected"}${cloudEnvironment !== undefined ? ` (${cloudEnvironment.name})` : ""}`,
         `Server       ${descriptor !== undefined ? `running on http://127.0.0.1:${serverPort} · label "${descriptor.label ?? "?"}" · v${descriptor.serverVersion ?? "?"}` : `not running on port ${serverPort}`}`,
         `Home         ${config.baseDir}`,

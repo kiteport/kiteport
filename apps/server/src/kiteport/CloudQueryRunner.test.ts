@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -24,6 +24,7 @@ import {
   type CloudQueryRunnerOptions,
 } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import { makeClientFocusReporter, trackThreadView } from "./ThreadRefreshSignals.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   type ClaudeAgentSdkQueryOpenInput,
@@ -558,6 +559,7 @@ function makeHarness(
   options: {
     readonly runner?: CloudQueryRunnerOptions;
     readonly pollProfile?: "polite" | "fast";
+    readonly sessionScope?: "shared" | "owned";
   } = {},
 ) {
   const requests: RecordedRequest[] = [];
@@ -591,7 +593,7 @@ function makeHarness(
       pollProfile: options.pollProfile ?? "polite",
       environmentId: "env_1",
       defaultModel: "claude-sonnet-5-5",
-      sessionScope: "shared",
+      sessionScope: options.sessionScope ?? "shared",
     },
     store,
     client,
@@ -611,7 +613,7 @@ function makeHarness(
   };
   store.linkSession("native-1", "cse_1", "thread-1");
   const runner = makeCloudQueryRunner(runtime, options.runner);
-  return { runner, store, client, requests };
+  return { runner, store, client, requests, runtime };
 }
 
 describe("CloudQueryRunner on a settled thread", () => {
@@ -844,6 +846,349 @@ describe("CloudQueryRunner event stream", () => {
       ]);
       yield* Effect.promise(() => pollStateSeen);
       expect(pollState).toEqual({ workerStatus: "idle", idleSettled: true });
+      yield* session.close;
+    }),
+  );
+});
+
+describe("CloudQueryRunner with KITEPORT_SESSION_SCOPE=owned", () => {
+  const prompt = (seq: number): FakeEvent => ({
+    ...streamEvent(seq, { type: "user", message: { role: "user", content: "go" } }),
+    source: "client",
+  });
+  const init = (seq: number) => streamEvent(seq, { type: "system", subtype: "init" });
+  const result = (seq: number) => streamEvent(seq, { type: "result", subtype: "success" });
+  const backgroundTasks = (seq: number, ...ids: ReadonlyArray<string>) =>
+    streamEvent(seq, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: ids.map((id) => ({ task_id: id, task_type: "local_bash", description: id })),
+    });
+
+  /** A cloud session with an append-only log and live streams that stay open until aborted. */
+  function makeOwned(
+    log: Array<FakeEvent>,
+    options: {
+      readonly streamStatus?: number;
+      /** Leaves stream requests without a response until they are aborted. */
+      readonly streamHangs?: () => boolean;
+      /** A sequence number the stream leaves out although the log has it. */
+      readonly streamSkips?: number;
+      readonly onPolled?: (cursor: number) => void;
+    } = {},
+  ) {
+    const live = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    const encoder = new TextEncoder();
+    const harness = makeHarness(
+      (request, init) => {
+        if (request.path.endsWith("/events/stream")) {
+          if (options.streamHangs?.() === true) {
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+            });
+          }
+          const status = options.streamStatus ?? 200;
+          if (status !== 200) return jsonResponse({ error: { message: "no stream" } }, status);
+          const from = Number(request.url.searchParams.get("from_sequence_num"));
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              live.add(controller);
+              const missed = log.filter(
+                ({ sequence_num: seq }) =>
+                  Number(seq) > from && Number(seq) !== options.streamSkips,
+              );
+              controller.enqueue(encoder.encode(sseFrames(missed)));
+              init?.signal?.addEventListener("abort", () => {
+                if (live.delete(controller)) controller.close();
+              });
+            },
+          });
+          return new Response(body, { headers: { "content-type": "text/event-stream" } });
+        }
+        if (request.path.endsWith("/events") && request.method === "GET") {
+          const cursor = Number(request.url.searchParams.get("cursor") ?? "0");
+          const data = log.filter((item) => Number(item.sequence_num) > cursor);
+          options.onPolled?.(cursor + data.length);
+          return jsonResponse({ data });
+        }
+        return jsonResponse({ data: [] });
+      },
+      {
+        sessionScope: "owned",
+        runner: { ownedSettleMs: 40, streamRetryBaseMs: 10_000 },
+      },
+    );
+    const emit = (...events: ReadonlyArray<FakeEvent>) => {
+      log.push(...events);
+      for (const controller of live) controller.enqueue(encoder.encode(sseFrames(events)));
+    };
+    const streams = () =>
+      harness.requests.filter((item) => item.path.endsWith("/events/stream")).length;
+    const cursorAt = (seq: number) =>
+      Effect.promise(() => vi.waitFor(() => expect(harness.store.getCursor("cse_1")).toBe(seq)));
+    const idle = Effect.promise(() => vi.waitFor(() => expect(live.size).toBe(0)));
+    const connected = (count: number) =>
+      Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(streams()).toBe(count);
+          expect(live.size).toBe(1);
+        }),
+      );
+    return { ...harness, live, emit, streams, cursorAt, idle, connected };
+  }
+
+  const openOwned = (harness: ReturnType<typeof makeOwned>) =>
+    Effect.acquireRelease(harness.runner.open(streamOpenInput("native-1", "thread-1")), (session) =>
+      session.close.pipe(Effect.ignore),
+    );
+  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- no event marks a request that must not happen
+  const quietFor = (ms: number) => Effect.sleep(ms);
+
+  it.live("closes an idle session's stream and makes no further request", () =>
+    Effect.gen(function* () {
+      const harness = makeOwned([init(1), result(2)]);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(2);
+      yield* harness.idle;
+      yield* quietFor(200);
+      expect(harness.requests).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("follows an unviewed run to its result, then refreshes on the next send", () =>
+    Effect.gen(function* () {
+      const harness = makeOwned([]);
+      const session = yield* openOwned(harness);
+      yield* session.offer({
+        type: "user",
+        message: { role: "user", content: "go" },
+        parent_tool_use_id: null,
+      } as never);
+      harness.emit(prompt(1), init(2));
+      yield* harness.cursorAt(2);
+      yield* quietFor(200);
+      expect(harness.live.size).toBe(1);
+
+      harness.emit(result(3));
+      yield* harness.idle;
+      expect(harness.store.getCursor("cse_1")).toBe(3);
+      const before = harness.streams();
+
+      yield* session.offer({
+        type: "user",
+        message: { role: "user", content: "again" },
+        parent_tool_use_id: null,
+      } as never);
+      yield* harness.connected(before + 1);
+      harness.emit(prompt(4), init(5), result(6));
+      yield* harness.cursorAt(6);
+      yield* harness.idle;
+      expect(harness.streams()).toBe(before + 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps following while a background task outlives the result", () =>
+    Effect.gen(function* () {
+      const harness = makeOwned([init(1), backgroundTasks(2, "build"), result(3)]);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(3);
+      yield* quietFor(200);
+      expect(harness.live.size).toBe(1);
+      harness.emit(backgroundTasks(4), init(5), result(6));
+      yield* harness.cursorAt(6);
+      yield* harness.idle;
+      expect(harness.requests).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("continues a run that was active when the server last stored its events", () =>
+    Effect.gen(function* () {
+      const harness = makeOwned([prompt(1)]);
+      harness.store.ingestEvents("cse_1", [
+        event(1, "client", { type: "user", message: { role: "user", content: "go" } }),
+      ]);
+      yield* openOwned(harness);
+      yield* quietFor(200);
+      expect(harness.live.size).toBe(1);
+      harness.emit(init(2), result(3));
+      yield* harness.cursorAt(3);
+      yield* harness.idle;
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refreshes on open, focus and reconnect", () =>
+    Effect.gen(function* () {
+      const log = [init(1), result(2)];
+      const harness = makeOwned(log);
+      const { homeDir } = harness.runtime.config;
+      const { coordinator } = harness.runtime;
+      coordinator.clientConnected();
+      coordinator.attachGate(harness.client);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(2);
+      yield* harness.idle;
+
+      // Something else used the session while it was idle here.
+      const useElsewhere = (seq: number) => log.push(streamEvent(seq, streamAssistant("missed")));
+
+      useElsewhere(3);
+      yield* trackThreadView(homeDir, "thread-2");
+      yield* quietFor(100);
+      expect(harness.streams()).toBe(1);
+      yield* trackThreadView(homeDir, "thread-1");
+      yield* harness.cursorAt(3);
+      yield* harness.idle;
+      expect(harness.streams()).toBe(2);
+
+      useElsewhere(4);
+      makeClientFocusReporter(homeDir)(true);
+      yield* harness.cursorAt(4);
+      yield* harness.idle;
+      expect(harness.streams()).toBe(3);
+
+      useElsewhere(5);
+      coordinator.clientDisconnected();
+      yield* quietFor(100);
+      expect(harness.streams()).toBe(3);
+      coordinator.clientConnected();
+      yield* harness.cursorAt(5);
+      yield* harness.idle;
+      expect(harness.streams()).toBe(4);
+      expect(harness.requests).toHaveLength(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("pauses an active run while no T3 client is connected and catches up on reconnect", () =>
+    Effect.gen(function* () {
+      const log = [init(1)];
+      const harness = makeOwned(log);
+      const { coordinator } = harness.runtime;
+      coordinator.clientConnected();
+      coordinator.attachGate(harness.client);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(1);
+      coordinator.clientDisconnected();
+      yield* harness.idle;
+      const paused = harness.requests.length;
+      log.push(result(2));
+      yield* quietFor(200);
+      expect(harness.requests).toHaveLength(paused);
+      coordinator.clientConnected();
+      yield* harness.cursorAt(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reconciles a sequence gap", () =>
+    Effect.gen(function* () {
+      const log = [init(1)];
+      const harness = makeOwned(log);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(1);
+      log.push(streamEvent(2, streamAssistant("not streamed")));
+      harness.emit(result(3));
+      yield* harness.cursorAt(3);
+      yield* harness.idle;
+      const polls = harness.requests.filter((item) => item.path.endsWith("/events"));
+      expect(polls.length).toBeGreaterThanOrEqual(1);
+      expect(polls[0]!.url.searchParams.get("cursor")).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("does not go idle on a sequence gap it could not reconcile", () =>
+    Effect.gen(function* () {
+      const log = [init(1), result(2), streamEvent(3, streamAssistant("missed")), result(4)];
+      const harness = makeOwned(log, { streamSkips: 3 });
+      const reconcile = harness.client.reconcileEvents.bind(harness.client);
+      let failures = 0;
+      harness.client.reconcileEvents = (sessionId, options) => {
+        if (failures > 0) return reconcile(sessionId, options);
+        failures += 1;
+        return Promise.reject(new Error("offline"));
+      };
+      harness.store.ingestEvents("cse_1", [
+        event(1, "worker", { type: "system", subtype: "init" }),
+        event(2, "worker", { type: "result", subtype: "success" }),
+      ]);
+      const session = yield* openOwned(harness);
+      const messages = yield* collectMessages(session, 2);
+      expect(messages.map((message) => (message as { type: string }).type)).toEqual([
+        "assistant",
+        "result",
+      ]);
+      expect(failures).toBe(1);
+      expect(harness.store.getCursor("cse_1")).toBe(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("polls to the result when the stream is rejected, then once more before going idle", () =>
+    Effect.gen(function* () {
+      const log = [init(1)];
+      const harness = makeOwned(log, {
+        streamStatus: 404,
+        onPolled: (cursor) => {
+          // A message queued behind the run starts right after the poll that saw the result, so
+          // only the last poll of the settle window can find it.
+          if (cursor === log.length && log.length < 4) {
+            log.push(log.length === 2 ? init(3) : result(log.length + 1));
+          }
+        },
+      });
+      harness.client.pollIntervalMs = (state) => (state.workerStatus === "running" ? 10 : 60_000);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(4);
+      yield* quietFor(100);
+      const settled = harness.requests.length;
+      yield* quietFor(200);
+      expect(harness.requests).toHaveLength(settled);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("polls instead when the stream never connects, and still answers a refresh", () =>
+    Effect.gen(function* () {
+      const log = [init(1), result(2)];
+      let hanging = true;
+      const harness = makeOwned(log, { streamHangs: () => hanging });
+      yield* openOwned(harness);
+      yield* harness.cursorAt(2);
+      yield* quietFor(200);
+      // The first poll finds the events, which opens a settle window that ends with the last poll.
+      expect(harness.requests.map((item) => item.path.split("/").at(-1))).toEqual([
+        "stream",
+        "events",
+        "events",
+      ]);
+
+      hanging = false;
+      log.push(streamEvent(3, streamAssistant("missed")));
+      yield* trackThreadView(harness.runtime.config.homeDir, "thread-1");
+      yield* harness.cursorAt(3);
+      yield* harness.idle;
+      expect(harness.streams()).toBe(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("retries a refresh that failed instead of going idle without it", () =>
+    Effect.gen(function* () {
+      const log = [init(1), result(2)];
+      let failing = true;
+      const harness = makeHarness(
+        (request) => {
+          if (request.path.endsWith("/events/stream") || failing) return jsonResponse({}, 404);
+          const cursor = Number(request.url.searchParams.get("cursor") ?? "0");
+          return jsonResponse({ data: log.filter((item) => Number(item.sequence_num) > cursor) });
+        },
+        {
+          sessionScope: "owned",
+          runner: { ownedSettleMs: 5, streamRetryBaseMs: 20, streamRetryMaxMs: 40 },
+        },
+      );
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      yield* quietFor(100);
+      expect(harness.store.getCursor("cse_1")).toBe(0);
+      failing = false;
+      yield* Effect.promise(() =>
+        vi.waitFor(() => expect(harness.store.getCursor("cse_1")).toBe(2)),
+      );
       yield* session.close;
     }),
   );

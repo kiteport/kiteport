@@ -454,6 +454,8 @@ export interface SessionEventStreamOptions {
   readonly maxReconnects?: number;
   /** Base reconnect delay in ms (doubles per attempt, capped at 30 s). Default 1000. */
   readonly reconnectDelayMs?: number;
+  /** Called each time a connection is accepted, before its first frame. */
+  readonly onOpen?: () => void;
 }
 
 export class ClaudeCloudClient {
@@ -1197,6 +1199,7 @@ export class ClaudeCloudClient {
         await abortableStreamSleep(this.sleep, delay, options.signal);
         continue;
       }
+      options.onOpen?.();
       let streamError: unknown;
       try {
         for await (const frame of parseSse(

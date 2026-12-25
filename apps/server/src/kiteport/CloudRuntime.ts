@@ -28,6 +28,7 @@ interface KiteportRuntimeConfig {
   readonly pollProfile: PollProfileId;
   readonly environmentId: string | undefined;
   readonly defaultModel: string;
+  /** `owned` makes no request for an open session whose run has ended; see `OwnedSessionFollow`. */
   readonly sessionScope: "shared" | "owned";
 }
 
@@ -61,7 +62,7 @@ export interface RequestLogSummary {
 }
 
 /** Read Kiteport's own runtime settings. Inherited T3CODE_* variables never change these. */
-function readKiteportRuntimeConfig(
+export function readKiteportRuntimeConfig(
   baseDir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): KiteportRuntimeConfig {
