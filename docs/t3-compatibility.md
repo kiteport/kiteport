@@ -96,8 +96,7 @@ cloud session in place.
 
 Remaining limitations filed during verification: thread title generation fails with
 `No provider instance registered for id 'codex'` (#24); Settings → Providers still renders an
-unconfigured Codex card from the bundled client's static provider catalog (#25); `kiteport pair
---json` is documented but unrecognized (#26).
+unconfigured Codex card from the bundled client's static provider catalog (#25).
 
 ## Protocol-level E2E without the app
 

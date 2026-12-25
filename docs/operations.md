@@ -27,15 +27,18 @@ What `kiteport up` does:
 4. **Pairing** — waits for `http://127.0.0.1:<port>/.well-known/t3/environment`, then prints the
    pairing URL, app link and QR (same as `kiteport pair`).
 
-`npx kiteport pair --json` prints machine-readable pairing info. The pairing URL is LAN or loopback
-depending on the `--lan` setting and how the server was reached.
+The pairing URL is LAN or loopback depending on the `--lan` setting and how the server was reached.
+`kiteport pair` has no JSON output. Scripts can run `npx kiteport auth pairing create --json`, which
+prints the one-time code as `credential`; add `--base-url <url>` to also get a ready `pairUrl`.
+Unlike `pair`, it does not look for a running server, so for a server with a custom data home pass
+the same `--base-dir` (or `KITEPORT_HOME`). A code from another home is not valid on that server.
 
 ## Commands
 
 | Command                                                                                                      | Purpose                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | `kiteport up [--environment id] [--port n] [--lan/--no-lan] [--connect/--no-connect] [--yes] [--no-browser]` | First-time setup + service install + pairing                                                               |
-| `kiteport pair [--json] [--base-dir dir]`                                                                    | Mint a one-time pairing code on the running server                                                         |
+| `kiteport pair [--base-dir dir]`                                                                             | Mint a one-time pairing code on the running server                                                         |
 | `kiteport serve [--port n] [--base-dir dir] [--lan] [--no-browser]`                                          | Run the environment in the foreground                                                                      |
 | `kiteport login [--no-browser]` / `kiteport logout`                                                          | Browser login + Claude API authorization / clear Kiteport's stored browser login, oauth grant and env pick |
 | `kiteport status [--json] [--api-stats]`                                                                     | Login, cloud environment, transport, poll profile, server, service, access, request stats                  |
@@ -213,7 +216,8 @@ To exercise the real app's Update button without publishing a release:
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
-client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR) and
+client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, plus a parallel job that
+builds the web client and server bundle the way a release does, on push/PR) and
 `kiteport-release.yml` (tag `v*`: builds, smoke-tests and archives 5 platforms, writes SHA256SUMS,
 creates the GitHub Release and publishes npm via trusted publishing). The CI protocol E2E step is
 `node scripts/kiteport/e2e.ts`; it skips clearly when no Claude credentials are configured. The
