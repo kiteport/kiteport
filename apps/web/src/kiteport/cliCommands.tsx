@@ -1,0 +1,26 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { ReactNode } from "react";
+
+import { readPrimaryEnvironmentId } from "~/state/environments";
+
+/**
+ * Names Kiteport's CLI in text that is already translated. Editing the message itself would change
+ * its hash, and with it an entry in every upstream language catalog.
+ */
+export const kiteportCommands = (text: string): string =>
+  text.replace(/(?<![\w@/.-])t3(?= [a-z])/gu, "kiteport");
+
+/**
+ * Text about one machine. Only the primary environment is known to be Kiteport, because it serves
+ * this page; on any other machine `t3` can be the T3 Code install.
+ */
+export const commandsOn = (
+  environmentId: EnvironmentId,
+  text: string,
+  primaryEnvironmentId = readPrimaryEnvironmentId(),
+): string => (environmentId === primaryEnvironmentId ? kiteportCommands(text) : text);
+
+/** `<code>` for a command inside `<T>`, whose hash does not include the element's type. */
+export function KiteportCommand({ children }: { readonly children: ReactNode }) {
+  return <code>{typeof children === "string" ? kiteportCommands(children) : children}</code>;
+}

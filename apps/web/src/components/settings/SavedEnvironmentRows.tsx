@@ -59,6 +59,7 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { commandsOn } from "~/kiteport/cliCommands";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
@@ -873,12 +874,18 @@ function ConfiguredCloudLinkRow({
       ) : linkRevoked ? (
         <SettingsRow
           title={setting("t3-connect").title}
-          description={gt`This environment was removed from T3 Connect. Run \`t3 connect link\` on the host to link it again.`}
+          description={commandsOn(
+            environmentId,
+            gt`This environment was removed from T3 Connect. Run \`t3 connect link\` on the host to link it again.`,
+          )}
         />
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
-          description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
+          description={commandsOn(
+            environmentId,
+            gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`,
+          )}
         />
       )}
       {signedOut && showSwitch ? null : (

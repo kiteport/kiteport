@@ -20,6 +20,7 @@ import { useEffectEvent, type ReactNode, useEffect, useState } from "react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
+import { KiteportCommand } from "~/kiteport/cliCommands";
 import { runPrimaryHttp } from "~/lib/runtime";
 import { cn } from "~/lib/utils";
 import {
@@ -355,7 +356,7 @@ export function McpConsent({
             <p className="text-xs text-muted-foreground">
               <T>
                 Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or{" "}
-                <code>t3 auth pairing create</code> on this machine.
+                <KiteportCommand>t3 auth pairing create</KiteportCommand> on this machine.
               </T>
             </p>
           </div>
