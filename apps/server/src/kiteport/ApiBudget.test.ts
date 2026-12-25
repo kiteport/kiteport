@@ -13,6 +13,7 @@ import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
 import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
+import { CloudSessionTitles } from "./CloudSessionTitles.ts";
 
 interface RecordedRequest {
   readonly method: string;
@@ -382,6 +383,7 @@ describe("Claude API request budgets per session scope", () => {
       client,
       coordinator,
       archiver: new CloudSessionArchiver({ client, store }),
+      titles: new CloudSessionTitles({ client, store, coordinator }),
     } as unknown as CloudRuntime);
     yield* Effect.acquireRelease(
       runner.open({
