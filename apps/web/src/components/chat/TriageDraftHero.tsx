@@ -1,6 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, T, Var } from "gt-react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { TRIAGE_CLI_COMMAND } from "~/hooks/useStartTriage";
+import { commandsOn } from "~/kiteport/cliCommands";
 
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -10,9 +12,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  * Keeps the regular hero's heading-plus-one-line rhythm above the composer.
  */
 export function TriageDraftHero(props: {
+  readonly environmentId: EnvironmentId;
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;
 }) {
+  const cliCommand = commandsOn(props.environmentId, TRIAGE_CLI_COMMAND);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -52,7 +56,7 @@ export function TriageDraftHero(props: {
             <InlineButton
               tone="muted"
               className="pointer-events-auto"
-              onClick={() => copyToClipboard(TRIAGE_CLI_COMMAND, undefined)}
+              onClick={() => copyToClipboard(cliCommand, undefined)}
             />
           }
           label={
@@ -68,7 +72,7 @@ export function TriageDraftHero(props: {
             <T>
               or run
               <code className="ml-1 font-mono text-xs">
-                <Var>{TRIAGE_CLI_COMMAND}</Var>
+                <Var>{cliCommand}</Var>
               </code>
             </T>
           )}

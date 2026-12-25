@@ -241,6 +241,7 @@ export function DraftHeroHeadline({
     );
     return (
       <TriageDraftHero
+        environmentId={activeProject.environmentId}
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
       />

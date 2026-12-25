@@ -36,6 +36,7 @@ import {
   writeTextToClipboard,
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
+import { commandsOn } from "~/kiteport/cliCommands";
 import { readLocalApi } from "~/localApi";
 import {
   type EnvironmentPresentation,
@@ -479,7 +480,7 @@ function GateScreen({
             <p className="text-sm text-muted-foreground">{turnOnHere.reason}</p>
           ) : (
             <div className="space-y-2 text-sm">
-              <CommandBlock command="t3 connect link" />
+              <CommandBlock command={commandsOn(environment.environmentId, "t3 connect link")} />
               <p>
                 <T>
                   Restart T3 Code on <Var>{name}</Var>.

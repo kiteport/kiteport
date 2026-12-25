@@ -176,7 +176,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t3 connect --for <email>` to ask again."
+        record.lastError ?? "Run `kiteport connect --for <email>` to ask again."
       }`;
   }
 };
@@ -260,6 +260,6 @@ const requestCancelCommand = Command.make("cancel", {
 );
 
 export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t3 connect --for`."),
+  Command.withDescription("Check or cancel a request made with `kiteport connect --for`."),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );
