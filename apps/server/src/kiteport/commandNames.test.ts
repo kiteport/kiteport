@@ -42,6 +42,7 @@ const ALLOWED: Record<string, readonly [lines: number | null, why: string]> = {
   "apps/web/src/components/settings/SavedEnvironmentRows.tsx": [2, "renamed by commandsOn"],
   "apps/web/src/components/settings/settingsSearch.ts": [4, "search terms"],
   "apps/web/src/components/sidebar/updateEverything.logic.ts": [1, "only in the desktop app"],
+  "apps/web/src/hooks/useStartTriage.ts": [1, "renamed by commandsOn"],
   "apps/web/src/lib/bootError.ts": [1, "only in the desktop app"],
   "packages/client-runtime/src/connection/diagnosis.ts": [2, "a machine reached by T3 Connect"],
   "packages/client-runtime/src/preview/serverBrowserStream.ts": [1, "for servers older than this"],

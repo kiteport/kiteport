@@ -129,6 +129,8 @@
     "apps/web/src/components/sidebar/SidebarChrome.tsx",
     "apps/web/src/components/ui/standalone-page.tsx",
     "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+    "apps/web/src/components/chat/DraftHeroHeadline.tsx",
+    "apps/web/src/components/chat/TriageDraftHero.tsx",
     "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx",
     "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
     "apps/web/src/hooks/useStartTriage.ts",
