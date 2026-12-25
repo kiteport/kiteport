@@ -119,3 +119,17 @@ facts (version/build, header names, identity disassembly, one new Android `anthr
 header) committed. Artifacts and dumps live in `ios/1.261221.51/` and `android/1.261222.19/` (local
 and mirrored to `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/`); no binary content is in
 git.
+
+## Addendum (2026-12-25, iOS 1.261223.19 and Android 1.261223.19 refresh)
+
+The App Store iOS app was updated to `1.261223.19` (build `51494958882`; IPA 68,465,877 bytes,
+SHA-256 `c2e7ce33d69f93ebb00043f3382e62ce6f69e315ff7687886e686d891ce51607`) and Google Play Android
+to `1.261223.19` (versionCode `26122319`; base APK 73,531,650 bytes, SHA-256
+`d96552577517c9bd3ca6ac9447f4fdc150349444e6322f060a00e4b1f6a2b0e1`, plus `config.arm64_v8a`
+7,414,704 bytes and `config.xxhdpi` 57,242 bytes). Both were downloaded by the sentinel probe/manual
+`goopdl` into `~/kiteport/tmp/mobile-apps/`, unpacked and re-analyzed outside git. Derived facts
+(version/build, unchanged identity header map and value derivations, iOS header-builder/version-helper
+disassembly structural match, Android `i53.w`/`f95.t.X`, descriptor/SDK changes, native library and
+dex count changes) and refreshed fixtures/docs were committed. Artifacts and dumps live in
+`ios/1.261223.19/` and `android/1.261223.19/` (local and mirrored to
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/`); no binary content is in git.
