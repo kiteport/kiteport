@@ -6,7 +6,7 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 
 - Install: `curl -fsSL https://vite.plus | bash`, then `export PATH="$HOME/.local/share/vite-plus/bin:$PATH"` and `vp i`.
 - Claude Cloud client tests: `cd packages/claude-cloud && vp test run --config ../../vite.config.ts --dir .`
-- Lint/format/type check changed files: `node scripts/lint-staged.ts <paths>` (plain `vp check`/`vp lint` can fail with `Unknown plugin: effecttsgo`). Before pushing run `vp run check:changed v0.1.17 --compact`. Pre-commit runs `vp fmt` + lint-staged on **staged** content; `oxlint-disable` directives must be used and combined on one line; no em dashes in product copy.
+- Lint/format/type check changed files: `node scripts/lint-staged.ts <paths>` (plain `vp check`/`vp lint` can fail with `Unknown plugin: effecttsgo`). Before pushing run `vp run check:changed v0.1.17 --compact`. `--compact` cuts a failing step to 40 lines, so drop it to see every failure. Pre-commit runs `vp fmt` + lint-staged on **staged** content; `oxlint-disable` directives must be used and combined on one line; no em dashes in product copy.
 - Upstream policy check: `node scripts/kiteport/check-upstream-diff.mjs v0.1.17` (also Kiteport CI).
 - Live Claude smoke: `node apps/server/src/bin.ts probe [--json]` (creates, streams and archives one tiny cloud session; needs a Claude login).
 - Protocol-level E2E without the desktop app: see "Protocol-level E2E without the app" in `docs/t3-compatibility.md`.

@@ -534,6 +534,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);
+  // Kiteport compares with a release tag, which selects hundreds of server test files. That
+  // package runs one file at a time, which outlasts the timeout, so run up to four, as CI does.
+  const testWorkers = vitestTests.length > 50 ? Math.min(concurrency, 4) : 1;
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -692,8 +695,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "test",
               "run",
               "--passWithNoTests",
+              ...(testWorkers > 1 ? ["--fileParallelism", `--maxWorkers=${testWorkers}`] : []),
               ...vitestTests,
             ]),
+            weight: testWorkers,
             serial: true,
           },
         ]
