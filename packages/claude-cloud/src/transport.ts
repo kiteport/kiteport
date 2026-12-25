@@ -14,9 +14,9 @@ export const TRANSPORT_SETTINGS: ReadonlyArray<TransportSetting> = [
   "cli-oauth",
 ];
 
-/** From the decrypted Claude 1.261221.51 IPA (CFBundleShortVersionString / CFBundleVersion). */
-export const IOS_CLIENT_VERSION = "1.261221.51";
-export const IOS_CLIENT_BUILD = "51128446449";
+/** From the decrypted Claude 1.261223.19 IPA (CFBundleShortVersionString / CFBundleVersion). */
+export const IOS_CLIENT_VERSION = "1.261223.19";
+export const IOS_CLIENT_BUILD = "51494958882";
 /** Emulated device OS version reported in Anthropic-Client-OS-Version (runtime capture 2026-12-23). */
 export const IOS_EMULATED_OS_VERSION = "27.2.1";
 /** Real iOS 27.2.1 URLSession User-Agent captured from the running app (build, not app version). */
@@ -28,9 +28,9 @@ export const IOS_ACCEPT_LANGUAGE = "en-PL, pl-PL;q=0.9";
  */
 export const IOS_CLIENT_CAPABILITIES =
   "artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1";
-/** From the Google Play Claude 1.261222.19 APK (versionName / versionCode). */
-export const ANDROID_CLIENT_VERSION = "1.261222.19";
-export const ANDROID_CLIENT_BUILD = "26122219";
+/** From the Google Play Claude 1.261223.19 APK (versionName / versionCode). */
+export const ANDROID_CLIENT_VERSION = "1.261223.19";
+export const ANDROID_CLIENT_BUILD = "26122319";
 /** Emulated Android API level reported in Anthropic-Client-OS-Version and the User-Agent. */
 export const ANDROID_EMULATED_OS_VERSION = "36";
 export const CLAUDE_MOBILE_APP_ID = "com.anthropic.claude";
@@ -131,7 +131,7 @@ const androidProfile: TransportProfile = {
   headers: ({ deviceId, clientVersion, clientBuild, osVersion, formFactor, timeZone }) => {
     const version = clientVersion ?? ANDROID_CLIENT_VERSION;
     const os = osVersion ?? ANDROID_EMULATED_OS_VERSION;
-    // Derived from the Claude 1.261222.19 Android APK (docs/mobile-transport.md): OS-Version is the
+    // Derived from the Claude 1.261223.19 Android APK (docs/mobile-transport.md): OS-Version is the
     // API level, Build is the versionCode, and only PC/ARC adds `large-device`; dynamic headers are
     // documented but omitted.
     const largeDevice = formFactor === "computer" ? "large-device " : "";

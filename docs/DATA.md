@@ -18,14 +18,19 @@ HARs. If one ever slips in, strip it from history, rewrite and `git push --force
 
 Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/mobile-apps/`:
 
-- decrypted iOS IPA: `ios/1.261221.51/Claude-1.261221.51.ipa`
-  (`Claude by Anthropic`, App Store id `6473753684`, version `1.261221.51`, build `51128446449`,
-  68,368,993 bytes, SHA-256 `7647e00dcbfa7c6cc6fde7465c523842598b6fc159d53f98ecbcfdf594078e02`,
-  downloaded 2026-12-24 from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`)
+- decrypted iOS IPA: `ios/1.261223.19/Claude-1.261223.19.ipa`
+  (`Claude by Anthropic`, App Store id `6473753684`, version `1.261223.19`, build `51494958882`,
+  68,465,877 bytes, SHA-256 `c2e7ce33d69f93ebb00043f3382e62ce6f69e315ff7687886e686d891ce51607`,
+  downloaded 2026-12-25 from `https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us`)
 - iOS analysis artifacts kept beside the IPA: `extracted/Payload/Claude.app/`, `strings-main.txt`
-  (`strings -a`), `strings-added.txt`, `strings-removed.txt`, `header-builder.dis`, `analysis.json`,
-  `SHA256`
+  (`strings -a`), `strings-added.txt`, `strings-removed.txt`, `header-builder.dis`,
+  `version-helper.dis`, `info-plist.txt`, `entitlements.plist`, `analysis.json`, `SHA256`
 - previous iOS IPAs kept for history:
+  - `ios/1.261221.51/Claude-1.261221.51.ipa` (version `1.261221.51`, build `51128446449`,
+    68,368,993 bytes, SHA-256
+    `7647e00dcbfa7c6cc6fde7465c523842598b6fc159d53f98ecbcfdf594078e02`, downloaded 2026-12-24)
+    with its `extracted/Payload/Claude.app/`, `strings-main.txt`, `strings-added.txt`,
+    `strings-removed.txt`, `header-builder.dis`, `analysis.json`, `SHA256`
   - `ios/1.261221.19/Claude-1.261221.19.ipa` (version `1.261221.19`, build `50957381539`,
     68,374,835 bytes, SHA-256
     `9e4357d0035f6488256468b5e94e29597f4a349a39355c38718fcf8a1de2a6b0`, downloaded 2026-12-23)
@@ -36,29 +41,32 @@ Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/
     `2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`, downloaded 2026-12-22)
     with its `strings-main.txt`, `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256`
     (the `extracted/Payload/Claude.app/` bundle is kept in the local gitignored copy only)
-- Android APK set: `android/1.261222.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
-  `1.261222.19`, versionCode `26122219`, downloaded 2026-12-24 from Google Play via `goopdl` 2.0.5
+- Android APK set: `android/1.261223.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
+  `1.261223.19`, versionCode `26122319`, downloaded 2026-12-25 from Google Play via `goopdl` 2.0.5
   and the anonymous Aurora dispenser):
-  - `Claude-1.261222.19-base.apk` — 73,998,652 bytes, SHA-256
-    `41c49c84f7c222f777f119d442c7fdd76ba420ddc74a9d9cc341226cff08ffeb`
-  - `Claude-1.261222.19-config.arm64_v8a.apk` — 7,381,936 bytes, SHA-256
-    `de2b47f6ac1f49c7253068a1ea6c698334472f9d0ad28c8a265ec65fb039fd6f`
-  - `Claude-1.261222.19-config.xxhdpi.apk` — 57,242 bytes, SHA-256
-    `4ec998d7d33b48f81d4f87bb6082048f54348be9cff6378c624e0d88e1536673`
+  - `Claude-1.261223.19-base.apk` — 73,531,650 bytes, SHA-256
+    `d96552577517c9bd3ca6ac9447f4fdc150349444e6322f060a00e4b1f6a2b0e1`
+  - `Claude-1.261223.19-config.arm64_v8a.apk` — 7,414,704 bytes, SHA-256
+    `797acb5ef2f43f1646fb8770b6da57bbf81aa046ad0d9c7b054c9c476b5afa6e`
+  - `Claude-1.261223.19-config.xxhdpi.apk` — 57,242 bytes, SHA-256
+    `bcbd72b0d0cb3b46a753e3d8368a8d016915d733d58b89025ba637c32a156a18`
 - Android analysis artifacts kept beside the APKs: `extracted/` (base + both splits), `jadx/`
-  (sources + decoded resources), `strings-dex.txt`, `strings-libs.txt`, `analysis.json`, `SHA256`
-- previous Android APK set for history: `android/1.261221.19/` (version `1.261221.19`,
-  versionCode `26122119`, base 74,825,452 bytes, splits 7,676,925 / 57,242 bytes, same analysis
-  artifacts)
+  (sources + decoded resources), `AndroidManifest.xml`, `strings-dex.txt`, `strings-libs.txt`,
+  `analysis.json`, `SHA256`
+- previous Android APK sets for history: `android/1.261222.19/` (version `1.261222.19`,
+  versionCode `26122219`, base 73,998,652 bytes, splits 7,381,936 / 57,242 bytes) and
+  `android/1.261221.19/` (version `1.261221.19`, versionCode `26122119`, base 74,825,452 bytes,
+  splits 7,676,925 / 57,242 bytes), same analysis artifacts
 - other decompiler output / extracted bundles / string dumps / raw HARs (kept on the NAS, not in git)
 - probe-written metadata and any downloaded binaries
 
-NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261221.51/`,
-`.../ios/1.261221.19/` and `.../ios/1.261218.19/` (previous), and
-`.../android/1.261222.19/` plus `.../android/1.261221.19/` (previous); local gitignored copies at
+NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261223.19/`,
+`.../ios/1.261221.51/`, `.../ios/1.261221.19/` and `.../ios/1.261218.19/` (previous), and
+`.../android/1.261223.19/` plus `.../android/1.261222.19/` and `.../android/1.261221.19/`
+(previous); local gitignored copies at `~/kiteport/tmp/mobile-apps/ios/1.261223.19/`,
 `~/kiteport/tmp/mobile-apps/ios/1.261221.51/`, `~/kiteport/tmp/mobile-apps/ios/1.261221.19/`,
-`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`, `~/kiteport/tmp/mobile-apps/android/1.261222.19/` and
-`~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
+`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`, `~/kiteport/tmp/mobile-apps/android/1.261223.19/`,
+`~/kiteport/tmp/mobile-apps/android/1.261222.19/` and `~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
 
 The mobile probe (`scripts/kiteport/compat-probe.mjs --check-mobile`) writes refreshed artifacts to
 `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`; the T3 Code sentinel sets
