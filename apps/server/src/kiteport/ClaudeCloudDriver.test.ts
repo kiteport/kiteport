@@ -1,9 +1,20 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ServerConfig from "../config.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
-import { CloudProviderCapabilities, withCloudCapabilities } from "./ClaudeCloudDriver.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import {
+  ClaudeCloudDriver,
+  type ClaudeCloudDriverEnv,
+  CloudProviderCapabilities,
+  withCloudCapabilities,
+} from "./ClaudeCloudDriver.ts";
 
 describe("Claude Cloud capabilities", () => {
   it("declares the cloud limits honestly", () => {
@@ -58,5 +69,71 @@ describe("Claude Cloud capabilities", () => {
           expect(subscribed.providerSession.capabilities).toEqual(CloudProviderCapabilities);
         }
       }),
+  );
+});
+
+describe("Claude Cloud models", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.effect("shows a model published after this build without waiting for a release", () =>
+    Effect.gen(function* () {
+      // Keeps the account check off this machine's keychain.
+      vi.stubEnv("KITEPORT_CLAUDE_ACCESS_TOKEN", "test-token");
+      const published: ModelManifest.ModelManifestData = {
+        ...ModelManifest.BUNDLED_MODEL_MANIFEST,
+        updatedAt: "2099-01-01T00:00:00Z",
+        providers: {
+          claudeAgent: {
+            defaults: { chat: "claude-next" },
+            profiles: {},
+            models: [{ slug: "claude-next", name: "Claude Next", status: "current" }],
+          },
+        },
+      };
+      const fetched = yield* Deferred.make<void>();
+      let live = ModelManifest.BUNDLED_MODEL_MANIFEST;
+      const refresh = Deferred.await(fetched).pipe(
+        Effect.map(() => {
+          live = published;
+          return live;
+        }),
+      );
+      const layerManifest = Layer.succeed(ModelManifest.ModelManifest, {
+        current: Effect.sync(() => live),
+        refresh,
+        forceRefresh: refresh,
+        refreshOnDemand: refresh,
+        refreshInBackground: Effect.void,
+      });
+      // The adapter is lazy, so its own services are never reached here.
+      const driverEnv = Layer.mergeAll(
+        layerManifest,
+        ServerConfig.layerTest(process.cwd(), { prefix: "kiteport-cloud-driver-" }),
+      ).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ) as unknown as Layer.Layer<ClaudeCloudDriverEnv>;
+
+      yield* Effect.gen(function* () {
+        const instance = yield* ClaudeCloudDriver.create({
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          displayName: undefined,
+          accentColor: undefined,
+          environment: [],
+          enabled: true,
+          config: ClaudeCloudDriver.defaultConfig(),
+        });
+        const offline = yield* instance.snapshot.getSnapshot;
+        expect(offline.models.map((model) => model.slug)).toContain("claude-haiku-5-5");
+
+        yield* Deferred.succeed(fetched, undefined);
+        yield* Effect.yieldNow;
+        const online = yield* instance.snapshot.getSnapshot;
+        expect(online.models).toEqual([
+          expect.objectContaining({ slug: "claude-next", isDefault: true }),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(driverEnv));
+    }),
   );
 });
