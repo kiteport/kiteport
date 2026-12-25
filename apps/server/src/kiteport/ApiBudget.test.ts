@@ -14,6 +14,7 @@ import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
 import { CloudSessionTitles } from "./CloudSessionTitles.ts";
+import { trackThreadView } from "./ThreadRefreshSignals.ts";
 
 interface RecordedRequest {
   readonly method: string;
@@ -325,6 +326,8 @@ describe("Claude API request budgets per session scope", () => {
   const openThread = Effect.fnUntraced(function* (input: {
     readonly sessionScope: "shared" | "owned";
     readonly streamAvailable: boolean;
+    /** Leaves stream requests without a response until they are aborted. */
+    readonly streamHangs?: () => boolean;
     readonly events: Array<Record<string, unknown>>;
   }) {
     const requests: Array<RecordedRequest> = [];
@@ -347,6 +350,11 @@ describe("Claude API request budgets per session scope", () => {
       requests.push({ method: init?.method ?? "GET", url: url.toString() });
       if (url.pathname.endsWith("/events/stream")) {
         if (!input.streamAvailable) return json({ error: { message: "no stream" } }, 404);
+        if (input.streamHangs?.() === true) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
+        }
         openStreams += 1;
         const missed = after(Number(url.searchParams.get("from_sequence_num")));
         const body = new ReadableStream<Uint8Array>({
@@ -494,5 +502,59 @@ describe("Claude API request budgets per session scope", () => {
       if (scope === "owned") expect(yield* thread.perMinute(2)).toBe(0);
       expectOnlyThisThread(thread.requests);
     }).pipe(Effect.scoped),
+  );
+
+  it.live.each(scopes)("unviewed run whose stream never answers: polled after 10 s (%s)", (scope) =>
+    Effect.gen(function* () {
+      const events = activeRun();
+      const thread = yield* openThread({
+        sessionScope: scope,
+        streamAvailable: true,
+        streamHangs: () => true,
+        events,
+      });
+      yield* advance(9_500);
+      expect(thread.requests).toHaveLength(1);
+      yield* advance(1_000);
+      expect(thread.store.getCursor("cse_1")).toBe(1);
+      const running = yield* thread.perMinute(2);
+      expect(running).toBeGreaterThanOrEqual(15);
+      expect(running).toBeLessThanOrEqual(40);
+      events.push({ type: "result", subtype: "success" });
+      // At worst the result lands just after a stream retry started.
+      yield* advance(12_500);
+      expect(thread.store.getCursor("cse_1")).toBe(2);
+      expectOnlyThisThread(thread.requests);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live.each(scopes)(
+    "idle thread whose stream never answers: caught up by a poll (%s)",
+    (scope) =>
+      Effect.gen(function* () {
+        const events: Array<Record<string, unknown>> = finishedRun();
+        let hanging = true;
+        const thread = yield* openThread({
+          sessionScope: scope,
+          streamAvailable: true,
+          streamHangs: () => hanging,
+          events,
+        });
+        yield* advance(10_500);
+        expect(thread.store.getCursor("cse_1")).toBe(2);
+        yield* advance(60_000);
+        const later = yield* thread.perMinute(3);
+        if (scope === "owned") expect(later).toBe(0);
+        else expect(later).toBeLessThanOrEqual(12);
+
+        // The stream works again: `shared` finds out on its next retry, `owned` on the next refresh.
+        hanging = false;
+        events.push({ type: "assistant" });
+        yield* trackThreadView(homeDir, "thread-1");
+        yield* advance(75_000);
+        expect(thread.store.getCursor("cse_1")).toBe(3);
+        expect(thread.openStreams()).toBe(scope === "shared" ? 1 : 0);
+        expectOnlyThisThread(thread.requests);
+      }).pipe(Effect.scoped),
   );
 });

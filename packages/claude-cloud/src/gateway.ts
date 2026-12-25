@@ -87,6 +87,12 @@ interface CacheEntry {
   readonly value: GatewayResponse<unknown>;
 }
 
+/**
+ * How long a stream request waits for its response headers. The API sends them within 0.3 s, even
+ * when a session has nothing to replay, so a longer wait means the connection hangs.
+ */
+export const STREAM_CONNECT_TIMEOUT_MS = 10_000;
+
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -228,6 +234,7 @@ export class ClaudeCloudGateway {
       readonly headers?: Record<string, string>;
       readonly accept?: string;
       readonly signal?: AbortSignal;
+      /** Limits the wait for response headers, not an open body. */
       readonly timeoutMs?: number;
       /** The body stays open: `signal` keeps ending it after the headers arrived. */
       readonly streaming?: boolean;
@@ -329,7 +336,10 @@ export class ClaudeCloudGateway {
     return response;
   }
 
-  /** Open an SSE response through the pause gate and log it as a long-lived request. */
+  /**
+   * Open an SSE response through the pause gate and log it as a long-lived request. Fails after
+   * `STREAM_CONNECT_TIMEOUT_MS` without response headers; an accepted stream has no time limit.
+   */
   async openStream(
     path: string,
     options: {
@@ -338,7 +348,6 @@ export class ClaudeCloudGateway {
       readonly headers?: Record<string, string>;
       readonly label: string;
       readonly signal?: AbortSignal;
-      readonly timeoutMs?: number;
     },
   ): Promise<Response> {
     await this.waitForPauseGate(options.signal);
@@ -352,9 +361,28 @@ export class ClaudeCloudGateway {
         ...(options.headers !== undefined ? { headers: options.headers } : {}),
         accept: "text/event-stream",
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
-        // SSE connections stay open; do not apply the normal request timeout.
-        timeoutMs: options.timeoutMs ?? 24 * 60 * 60 * 1000,
+        timeoutMs: STREAM_CONNECT_TIMEOUT_MS,
         streaming: true,
+      }).catch((cause: unknown) => {
+        if (cause instanceof ClaudeCloudError) throw cause;
+        const error = new ClaudeCloudError(
+          options.signal?.aborted === true ? "aborted" : "network",
+          `GET ${path} got no response headers (limit ${STREAM_CONNECT_TIMEOUT_MS} ms)`,
+          { cause },
+        );
+        this.errorCount += 1;
+        this.record({
+          at: this.now(),
+          method: "GET",
+          path,
+          status: 0,
+          durationMs: this.now() - started,
+          label: options.label,
+          fromCache: false,
+          attempt: 1,
+          error: error.kind,
+        });
+        throw error;
       });
       if (!response.ok) {
         const body = await safeJson(response);

@@ -1045,8 +1045,6 @@ describe("CloudQueryRunner with KITEPORT_SESSION_SCOPE=owned", () => {
     log: Array<FakeEvent>,
     options: {
       readonly streamStatus?: number;
-      /** Leaves stream requests without a response until they are aborted. */
-      readonly streamHangs?: () => boolean;
       /** A sequence number the stream leaves out although the log has it. */
       readonly streamSkips?: number;
       readonly onPolled?: (cursor: number) => void;
@@ -1057,11 +1055,6 @@ describe("CloudQueryRunner with KITEPORT_SESSION_SCOPE=owned", () => {
     const harness = makeHarness(
       (request, init) => {
         if (request.path.endsWith("/events/stream")) {
-          if (options.streamHangs?.() === true) {
-            return new Promise<Response>((_resolve, reject) => {
-              init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-            });
-          }
           const status = options.streamStatus ?? 200;
           if (status !== 200) return jsonResponse({ error: { message: "no stream" } }, status);
           const from = Number(request.url.searchParams.get("from_sequence_num"));
@@ -1344,30 +1337,6 @@ describe("CloudQueryRunner with KITEPORT_SESSION_SCOPE=owned", () => {
       const settled = harness.requests.length;
       yield* quietFor(200);
       expect(harness.requests).toHaveLength(settled);
-    }).pipe(Effect.scoped),
-  );
-
-  it.live("polls instead when the stream never connects, and still answers a refresh", () =>
-    Effect.gen(function* () {
-      const log = [init(1), result(2)];
-      let hanging = true;
-      const harness = makeOwned(log, { streamHangs: () => hanging });
-      yield* openOwned(harness);
-      yield* harness.cursorAt(2);
-      yield* quietFor(200);
-      // The first poll finds the events, which opens a settle window that ends with the last poll.
-      expect(harness.requests.map((item) => item.path.split("/").at(-1))).toEqual([
-        "stream",
-        "events",
-        "events",
-      ]);
-
-      hanging = false;
-      log.push(streamEvent(3, streamAssistant("missed")));
-      yield* trackThreadView(harness.runtime.config.homeDir, "thread-1");
-      yield* harness.cursorAt(3);
-      yield* harness.idle;
-      expect(harness.streams()).toBe(2);
     }).pipe(Effect.scoped),
   );
 

@@ -5,18 +5,19 @@ goes through one `ClaudeCloudGateway` (`packages/claude-cloud/src/gateway.ts`).
 
 ## Gateway rules (implemented and unit-tested)
 
-| Rule                                                           | Implementation                                                          | Test                                                                        |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Global concurrency cap (default 4)                             | `maxConcurrent` semaphore in `ClaudeCloudGateway`                       | `test/gateway.test.ts` "caps concurrency"                                   |
-| Minimum spacing between request starts (120 ms)                | serialized spacing chain                                                | code + budget tests below                                                   |
-| Identical GETs coalesce                                        | single-flight map                                                       | "single-flights identical GETs"                                             |
-| GET caches with TTLs                                           | 10 min environments, 15 s session list, 3 s session detail              | "serves GETs from TTL cache and refetches after expiry"                     |
-| `429`/`5xx` honour `Retry-After`, exponential backoff + jitter | `backoff()` (capped 60 s), retries GETs only (POSTs opt-in)             | "honours Retry-After on 429 and retries", "gives up after the retry budget" |
-| Pause gate when no T3 clients are connected                    | `pause()`/`resume()`; requests wait; `ignorePause` for CLI diagnostics  | "pauses all requests until resumed", stream/retry pause tests               |
-| Pause coordinator: zero T3 WebSocket clients pauses traffic    | `ClientConnectionCoordinator` wired to `ws.ts`; logs transitions        | `ClientConnectionCoordinator.test.ts`, `ApiBudget.test.ts`                  |
-| Every request logged                                           | ring buffer (500) + bounded JSONL at `<home>/cloud/requests.log`        | `kiteport status --api-stats`                                               |
-| Append-only event log, no history refetch                      | SQLite `(session_id, sequence_num)` rows, transactional gap-free cursor | `test/store.test.ts`, `test/client.test.ts`                                 |
-| Persistent request state across restarts                       | cursors + links in `~/.kiteport/cloud/state.sqlite`                     | "persists to disk across opens"                                             |
+| Rule                                                           | Implementation                                                             | Test                                                                                               |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Global concurrency cap (default 4)                             | `maxConcurrent` semaphore in `ClaudeCloudGateway`                          | `test/gateway.test.ts` "caps concurrency"                                                          |
+| Minimum spacing between request starts (120 ms)                | serialized spacing chain                                                   | code + budget tests below                                                                          |
+| Identical GETs coalesce                                        | single-flight map                                                          | "single-flights identical GETs"                                                                    |
+| GET caches with TTLs                                           | 10 min environments, 15 s session list, 3 s session detail                 | "serves GETs from TTL cache and refetches after expiry"                                            |
+| `429`/`5xx` honour `Retry-After`, exponential backoff + jitter | `backoff()` (capped 60 s), retries GETs only (POSTs opt-in)                | "honours Retry-After on 429 and retries", "gives up after the retry budget"                        |
+| Pause gate when no T3 clients are connected                    | `pause()`/`resume()`; requests wait; `ignorePause` for CLI diagnostics     | "pauses all requests until resumed", stream/retry pause tests                                      |
+| Pause coordinator: zero T3 WebSocket clients pauses traffic    | `ClientConnectionCoordinator` wired to `ws.ts`; logs transitions           | `ClientConnectionCoordinator.test.ts`, `ApiBudget.test.ts`                                         |
+| A stream request without response headers fails after 10 s     | `STREAM_CONNECT_TIMEOUT_MS` in `openStream()`; an open stream has no limit | "fails and logs a stream request that gets no response headers", "never cuts a stream that opened" |
+| Every request logged                                           | ring buffer (500) + bounded JSONL at `<home>/cloud/requests.log`           | `kiteport status --api-stats`                                                                      |
+| Append-only event log, no history refetch                      | SQLite `(session_id, sequence_num)` rows, transactional gap-free cursor    | `test/store.test.ts`, `test/client.test.ts`                                                        |
+| Persistent request state across restarts                       | cursors + links in `~/.kiteport/cloud/state.sqlite`                        | "persists to disk across opens"                                                                    |
 
 ## Poll profiles (`KITEPORT_POLL_PROFILE`, default `polite`)
 
@@ -35,12 +36,13 @@ goes through one `ClaudeCloudGateway` (`packages/claude-cloud/src/gateway.ts`).
 SSE (`GET /v1/code/sessions/{id}/events/stream?from_sequence_num=<sqlite cursor>`, with
 `Last-Event-ID` on reconnect and `client_event` envelopes persisted through the store). SSE
 reconnects after close or retryable errors use `from_sequence_num` + `Last-Event-ID` and exponential
-backoff (1 s base, capped 30 s in the client). If the stream is rejected or ends, the runner polls
-once immediately, follows the adaptive poll table above, and retries the stream with a 5 s base
-backoff doubling to 60 s. The list-fallback, presence-heartbeat and watch rows are client
-capabilities; the server currently runs only the per-open-thread stream/poller (no account
-list/watch polls yet), and the pause coordinator holds every request at the gateway while zero
-clients are connected.
+backoff (1 s base, capped 30 s in the client). If the stream is rejected, gets no response headers
+within 10 s, or ends, the runner polls once immediately, follows the adaptive poll table above, and
+retries the stream with a 5 s base backoff doubling to 60 s. The runner does not poll while a stream
+request connects, so a stream that keeps hanging delays new messages by up to 10 s per retry. The
+list-fallback, presence-heartbeat and watch rows are client capabilities; the server currently runs
+only the per-open-thread stream/poller (no account list/watch polls yet), and the pause coordinator
+holds every request at the gateway while zero clients are connected.
 
 ## Budget targets
 
@@ -59,8 +61,8 @@ while account-wide watch/list machinery is still a client capability):
 `apps/server/src/kiteport/ApiBudget.test.ts` asserts the no-client, clients-idle, viewing-idle and
 viewing-running profiles against the coordinator, client and gateway, counting every attempt
 (list/watch, presence heartbeats, sends/controls and a retry inside the budget). It also runs one
-idle and one unviewed running thread through the real query runner in both session scopes, with and
-without the event stream.
+idle and one unviewed running thread through the real query runner in both session scopes, with the
+event stream open, rejected and left without an answer.
 
 ## Behaviour in this build
 
@@ -70,8 +72,9 @@ without the event stream.
   `GET /v1/sessions` is never used for lists.
 - **Viewed thread only**: the `CloudQueryRunner` opens one `/events/stream` SSE connection per open
   provider session, starting at the persisted SQLite cursor (`from_sequence_num`, `Last-Event-ID`)
-  and persisting live `client_event` envelopes through the store. Rejecting or closing the stream
-  falls back to the adaptive event poller and retries the stream with backoff; both stop on close.
+  and persisting live `client_event` envelopes through the store. When the stream is rejected, does
+  not answer or closes, the runner falls back to the adaptive event poller and retries the stream
+  with backoff; both stop on close.
   Multiple viewers of a T3 thread share that single stream/poller.
 - **Cursor**: every streamed or polled event is appended to SQLite with the same gap-free cursor
   rules; duplicate replay after reconnect is ignored, a sequence gap leaves the cursor before the
@@ -102,8 +105,8 @@ without the event stream.
   requests:
   - A run is followed to its `result`, and past it while `background_tasks_changed` lists live
     tasks, whether or not anyone views the thread. The stream or poller stops 10 s after the last
-    event. That window catches a message queued behind the run and the turn that a finished
-    background task starts.
+    event; a stream that is still connecting is left to open or time out. That window catches a
+    message queued behind the run and the turn that a finished background task starts.
   - A send, a control request, opening the thread, focusing a T3 window that shows it, or
     reconnecting refreshes it from the SQLite cursor through the same path (`ThreadRefreshSignals`
     carries open and focus from `ws.ts`). A refresh that fails is retried, not dropped.
