@@ -19,6 +19,7 @@ import {
   type ClientGateTransition,
 } from "./ClientConnectionCoordinator.ts";
 import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
+import { CloudSessionTitles } from "./CloudSessionTitles.ts";
 import { CloudUsageCache } from "./cloudUsageLimits.ts";
 
 interface KiteportRuntimeConfig {
@@ -28,6 +29,7 @@ interface KiteportRuntimeConfig {
   readonly pollProfile: PollProfileId;
   readonly environmentId: string | undefined;
   readonly defaultModel: string;
+  /** `owned` makes no request for an open session whose run has ended; see `OwnedSessionFollow`. */
   readonly sessionScope: "shared" | "owned";
 }
 
@@ -38,6 +40,8 @@ export interface CloudRuntime {
   readonly coordinator: ClientConnectionCoordinator;
   /** Archives and unarchives cloud sessions as their T3 threads settle and un-settle. */
   readonly archiver: CloudSessionArchiver;
+  /** Asks a thread's cloud session for the thread title. */
+  readonly titles: CloudSessionTitles;
   /** Resolve the cloud environment used for new sessions (env var, stored pick, or first active). */
   resolveEnvironmentId(): Promise<string>;
   /** Pause the gateway while no T3 client is connected (server mode only; CLI stays unpaused). */
@@ -61,7 +65,7 @@ export interface RequestLogSummary {
 }
 
 /** Read Kiteport's own runtime settings. Inherited T3CODE_* variables never change these. */
-function readKiteportRuntimeConfig(
+export function readKiteportRuntimeConfig(
   baseDir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): KiteportRuntimeConfig {
@@ -197,6 +201,7 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     client,
     coordinator,
     archiver: new CloudSessionArchiver({ client, store }),
+    titles: new CloudSessionTitles({ client, store, coordinator }),
     resolveEnvironmentId,
     enableClientPauseGate: () => coordinator.attachGate(client),
     readUsageLimits: (checkedAt) => {

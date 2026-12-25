@@ -47,17 +47,20 @@ clients are connected.
 Counting every request including heartbeats and retries (targets; the pause coordinator is wired,
 while account-wide watch/list machinery is still a client capability):
 
-| Situation                                      | Budget            | How it is met                                                                                                                                                                |
-| ---------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No T3 client connected                         | **~0 req/min**    | coordinator pauses the gateway at zero T3 clients; list fallback, watch reconnect, presence and event polls/streams wait                                                     |
-| Clients connected, nobody viewing a thread     | **≤ 1–2 req/min** | one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling                                                                 |
-| Viewing an idle thread                         | **≤ ~12 req/min** | live stream: 1 connection request, no polls; if SSE unavailable: fallback polls per 10 s (6/min) + presence heartbeat (3/min) + stream retries; settled 60 s polls are lower |
-| Viewing a running thread                       | **≤ ~40 req/min** | live stream: 1 request per connection/turn, no polls; if SSE unavailable: fallback polls per 2 s (30/min) + presence heartbeat (3/min) + retries/sends/controls ≈ 37/min     |
-| Viewing thread with live SSE (`events/stream`) | **~1 req/turn**   | the stream replaces per-thread polling while open; reconnects reuse the SQLite cursor and `Last-Event-ID` with backoff                                                       |
+| Situation                                       | Budget            | How it is met                                                                                                                                                                |
+| ----------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No T3 client connected                          | **~0 req/min**    | coordinator pauses the gateway at zero T3 clients; list fallback, watch reconnect, presence and event polls/streams wait                                                     |
+| Clients connected, nobody viewing a thread      | **≤ 1–2 req/min** | one account-wide watch SSE (`GET /v1/code/sessions/watch`) or a single 60 s list poll; no per-thread polling                                                                 |
+| Viewing an idle thread                          | **≤ ~12 req/min** | live stream: 1 connection request, no polls; if SSE unavailable: fallback polls per 10 s (6/min) + presence heartbeat (3/min) + stream retries; settled 60 s polls are lower |
+| Viewing a running thread                        | **≤ ~40 req/min** | live stream: 1 request per connection/turn, no polls; if SSE unavailable: fallback polls per 2 s (30/min) + presence heartbeat (3/min) + retries/sends/controls ≈ 37/min     |
+| Viewing thread with live SSE (`events/stream`)  | **~1 req/turn**   | the stream replaces per-thread polling while open; reconnects reuse the SQLite cursor and `Last-Event-ID` with backoff                                                       |
+| Idle thread with `KITEPORT_SESSION_SCOPE=owned` | **0 req/min**     | the stream or poller stops 10 s after the run ends; each refresh costs 1 request (up to 5 while the stream is rejected)                                                      |
 
 `apps/server/src/kiteport/ApiBudget.test.ts` asserts the no-client, clients-idle, viewing-idle and
 viewing-running profiles against the coordinator, client and gateway, counting every attempt
-(list/watch, presence heartbeats, sends/controls and a retry inside the budget).
+(list/watch, presence heartbeats, sends/controls and a retry inside the budget). It also runs one
+idle and one unviewed running thread through the real query runner in both session scopes, with and
+without the event stream.
 
 ## Behaviour in this build
 
@@ -78,21 +81,47 @@ viewing-running profiles against the coordinator, client and gateway, counting e
 - **Settle and archive**: settling a thread costs 2 requests (a status read, then the archive) and
   reopening it costs 1. Failed or postponed requests retry after 1 min, doubling to 1 h. Nothing is
   sent while no T3 client is connected or when nothing is pending.
+- **Thread titles**: a new thread costs 1 request (`generate_session_title`), sent once its session's
+  worker is up; the answer arrives on the open event stream. Regenerating costs the same while T3 has
+  the session open (plus one stream connection in `owned` scope when it is idle), and 3 (a status
+  read, the request, one stream connection) when T3 has closed it. A
+  session that is archived or has no running VM is not asked, an unanswered request is not repeated,
+  and a generated title is not sent back to Claude as a rename. A request gives up after 30 s, retries
+  included. While the event stream is down it polls for the reply every 5 s, not the 1 s used for
+  other controls, so a new thread stays within the running budget (asserted in
+  `CloudQueryRunner.test.ts`).
 - **Caches**: environments 10 min, model catalog from T3 Code's live manifest on GitHub (no Claude
   request; read at startup, hourly and when the picker opens), account/login state read locally,
   session detail 3 s, session list 15 s. Usage-limit windows come from the local event store and
   live pollers; session-metadata re-reads are limited to one per 60 s (a user refresh skips the
   TTL), so opening or refreshing the snapshot never hammers the API.
-- **`shared` scope (default, only mode in v1)**: the account is watched; another Kiteport instance or
-  claude.ai using the same account is tolerated. `KITEPORT_SESSION_SCOPE=owned` is reserved as a thin
-  policy seam (validated in config; same data path).
+- **`shared` scope (default)**: an open thread is followed until its provider session closes, so
+  another Kiteport instance or claude.ai using the same session shows up live.
+- **`owned` scope (`KITEPORT_SESSION_SCOPE=owned`)**: for an account that only Kiteport uses. Same
+  stream, poller, cursor and gap reconcile, but an open session that has nothing running makes no
+  requests:
+  - A run is followed to its `result`, and past it while `background_tasks_changed` lists live
+    tasks, whether or not anyone views the thread. The stream or poller stops 10 s after the last
+    event. That window catches a message queued behind the run and the turn that a finished
+    background task starts.
+  - A send, a control request, opening the thread, focusing a T3 window that shows it, or
+    reconnecting refreshes it from the SQLite cursor through the same path (`ThreadRefreshSignals`
+    carries open and focus from `ws.ts`). A refresh that fails is retried, not dropped.
+  - No account list or watch runs in the background. Neither scope has one today; one added later
+    must stay off here.
+  - The pause gate still wins: with no T3 client connected an active run is not followed either, and
+    the next connection catches up.
+  - Changes made on claude.ai, and turns Claude starts by itself later (`ScheduleWakeup`, cron), show
+    up on the next refresh. A thread whose provider session has closed catches up on its next
+    message, as in `shared`.
 - **Pause when no T3 clients connected**: the server's `ClientConnectionCoordinator`
   (`apps/server/src/kiteport/ClientConnectionCoordinator.ts`) counts connected T3 WebSocket clients
   in `ws.ts`. When the server runtime attaches its gateway (`enableClientPauseGate()` in
   `ClaudeCloudDriver`), zero clients pause the gateway and the first client resumes it; the last
   disconnect pauses again. `CloudQueryRunner` aborts an open stream and skips its stream/poll loop
   while paused, waking on coordinator transitions. Pause/resume transitions are logged with the
-  client count and state only (no tokens, cookies or session ids). CLI commands use an unpaused
+  client count and state only (no tokens, cookies or session ids). Aborting a stream closes its
+  connection at once instead of at the next keepalive. CLI commands use an unpaused
   runtime, so diagnostics still work with no T3 client connected. The `events/stream` client path is
   covered by the same gateway pause gate (`openStream` waits for resume).
 
