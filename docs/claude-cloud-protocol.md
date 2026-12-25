@@ -260,6 +260,7 @@ Checked with the `cli-oauth` profile and `claude-sonnet-5-5`:
 - A session's VM disconnects about 5 minutes after its last activity: `status` stays `active` and
   `connection_status` becomes `disconnected`. A control request to such a session boots the VM again
   (answered after about 3.5 s), so check `connection_status` first when a request must not do that.
+- When the account has reached its usage limit, the reply is a `success` with `{title: null}`.
 - Not tested: other models, and a request sent before the first user message.
 
 ### Subagent events (observed 2026-12-23)
