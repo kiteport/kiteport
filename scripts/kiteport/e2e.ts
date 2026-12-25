@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Automated protocol-level E2E for Kiteport: starts the server from source on a scratch base dir
 // outside the repo, adds a scratch git project, launches a thread with a prompt, waits for the
-// assistant reply ("pong") over WS-RPC, verifies the transcript through the CLI, and archives the
-// cloud session. Skips clearly when no Claude credentials are available. Never logs tokens.
+// assistant reply ("pong") and a generated thread title over WS-RPC, verifies the transcript through
+// the CLI, and archives the cloud session. Skips clearly when no Claude credentials are available. Never logs tokens.
 // Usage: node scripts/kiteport/e2e.ts [--keep]
 // oxlint-disable effecttsgo/extends-native-error, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/node-builtin-import, t3code/namespace-node-imports -- standalone E2E script with no Effect runtime
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -20,6 +20,7 @@ const serverEntry = path.join(root, "apps/server/src/bin.ts");
 const keepScratch = process.argv.includes("--keep");
 const PROMPT = "Reply with exactly one word: pong";
 const EXPECTED_REPLY = "pong";
+const SEED_TITLE = "Kiteport E2E";
 const DEFAULT_MODEL = "claude-sonnet-5-5";
 const STARTUP_TIMEOUT_MS = 30_000;
 const STEP_TIMEOUT_MS = 30_000;
@@ -406,6 +407,7 @@ interface FlowSummary {
   readonly projectId: string;
   readonly threadId: string;
   readonly turnMs: number;
+  readonly title: string;
   readonly census: ReturnType<WsRpcClient["census"]>;
 }
 
@@ -638,8 +640,8 @@ async function runFlow(input: {
         creationSource: "web",
         threadId,
         projectId,
-        title: "Kiteport E2E",
-        generateTitle: false,
+        title: SEED_TITLE,
+        generateTitle: true,
         modelSelection: { instanceId: providerInstanceId, model: selectedModel },
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -658,6 +660,12 @@ async function runFlow(input: {
     const launchedThreadId = launch.threadId;
 
     const completion = deferred<void>();
+    const generatedTitle = deferred<string>();
+    const noteThread = (thread: Record<string, unknown> | undefined) => {
+      if (typeof thread?.title === "string" && thread.title !== SEED_TITLE) {
+        generatedTitle.resolve(thread.title);
+      }
+    };
     let completionSettled = false;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const messages = new Map<string, Record<string, unknown>>();
@@ -721,6 +729,7 @@ async function runFlow(input: {
         const item = value as Record<string, unknown>;
         if (item?.kind === "snapshot") {
           const projection = item.projection as Record<string, unknown> | undefined;
+          noteThread(projection?.thread as Record<string, unknown> | undefined);
           if (Array.isArray(projection?.messages)) {
             for (const raw of projection.messages as Array<Record<string, unknown>>) {
               if (typeof raw?.id === "string") messages.set(raw.id, raw);
@@ -741,6 +750,8 @@ async function runFlow(input: {
           } else if (event?.type === "message.updated") {
             if (typeof payload?.id === "string") messages.set(payload.id, payload);
             updateTranscriptState();
+          } else if (event?.type === "thread.metadata-updated") {
+            noteThread(payload);
           }
         }
       },
@@ -753,6 +764,11 @@ async function runFlow(input: {
     );
     await withTimeout(completion.promise, remaining(TURN_TIMEOUT_MS), "turn completion");
     const turnMs = Date.now() - launchStartedAt;
+    const title = await withTimeout(
+      generatedTitle.promise,
+      remaining(STEP_TIMEOUT_MS),
+      "generated thread title",
+    );
 
     const runTranscript = [...messages.values()];
     if (
@@ -824,6 +840,7 @@ async function runFlow(input: {
       projectId,
       threadId: launchedThreadId,
       turnMs,
+      title,
       census: client.census(),
     };
   } finally {
@@ -979,6 +996,7 @@ async function main() {
     console.log(
       `e2e: turn completed in ${(summary.turnMs / 1000).toFixed(1)}s, transcript verified over WS-RPC and CLI (thread show): "${EXPECTED_REPLY}"`,
     );
+    console.log(`e2e: thread titled by its cloud session: "${summary.title}"`);
     console.log(`e2e: ${cleanupLine}`);
     console.log(
       `e2e: WS-RPC census (${summary.census.all.length} distinct): requests [${summary.census.requests.join(", ")}], subscriptions [${summary.census.subscriptions.join(", ")}]`,

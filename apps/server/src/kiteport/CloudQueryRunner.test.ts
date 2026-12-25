@@ -24,6 +24,7 @@ import {
   type CloudQueryRunnerOptions,
 } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import { CloudSessionTitles } from "./CloudSessionTitles.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   type ClaudeAgentSdkQueryOpenInput,
@@ -281,6 +282,7 @@ function makeRunner() {
       return "ok";
     },
   };
+  const coordinator = new ClientConnectionCoordinator();
   const runtime: CloudRuntime = {
     config: {
       homeDir: makeHome(),
@@ -293,10 +295,15 @@ function makeRunner() {
     },
     store,
     client: client as unknown as CloudRuntime["client"],
-    coordinator: new ClientConnectionCoordinator(),
+    coordinator,
     archiver: new CloudSessionArchiver({
       client: client as unknown as CloudRuntime["client"],
       store,
+    }),
+    titles: new CloudSessionTitles({
+      client: client as unknown as CloudRuntime["client"],
+      store,
+      coordinator,
     }),
     resolveEnvironmentId: async () => "env_test",
     enableClientPauseGate: () => undefined,
@@ -583,6 +590,8 @@ function makeHarness(
     store,
     ...(options.pollProfile !== undefined ? { pollProfile: options.pollProfile } : {}),
   });
+  const coordinator = new ClientConnectionCoordinator();
+  const titles = new CloudSessionTitles({ client, store, coordinator });
   const runtime: CloudRuntime = {
     config: {
       homeDir: makeHome(),
@@ -595,8 +604,9 @@ function makeHarness(
     },
     store,
     client,
-    coordinator: new ClientConnectionCoordinator(),
+    coordinator,
     archiver: new CloudSessionArchiver({ client, store }),
+    titles,
     resolveEnvironmentId: async () => "env_1",
     enableClientPauseGate: () => undefined,
     readUsageLimits: () => ({
@@ -611,7 +621,7 @@ function makeHarness(
   };
   store.linkSession("native-1", "cse_1", "thread-1");
   const runner = makeCloudQueryRunner(runtime, options.runner);
-  return { runner, store, client, requests };
+  return { runner, store, client, requests, titles };
 }
 
 describe("CloudQueryRunner on a settled thread", () => {
@@ -642,6 +652,74 @@ describe("CloudQueryRunner on a settled thread", () => {
         "/v1/code/sessions/cse_1/events",
       ]);
       expect(harness.store.getSession("cse_1")?.archived).toBe(false);
+    }),
+  );
+});
+
+describe("CloudQueryRunner thread titles", () => {
+  it.live("titles a new thread over its open session and keeps that title out of Claude", () =>
+    Effect.gen(function* () {
+      const encoder = new TextEncoder();
+      const sent: Array<Record<string, unknown>> = [];
+      let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let sequence = 0;
+      const push = (payload: Record<string, unknown>) =>
+        feed?.enqueue(encoder.encode(sseFrames([streamEvent(++sequence, payload)])));
+      const harness = makeHarness((request, init) => {
+        if (request.path.endsWith("/events/stream")) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                feed = controller;
+                push({ type: "system", subtype: "init" });
+                init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+              },
+            }),
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (request.path.endsWith("/events") && request.method === "POST") {
+          const { events } = JSON.parse(String(init?.body)) as {
+            events: [{ payload: Record<string, unknown> }];
+          };
+          const { payload } = events[0];
+          sent.push(payload);
+          push({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: payload.request_id,
+              response: { title: "Checkout double charge" },
+            },
+          });
+          return jsonResponse({ results: [] });
+        }
+        return jsonResponse(request.path === "/v1/sessions" ? { id: "cse_new" } : {});
+      });
+      // T3 asks for a new thread's title before its cloud session exists.
+      const answer = harness.titles.generate({
+        threadId: "thread-new",
+        description: "Customers are charged twice",
+        waitForSession: true,
+      });
+      const session = yield* harness.runner.open(streamOpenInput("native-new", "thread-new"));
+      expect(yield* Effect.promise(() => answer)).toEqual({
+        status: "titled",
+        title: "Checkout double charge",
+      });
+      expect(sent.map((payload) => payload.request)).toEqual([
+        {
+          subtype: "generate_session_title",
+          description: "Customers are charged twice",
+          persist: false,
+        },
+      ]);
+
+      harness.titles.rememberGenerated("thread-new", "Checkout double charge");
+      yield* session.renameSession("Checkout double charge");
+      yield* session.renameSession("Named by hand");
+      yield* session.close;
+      expect(harness.requests.filter((request) => request.method === "PUT")).toHaveLength(1);
     }),
   );
 });

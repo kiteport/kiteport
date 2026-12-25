@@ -78,6 +78,11 @@ viewing-running profiles against the coordinator, client and gateway, counting e
 - **Settle and archive**: settling a thread costs 2 requests (a status read, then the archive) and
   reopening it costs 1. Failed or postponed requests retry after 1 min, doubling to 1 h. Nothing is
   sent while no T3 client is connected or when nothing is pending.
+- **Thread titles**: a new thread costs 1 request (`generate_session_title`), sent once its session's
+  worker is up; the answer arrives on the open event stream. Regenerating costs the same while T3 has
+  the session open, and 3 (a status read, the request, one stream connection) when it does not. A
+  session that is archived or has no running VM is not asked, an unanswered request is not repeated,
+  and a generated title is not sent back to Claude as a rename.
 - **Caches**: environments 10 min, model catalog from T3 Code's live manifest on GitHub (no Claude
   request; read at startup, hourly and when the picker opens), account/login state read locally,
   session detail 3 s, session list 15 s. Usage-limit windows come from the local event store and

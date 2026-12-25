@@ -31,6 +31,7 @@ import {
 } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { prepareCloudSdkUserMessage } from "./CloudAttachments.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import type { AskCloudSession } from "./CloudSessionTitles.ts";
 
 type StreamEntry =
   | { readonly _tag: "message"; readonly message: SDKMessage }
@@ -545,6 +546,7 @@ export function makeCloudQueryRunner(
           state.pendingControlRequests.delete(requestId);
         }
       };
+      const askForTitle: AskCloudSession = (request) => requestCloudControl(request);
       const coordinator = runtime.coordinator;
       let coordinatorPaused = coordinator.paused;
       state.unsubscribeCoordinator = coordinator.subscribe((next) => {
@@ -632,6 +634,7 @@ export function makeCloudQueryRunner(
         if (type === "system" && payload.subtype === "init") {
           state.workerStatus = "running";
           state.settled = false;
+          runtime.titles.sessionOpened(input.threadId, askForTitle);
         }
         if (type === "result") {
           state.workerStatus = "idle";
@@ -830,6 +833,9 @@ export function makeCloudQueryRunner(
         renameSession: (title: string) =>
           Effect.tryPromise({
             try: async () => {
+              // Claude does not store a title it generated, and a rename would cost a request, so
+              // only titles the user chose go to the cloud session.
+              if (runtime.titles.isGenerated(input.threadId, title)) return;
               await client.renameSession(state.cloudSessionId, title);
             },
             catch: error("renameSession"),
@@ -949,6 +955,7 @@ export function makeCloudQueryRunner(
         close: Effect.gen(function* () {
           if (state.closed) return;
           state.closed = true;
+          runtime.titles.sessionClosed(input.threadId, askForTitle);
           state.unsubscribeCoordinator?.();
           state.unsubscribeCoordinator = undefined;
           state.pollAbort.abort();

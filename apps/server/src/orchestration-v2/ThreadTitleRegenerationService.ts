@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
+import { CloudThreadTitles } from "../kiteport/CloudThreadTitles.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
@@ -84,6 +85,8 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  // Kiteport: a thread's own Claude cloud session titles it. It bounds its own waits.
+  const cloudTitles = yield* Effect.serviceOption(CloudThreadTitles);
 
   const complete = (input: {
     readonly threadId: ThreadId;
@@ -194,6 +197,14 @@ const make = Effect.gen(function* () {
           projection.messages.filter((message) => !message.streaming),
         );
       }
+      if (Option.isSome(cloudTitles)) {
+        return yield* cloudTitles.value.generate({
+          threadId: input.threadId,
+          kind: input.kind.type,
+          conversation: context.message,
+          currentTitle: projection.thread.title,
+        });
+      }
       // A deleted source should not cost the fork its title.
       const inherited = yield* forkSource(projection.thread).pipe(
         Effect.catchTags({
@@ -246,7 +257,10 @@ const make = Effect.gen(function* () {
       }),
       timeoutResponse({
         operation: "generateThreadTitle",
-        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
+        responseTimeout:
+          input.kind.type === "initial" && Option.isNone(cloudTitles)
+            ? INITIAL_TITLE_TIMEOUT
+            : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
