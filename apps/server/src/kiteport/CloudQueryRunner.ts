@@ -55,7 +55,6 @@ interface OpenState {
   unsubscribeCoordinator: (() => void) | undefined;
   unsubscribeRefresh: (() => void) | undefined;
   streamAbort: AbortController | undefined;
-  streamConnected: boolean;
   /** Set with `KITEPORT_SESSION_SCOPE=owned`; a `shared` session is followed while it is open. */
   owned: OwnedSessionFollow | undefined;
   readonly abortControllers: Map<string, AbortController>;
@@ -526,7 +525,6 @@ export function makeCloudQueryRunner(
         unsubscribeCoordinator: undefined,
         unsubscribeRefresh: undefined,
         streamAbort: undefined,
-        streamConnected: false,
         owned: undefined,
         abortControllers: new Map(),
         pendingControlRequests: new Map(),
@@ -537,8 +535,7 @@ export function makeCloudQueryRunner(
           settleMs: ownedSettleMs,
           hasPendingReplies: () => state.pendingControlRequests.size > 0,
           onIdle: () => {
-            // A stream that is still connecting has not caught up yet; it gets its own window.
-            if (state.streamConnected) state.streamAbort?.abort();
+            state.streamAbort?.abort();
             resumeLoop(state);
           },
         });
@@ -730,21 +727,23 @@ export function makeCloudQueryRunner(
       const streamOnce = async (): Promise<void> => {
         const abort = new AbortController();
         state.streamAbort = abort;
+        let connected = false;
         try {
           for await (const event of client.streamSessionEventEnvelopes(state.cloudSessionId, {
             fromSequenceNum: store.getCursor(state.cloudSessionId),
             signal: abort.signal,
             maxReconnects: 0,
             onOpen: () => {
-              state.streamConnected = true;
+              connected = true;
               state.owned?.touch();
             },
           })) {
             if (state.closed) break;
             await ingestAndEmit([event]);
           }
+          // Stopped while still connecting: nothing was caught up, so fall back to a poll.
+          if (!connected && state.owned !== undefined) throw new Error("Stream never connected");
         } finally {
-          state.streamConnected = false;
           if (state.streamAbort === abort) state.streamAbort = undefined;
         }
       };
