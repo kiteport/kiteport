@@ -700,13 +700,17 @@ export class ClaudeCloudClient {
     };
   }
 
-  async getSession(sessionId: string, options: { fresh?: boolean } = {}): Promise<CloudSession> {
+  async getSession(
+    sessionId: string,
+    options: { fresh?: boolean; signal?: AbortSignal } = {},
+  ): Promise<CloudSession> {
     const response = await this.gateway.request<Record<string, unknown>>({
       method: "GET",
       path: `/v1/code/sessions/${encodeURIComponent(sessionId)}`,
       label: "sessions.get",
       cacheTtlMs: 3_000,
       ...(options.fresh === true ? { fresh: true } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     const normalized = normalizeSession(response.body);
     const session = { ...normalized, id: normalizeCloudSessionId(normalized.id) };
@@ -991,8 +995,13 @@ export class ClaudeCloudClient {
     sessionId: string,
     request: Record<string, unknown>,
     requestId = NodeCrypto.randomUUID(),
+    options: { signal?: AbortSignal } = {},
   ): Promise<string> {
-    await this.sendEvents(sessionId, [{ type: "control_request", request_id: requestId, request }]);
+    await this.sendEvents(
+      sessionId,
+      [{ type: "control_request", request_id: requestId, request }],
+      options,
+    );
     return requestId;
   }
 

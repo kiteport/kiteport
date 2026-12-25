@@ -34,20 +34,28 @@ function makeCloud(session: Partial<CloudSession> = {}) {
   const store = new CloudStore({ path: ":memory:" });
   store.linkSession("native-1", "cse_1", "thread-1");
   const calls: Array<string> = [];
-  const cloud = { answers: true, coordinator: { paused: false } };
+  const cloud = { answers: true, statusHangs: false, coordinator: { paused: false } };
   let requestId: unknown;
   const client: Pick<
     ClaudeCloudClient,
-    "getSession" | "sendEvents" | "streamSessionEventEnvelopes"
+    "getSession" | "sendControlRequest" | "streamSessionEventEnvelopes"
   > = {
-    getSession: async (id) => {
+    getSession: async (id, options) => {
       calls.push("get");
+      if (cloud.statusHangs) {
+        return new Promise((_, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            calls.push("get cancelled");
+            reject(new Error("aborted"));
+          });
+        });
+      }
       return { id, status: "active", connectionStatus: "connected", raw: {}, ...session };
     },
-    sendEvents: async (_id, [payload]) => {
+    sendControlRequest: async (_id, _request, id) => {
       calls.push("send");
-      requestId = payload?.request_id;
-      return [];
+      requestId = id;
+      return String(id);
     },
     streamSessionEventEnvelopes: async function* () {
       calls.push("stream");
@@ -118,6 +126,12 @@ describe("CloudSessionTitles", () => {
     expect(await regenerate()).toEqual({ status: "unanswered" });
     titles.sessionOpened("thread-1", () => new Promise(() => {}));
     expect(await regenerate()).toEqual({ status: "unanswered" });
+
+    // T3 runs three title requests at a time, so a stuck status read must not hold one forever.
+    const stuck = makeCloud();
+    stuck.cloud.statusHangs = true;
+    expect(await stuck.regenerate()).toEqual({ status: "unavailable" });
+    expect(stuck.calls).toEqual(["get", "get cancelled"]);
   });
 });
 

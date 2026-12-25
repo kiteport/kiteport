@@ -38,6 +38,8 @@ type StreamEntry =
   | { readonly _tag: "end" };
 
 interface PendingControlRequest {
+  /** Longest wait between polls for the reply while the event stream is down. */
+  readonly pollMs: number;
   readonly resolve: (response: unknown) => void;
   readonly reject: (cause: Error) => void;
 }
@@ -76,6 +78,9 @@ const YIELDED_TYPES = new Set([
 ]);
 
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000;
+const CONTROL_REPLY_POLL_MS = 1_000;
+// Every new thread asks for a title, so its reply must fit the normal polling budget.
+const TITLE_REPLY_POLL_MS = 5_000;
 const CLOUD_MCP_STATUSES = new Set(["connected", "failed", "needs-auth", "pending", "disabled"]);
 
 const runnerError = (method: string, cause: unknown) =>
@@ -517,12 +522,16 @@ export function makeCloudQueryRunner(
 
       const requestCloudControl = async (
         request: Record<string, unknown>,
-        timeoutMs = CLOUD_CONTROL_REQUEST_TIMEOUT_MS,
+        options: { readonly pollMs?: number; readonly signal?: AbortSignal } = {},
       ): Promise<unknown> => {
         if (state.closed) throw new Error("Cloud session is closed");
         const requestId = NodeCrypto.randomUUID();
         const reply = new Promise<unknown>((resolve, reject) => {
-          state.pendingControlRequests.set(requestId, { resolve, reject });
+          state.pendingControlRequests.set(requestId, {
+            pollMs: options.pollMs ?? CONTROL_REPLY_POLL_MS,
+            resolve,
+            reject,
+          });
         });
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<never>((_, reject) => {
@@ -531,22 +540,33 @@ export function makeCloudQueryRunner(
             () =>
               reject(
                 new Error(
-                  `Cloud control request ${String(request.subtype ?? "unknown")} timed out after ${timeoutMs}ms`,
+                  `Cloud control request ${String(request.subtype ?? "unknown")} timed out after ${CLOUD_CONTROL_REQUEST_TIMEOUT_MS}ms`,
                 ),
               ),
-            timeoutMs,
+            CLOUD_CONTROL_REQUEST_TIMEOUT_MS,
           );
         });
         try {
-          await client.sendControlRequest(state.cloudSessionId, request, requestId);
-          wakePoller(state);
-          return await Promise.race([reply, timeout]);
+          const sent = client
+            .sendControlRequest(
+              state.cloudSessionId,
+              request,
+              requestId,
+              options.signal === undefined ? {} : { signal: options.signal },
+            )
+            .then(() => {
+              wakePoller(state);
+              return reply;
+            });
+          // Raced from the start: a close or timeout can reject while the request is still sending.
+          return await Promise.race([sent, reply, timeout]);
         } finally {
           if (timer !== undefined) clearTimeout(timer);
           state.pendingControlRequests.delete(requestId);
         }
       };
-      const askForTitle: AskCloudSession = (request) => requestCloudControl(request);
+      const askForTitle: AskCloudSession = (request, signal) =>
+        requestCloudControl(request, { pollMs: TITLE_REPLY_POLL_MS, signal });
       const coordinator = runtime.coordinator;
       let coordinatorPaused = coordinator.paused;
       state.unsubscribeCoordinator = coordinator.subscribe((next) => {
@@ -754,8 +774,10 @@ export function makeCloudQueryRunner(
               workerStatus: state.workerStatus,
               idleSettled: state.settled,
             });
-            const interval =
-              state.pendingControlRequests.size > 0 ? Math.min(baseInterval, 1_000) : baseInterval;
+            const interval = Math.min(
+              baseInterval,
+              ...Array.from(state.pendingControlRequests.values(), (pending) => pending.pollMs),
+            );
             const waitMs = Math.max(1, Math.min(interval, remainingMs));
             const wakeSignal = Effect.promise(
               () =>

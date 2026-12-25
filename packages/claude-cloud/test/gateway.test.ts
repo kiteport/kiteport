@@ -243,6 +243,30 @@ describe("ClaudeCloudGateway", () => {
     expect(response.status).toBe(200);
   });
 
+  it("ends an open stream that sends nothing when its caller aborts", async () => {
+    const { gateway } = makeGateway({
+      fetch: (async (_input, init) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              init?.signal?.addEventListener("abort", () =>
+                controller.error(new DOMException("aborted", "AbortError")),
+              );
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        )) as typeof fetch,
+    });
+    const abort = new AbortController();
+    const response = await gateway.openStream("/v1/code/sessions/cse_1/events/stream", {
+      label: "events.stream",
+      signal: abort.signal,
+    });
+    const read = response.body!.getReader().read();
+    abort.abort();
+    await expect(read).rejects.toThrow("aborted");
+  });
+
   it("pauses retries at the pause gate too", async () => {
     let calls = 0;
     let gateway: ClaudeCloudGateway;

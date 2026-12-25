@@ -229,6 +229,8 @@ export class ClaudeCloudGateway {
       readonly accept?: string;
       readonly signal?: AbortSignal;
       readonly timeoutMs?: number;
+      /** Keep `signal` able to end the response body, not only the wait for its headers. */
+      readonly streaming?: boolean;
     } = {},
   ): Promise<Response> {
     const auth = await this.authProvider();
@@ -261,7 +263,7 @@ export class ClaudeCloudGateway {
       });
     } finally {
       clearTimeout(timeout);
-      init.signal?.removeEventListener("abort", onAbort);
+      if (init.streaming !== true) init.signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -349,6 +351,7 @@ export class ClaudeCloudGateway {
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
         // SSE connections stay open; do not apply the normal request timeout.
         timeoutMs: options.timeoutMs ?? 24 * 60 * 60 * 1000,
+        streaming: true,
       });
       if (!response.ok) {
         const body = await safeJson(response);

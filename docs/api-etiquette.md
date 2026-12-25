@@ -82,7 +82,10 @@ viewing-running profiles against the coordinator, client and gateway, counting e
   worker is up; the answer arrives on the open event stream. Regenerating costs the same while T3 has
   the session open, and 3 (a status read, the request, one stream connection) when it does not. A
   session that is archived or has no running VM is not asked, an unanswered request is not repeated,
-  and a generated title is not sent back to Claude as a rename.
+  and a generated title is not sent back to Claude as a rename. A request gives up after 30 s, retries
+  included. While the event stream is down it asks for polls every 5 s at most, not the 1 s used for
+  other controls, so a new thread stays within the running budget (asserted in
+  `CloudQueryRunner.test.ts`).
 - **Caches**: environments 10 min, model catalog from T3 Code's live manifest on GitHub (no Claude
   request; read at startup, hourly and when the picker opens), account/login state read locally,
   session detail 3 s, session list 15 s. Usage-limit windows come from the local event store and

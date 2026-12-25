@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
 
@@ -720,6 +721,70 @@ describe("CloudQueryRunner thread titles", () => {
       yield* session.renameSession("Named by hand");
       yield* session.close;
       expect(harness.requests.filter((request) => request.method === "PUT")).toHaveLength(1);
+    }),
+  );
+
+  /** A thread whose event stream is down and whose session never answers a title request. */
+  const makeUnansweredHarness = (send: (init?: RequestInit) => Response | Promise<Response>) =>
+    makeHarness((request, init) => {
+      if (request.path.endsWith("/events/stream")) return jsonResponse({}, 404);
+      if (request.method === "POST") return send(init);
+      const started = streamEvent(1, { type: "system", subtype: "init" });
+      return jsonResponse({ data: request.url.searchParams.has("cursor") ? [] : [started] });
+    });
+  /** Let finished fake requests reach the runner; the test clock does not move. */
+  const settleRequests = Effect.promise(async () => {
+    for (let turn = 0; turn < 10; turn++) {
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  });
+
+  it.effect("cancels a title request that is still sending when the session closes", () =>
+    Effect.gen(function* () {
+      let markSending: (signal: AbortSignal | null | undefined) => void = () => {};
+      const sending = new Promise<AbortSignal | null | undefined>((resolve) => {
+        markSending = resolve;
+      });
+      const harness = makeUnansweredHarness((init) => {
+        markSending(init?.signal);
+        return new Promise(() => {});
+      });
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      yield* settleRequests;
+      const answer = harness.titles.generate({
+        threadId: "thread-1",
+        description: "chat",
+        waitForSession: false,
+      });
+      const signal = yield* Effect.promise(() => sending);
+      expect(signal?.aborted).toBe(false);
+      yield* session.close;
+      expect(yield* Effect.promise(() => answer)).toEqual({ status: "unanswered" });
+      expect(signal?.aborted).toBe(true);
+    }),
+  );
+
+  it.effect("stays in the running-thread budget while a title goes unanswered", () =>
+    Effect.gen(function* () {
+      const harness = makeUnansweredHarness(() => jsonResponse({ results: [] }));
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      yield* settleRequests;
+      const answer = harness.titles.generate({
+        threadId: "thread-1",
+        description: "chat",
+        waitForSession: false,
+      });
+      yield* settleRequests;
+      for (let second = 0; second < 60; second++) {
+        yield* TestClock.adjust("1 second");
+        yield* settleRequests;
+      }
+      expect(harness.requests.filter((request) => request.method === "POST")).toHaveLength(1);
+      expect(harness.requests.length).toBeGreaterThan(25);
+      expect(harness.requests.length).toBeLessThanOrEqual(40);
+      yield* session.close;
+      yield* Effect.promise(() => answer);
     }),
   );
 });
