@@ -1,13 +1,14 @@
 # 0002 — Mobile-first transport; OAuth bearer for API calls
 
 **Status:** accepted (2026-12-22); amended 2026-12-23 — browser login now yields a working API login;
-amended 2026-12-25 — `auto` resolves to `cli-oauth`, not `ios`.
+amended 2026-12-25 — `auto` resolves to `cli-oauth`, not `ios`, and the `web` profile is removed.
 
 ## Decision
 
-- Default transport profile was **`ios`** until the 2026-12-25 amendment below (`KITEPORT_TRANSPORT=auto` → `ios`, with `android`, `web`,
-  and `cli-oauth` selectable). Each profile owns one consistent identity (headers, UA, emulated
-  client version) and never mixes cookies from another profile.
+- Until the 2026-12-25 amendments below, the default transport profile was **`ios`**
+  (`KITEPORT_TRANSPORT=auto` → `ios`) and `android`, `web` and `cli-oauth` were selectable. Each
+  profile owns one consistent identity (headers, UA, emulated client version) and never mixes
+  cookies from another profile.
 - API requests authenticate with a **Claude Code OAuth bearer**, never logged. Credential precedence:
   1. `KITEPORT_CLAUDE_ACCESS_TOKEN` (+ optional `KITEPORT_CLAUDE_ORG_UUID`) env override.
   2. A valid **Claude Code CLI OAuth login** (macOS keychain `Claude Code-credentials` /
@@ -34,6 +35,14 @@ mark), and sending only messages with the CLI platform (it mixes two identities 
 
 **Reopen if** Kiteport authenticates with the apps' `sessionKey`, which may make a mobile platform
 header acceptable.
+
+## Amendment 2026-12-25: the `web` profile is removed
+
+Every request with `KITEPORT_TRANSPORT=web` failed with a 401, because its browser headers made the
+API apply its CORS check. Dropping those headers would not have made it useful: `web_claude_ai` is
+never stamped as the user with Kiteport's Claude Code bearer. A leftover `KITEPORT_TRANSPORT=web`
+falls back to `auto` with a warning on stderr, like any other unsupported value, so an old
+`service.env` does not stop the server.
 
 ## Evidence
 
