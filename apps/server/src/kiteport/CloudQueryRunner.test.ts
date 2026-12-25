@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
 
@@ -24,6 +25,7 @@ import {
   type CloudQueryRunnerOptions,
 } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import { CloudSessionTitles } from "./CloudSessionTitles.ts";
 import { makeClientFocusReporter, trackThreadView } from "./ThreadRefreshSignals.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -282,6 +284,7 @@ function makeRunner() {
       return "ok";
     },
   };
+  const coordinator = new ClientConnectionCoordinator();
   const runtime: CloudRuntime = {
     config: {
       homeDir: makeHome(),
@@ -294,10 +297,15 @@ function makeRunner() {
     },
     store,
     client: client as unknown as CloudRuntime["client"],
-    coordinator: new ClientConnectionCoordinator(),
+    coordinator,
     archiver: new CloudSessionArchiver({
       client: client as unknown as CloudRuntime["client"],
       store,
+    }),
+    titles: new CloudSessionTitles({
+      client: client as unknown as CloudRuntime["client"],
+      store,
+      coordinator,
     }),
     resolveEnvironmentId: async () => "env_test",
     enableClientPauseGate: () => undefined,
@@ -585,6 +593,8 @@ function makeHarness(
     store,
     ...(options.pollProfile !== undefined ? { pollProfile: options.pollProfile } : {}),
   });
+  const coordinator = new ClientConnectionCoordinator();
+  const titles = new CloudSessionTitles({ client, store, coordinator });
   const runtime: CloudRuntime = {
     config: {
       homeDir: makeHome(),
@@ -597,8 +607,9 @@ function makeHarness(
     },
     store,
     client,
-    coordinator: new ClientConnectionCoordinator(),
+    coordinator,
     archiver: new CloudSessionArchiver({ client, store }),
+    titles,
     resolveEnvironmentId: async () => "env_1",
     enableClientPauseGate: () => undefined,
     readUsageLimits: () => ({
@@ -613,7 +624,7 @@ function makeHarness(
   };
   store.linkSession("native-1", "cse_1", "thread-1");
   const runner = makeCloudQueryRunner(runtime, options.runner);
-  return { runner, store, client, requests, runtime };
+  return { runner, store, client, requests, runtime, titles };
 }
 
 describe("CloudQueryRunner on a settled thread", () => {
@@ -644,6 +655,138 @@ describe("CloudQueryRunner on a settled thread", () => {
         "/v1/code/sessions/cse_1/events",
       ]);
       expect(harness.store.getSession("cse_1")?.archived).toBe(false);
+    }),
+  );
+});
+
+describe("CloudQueryRunner thread titles", () => {
+  it.live("titles a new thread over its open session and keeps that title out of Claude", () =>
+    Effect.gen(function* () {
+      const encoder = new TextEncoder();
+      const sent: Array<Record<string, unknown>> = [];
+      let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let sequence = 0;
+      const push = (payload: Record<string, unknown>) =>
+        feed?.enqueue(encoder.encode(sseFrames([streamEvent(++sequence, payload)])));
+      const harness = makeHarness((request, init) => {
+        if (request.path.endsWith("/events/stream")) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                feed = controller;
+                push({ type: "system", subtype: "init" });
+                init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+              },
+            }),
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (request.path.endsWith("/events") && request.method === "POST") {
+          const { events } = JSON.parse(String(init?.body)) as {
+            events: [{ payload: Record<string, unknown> }];
+          };
+          const { payload } = events[0];
+          sent.push(payload);
+          push({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: payload.request_id,
+              response: { title: "Checkout double charge" },
+            },
+          });
+          return jsonResponse({ results: [] });
+        }
+        return jsonResponse(request.path === "/v1/sessions" ? { id: "cse_new" } : {});
+      });
+      // T3 asks for a new thread's title before its cloud session exists.
+      const answer = harness.titles.generate({
+        threadId: "thread-new",
+        description: "Customers are charged twice",
+        waitForSession: true,
+      });
+      const session = yield* harness.runner.open(streamOpenInput("native-new", "thread-new"));
+      expect(yield* Effect.promise(() => answer)).toEqual({
+        status: "titled",
+        title: "Checkout double charge",
+      });
+      expect(sent.map((payload) => payload.request)).toEqual([
+        {
+          subtype: "generate_session_title",
+          description: "Customers are charged twice",
+          persist: false,
+        },
+      ]);
+
+      harness.titles.rememberGenerated("thread-new", "Checkout double charge");
+      yield* session.renameSession("Checkout double charge");
+      yield* session.renameSession("Named by hand");
+      yield* session.close;
+      expect(harness.requests.filter((request) => request.method === "PUT")).toHaveLength(1);
+    }),
+  );
+
+  /** A thread whose event stream is down and whose session never answers a title request. */
+  const makeUnansweredHarness = (send: (init?: RequestInit) => Response | Promise<Response>) =>
+    makeHarness((request, init) => {
+      if (request.path.endsWith("/events/stream")) return jsonResponse({}, 404);
+      if (request.method === "POST") return send(init);
+      const started = streamEvent(1, { type: "system", subtype: "init" });
+      return jsonResponse({ data: request.url.searchParams.has("cursor") ? [] : [started] });
+    });
+  /** Let finished fake requests reach the runner; the test clock does not move. */
+  const settleRequests = Effect.promise(async () => {
+    for (let turn = 0; turn < 10; turn++) {
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  });
+
+  it.effect("cancels a title request that is still sending when the session closes", () =>
+    Effect.gen(function* () {
+      let markSending: (signal: AbortSignal | null | undefined) => void = () => {};
+      const sending = new Promise<AbortSignal | null | undefined>((resolve) => {
+        markSending = resolve;
+      });
+      const harness = makeUnansweredHarness((init) => {
+        markSending(init?.signal);
+        return new Promise(() => {});
+      });
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      yield* settleRequests;
+      const answer = harness.titles.generate({
+        threadId: "thread-1",
+        description: "chat",
+        waitForSession: false,
+      });
+      const signal = yield* Effect.promise(() => sending);
+      expect(signal?.aborted).toBe(false);
+      yield* session.close;
+      expect(yield* Effect.promise(() => answer)).toEqual({ status: "unanswered" });
+      expect(signal?.aborted).toBe(true);
+    }),
+  );
+
+  it.effect("stays in the running-thread budget while a title goes unanswered", () =>
+    Effect.gen(function* () {
+      const harness = makeUnansweredHarness(() => jsonResponse({ results: [] }));
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      yield* settleRequests;
+      const answer = harness.titles.generate({
+        threadId: "thread-1",
+        description: "chat",
+        waitForSession: false,
+      });
+      yield* settleRequests;
+      for (let second = 0; second < 60; second++) {
+        yield* TestClock.adjust("1 second");
+        yield* settleRequests;
+      }
+      expect(harness.requests.filter((request) => request.method === "POST")).toHaveLength(1);
+      expect(harness.requests.length).toBeGreaterThan(25);
+      expect(harness.requests.length).toBeLessThanOrEqual(40);
+      yield* session.close;
+      yield* Effect.promise(() => answer);
     }),
   );
 });
@@ -941,7 +1084,7 @@ describe("CloudQueryRunner with KITEPORT_SESSION_SCOPE=owned", () => {
     Effect.acquireRelease(harness.runner.open(streamOpenInput("native-1", "thread-1")), (session) =>
       session.close.pipe(Effect.ignore),
     );
-  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- no event marks a request that must not happen
+  // No event marks a request that must not happen.
   const quietFor = (ms: number) => Effect.sleep(ms);
 
   it.live("closes an idle session's stream and makes no further request", () =>
@@ -984,6 +1127,35 @@ describe("CloudQueryRunner with KITEPORT_SESSION_SCOPE=owned", () => {
       yield* harness.cursorAt(6);
       yield* harness.idle;
       expect(harness.streams()).toBe(before + 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("reads the answer to a title request on an idle session, then goes idle again", () =>
+    Effect.gen(function* () {
+      const harness = makeOwned([init(1), result(2)]);
+      yield* openOwned(harness);
+      yield* harness.cursorAt(2);
+      yield* harness.idle;
+      harness.client.sendControlRequest = async (_sessionId, _request, requestId) => {
+        const response = { request_id: requestId, response: { title: "New topic" } };
+        harness.emit(
+          streamEvent(3, {
+            type: "control_response",
+            response: { subtype: "success", ...response },
+          }),
+        );
+        return String(requestId);
+      };
+      const answer = yield* Effect.promise(() =>
+        harness.titles.generate({
+          threadId: "thread-1",
+          description: "chat",
+          waitForSession: false,
+        }),
+      );
+      expect(answer).toEqual({ status: "titled", title: "New topic" });
+      yield* harness.idle;
+      expect(harness.streams()).toBe(2);
     }).pipe(Effect.scoped),
   );
 
