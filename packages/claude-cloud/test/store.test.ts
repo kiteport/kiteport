@@ -81,6 +81,15 @@ describe("CloudStore", () => {
     store.close();
   });
 
+  it("marks a session archived from the API's status field", () => {
+    const store = new CloudStore({ path: ":memory:" });
+    store.upsertSession({ id: "cse_abc", status: "archived", raw: {} });
+    expect(store.getSession("cse_abc")?.archived).toBe(true);
+    store.upsertSession({ id: "cse_abc", status: "active", raw: {} });
+    expect(store.getSession("cse_abc")?.archived).toBe(false);
+    store.close();
+  });
+
   it("returns recent events of one type across sessions", () => {
     const store = new CloudStore({ path: ":memory:", now: () => 1 });
     store.ingestEvents("cse_a", [

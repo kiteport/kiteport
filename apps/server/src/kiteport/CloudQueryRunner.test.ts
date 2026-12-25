@@ -13,6 +13,7 @@ import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
 
 import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
+import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
 import {
   cloudClaudeConfigDir,
   cloudSubagentLaunchToolUseId,
@@ -293,6 +294,10 @@ function makeRunner() {
     store,
     client: client as unknown as CloudRuntime["client"],
     coordinator: new ClientConnectionCoordinator(),
+    archiver: new CloudSessionArchiver({
+      client: client as unknown as CloudRuntime["client"],
+      store,
+    }),
     resolveEnvironmentId: async () => "env_test",
     enableClientPauseGate: () => undefined,
     readUsageLimits: () => ({
@@ -591,6 +596,7 @@ function makeHarness(
     store,
     client,
     coordinator: new ClientConnectionCoordinator(),
+    archiver: new CloudSessionArchiver({ client, store }),
     resolveEnvironmentId: async () => "env_1",
     enableClientPauseGate: () => undefined,
     readUsageLimits: () => ({
@@ -607,6 +613,38 @@ function makeHarness(
   const runner = makeCloudQueryRunner(runtime, options.runner);
   return { runner, store, client, requests };
 }
+
+describe("CloudQueryRunner on a settled thread", () => {
+  it.live("unarchives the cloud session before the next message", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness((request, init) => {
+        if (request.path.endsWith("/events/stream")) {
+          return sseResponse("", init, { holdOpen: true });
+        }
+        if (request.path.endsWith("/events") && request.method === "POST") {
+          return jsonResponse({ data: [] });
+        }
+        return jsonResponse({});
+      });
+      harness.store.setArchived("cse_1", true);
+      const session = yield* harness.runner.open(streamOpenInput("native-1", "thread-1"));
+      yield* session.offer({
+        type: "user",
+        message: { role: "user", content: "again" },
+        parent_tool_use_id: null,
+      } as never);
+      yield* session.close;
+      const posts = harness.requests
+        .filter((request) => request.method === "POST")
+        .map((request) => request.path);
+      expect(posts).toEqual([
+        "/v1/code/sessions/cse_1/unarchive",
+        "/v1/code/sessions/cse_1/events",
+      ]);
+      expect(harness.store.getSession("cse_1")?.archived).toBe(false);
+    }),
+  );
+});
 
 const collectMessages = (session: Pick<ClaudeAgentSdkQuerySession, "messages">, count: number) =>
   session.messages.pipe(

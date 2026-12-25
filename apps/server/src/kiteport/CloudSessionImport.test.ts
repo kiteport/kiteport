@@ -10,6 +10,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { buildImportedCloudTranscriptEvents, importCloudSession } from "./CloudSessionImport.ts";
 import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
+import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 
@@ -245,6 +246,7 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
         store,
         client,
         coordinator: new ClientConnectionCoordinator(),
+        archiver: new CloudSessionArchiver({ client, store }),
         resolveEnvironmentId: async () => "env_test",
         enableClientPauseGate: () => undefined,
         readUsageLimits: () => ({

@@ -767,6 +767,14 @@ describe("ClaudeCloudClient", () => {
     expect(requests[1]!.method).toBe("POST");
     expect(requests[1]!.url).toContain("/v1/code/sessions/cse_abc/archive");
   });
+
+  it("treats unarchiving an active session as done but reports other failures", async () => {
+    const { client } = makeClient((request) =>
+      json({ error: { message: "nope" } }, request.url.includes("cse_active") ? 409 : 404),
+    );
+    await expect(client.unarchiveSession("cse_active")).resolves.toBeUndefined();
+    await expect(client.unarchiveSession("cse_gone")).rejects.toMatchObject({ kind: "not_found" });
+  });
 });
 
 describe("ClaudeCloudClient auth sources", () => {

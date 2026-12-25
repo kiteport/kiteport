@@ -57,6 +57,7 @@
     "apps/server/src/os-jank.ts",
     "apps/server/src/provider/builtInDrivers.ts",
     "apps/server/src/provider/providerCompatibility.ts",
+    "apps/server/src/server.ts",
     "apps/server/src/serviceLauncher.ts",
     "apps/server/src/serviceLauncher.test.ts",
     "apps/server/src/usage/UsageService.test.ts",
