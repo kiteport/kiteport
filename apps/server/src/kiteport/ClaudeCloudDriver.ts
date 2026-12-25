@@ -30,7 +30,6 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 
-import packageJson from "../../package.json" with { type: "json" };
 import {
   ClaudeAgentSdkQueryRunner,
   ClaudeProviderCapabilities,
@@ -47,6 +46,13 @@ import { cloudClaudeConfigDir, makeCloudQueryRunner } from "./CloudQueryRunner.t
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 const MODEL_REFRESH_INTERVAL = "1 hour";
+
+/**
+ * Claude Code version reported to T3, which rates it against the model manifest's `claudeAgent`
+ * policy. It has to be a Claude Code version (Kiteport's own rates as unsupported). This one was
+ * recorded from a cloud session's `init` event.
+ */
+export const CLOUD_CLAUDE_CODE_VERSION = "2.1.354";
 
 /**
  * Cloud sessions support steering, interrupt, resume and subagent child threads; conversation
@@ -215,7 +221,7 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
         models: models.map((entry) => entry.model),
         probe: {
           installed: true,
-          version: packageJson.version,
+          version: CLOUD_CLAUDE_CODE_VERSION,
           status: account.authenticated ? "ready" : "warning",
           auth: {
             status: account.authenticated ? "authenticated" : "unauthenticated",

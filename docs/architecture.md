@@ -67,6 +67,8 @@ scripts.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the Claude model catalog, an honest message
   when not logged in, and cached Claude plan usage windows when observed.
+  The provider version is a recorded cloud Claude Code version (`CLOUD_CLAUDE_CODE_VERSION`), not
+  Kiteport's, because T3 rates it against `model-manifest.json` and warns when it is unsupported.
   Capabilities: steering, interrupt, resume and queued messages on; conversation rollback/fork
   limited. Models come from upstream's `ModelManifest` service, which fetches T3 Code's published
   `model-manifest.json`, so new Claude models appear without a Kiteport release. The bundled copy is

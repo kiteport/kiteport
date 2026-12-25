@@ -1,20 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as ServerConfig from "../config.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import {
   ClaudeCloudDriver,
   type ClaudeCloudDriverEnv,
+  CLOUD_CLAUDE_CODE_VERSION,
   CloudProviderCapabilities,
   withCloudCapabilities,
 } from "./ClaudeCloudDriver.ts";
+
+// A T3 rebase can raise the floor; bump the constant to a newer cloud version when this fails.
+it("reports a Claude Code version T3 recommends", () => {
+  const advisory = ModelManifest.providerCompatibility(
+    ModelManifest.BUNDLED_MODEL_MANIFEST,
+    ProviderDriverKind.make("claudeAgent"),
+    CLOUD_CLAUDE_CODE_VERSION,
+  );
+  expect(advisory).toMatchObject({ status: "supported", message: null });
+  expect(satisfiesSemverRange(CLOUD_CLAUDE_CODE_VERSION, advisory!.recommendedRange!)).toBe(true);
+});
 
 describe("Claude Cloud capabilities", () => {
   it("declares the cloud limits honestly", () => {
@@ -126,6 +139,7 @@ describe("Claude Cloud models", () => {
         });
         const offline = yield* instance.snapshot.getSnapshot;
         expect(offline.models.map((model) => model.slug)).toContain("claude-haiku-5-5");
+        expect(offline.version).toBe(CLOUD_CLAUDE_CODE_VERSION);
 
         yield* Deferred.succeed(fetched, undefined);
         yield* Effect.yieldNow;
