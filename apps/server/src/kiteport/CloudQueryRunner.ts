@@ -31,6 +31,8 @@ import {
 } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { prepareCloudSdkUserMessage } from "./CloudAttachments.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import { OwnedSessionFollow } from "./OwnedSessionFollow.ts";
+import { getThreadRefreshSignals } from "./ThreadRefreshSignals.ts";
 
 type StreamEntry =
   | { readonly _tag: "message"; readonly message: SDKMessage }
@@ -51,7 +53,10 @@ interface OpenState {
   fiber: Fiber.Fiber<void, never> | undefined;
   readonly pollAbort: AbortController;
   unsubscribeCoordinator: (() => void) | undefined;
+  unsubscribeRefresh: (() => void) | undefined;
   streamAbort: AbortController | undefined;
+  /** Set with `KITEPORT_SESSION_SCOPE=owned`; a `shared` session is followed while it is open. */
+  owned: OwnedSessionFollow | undefined;
   readonly abortControllers: Map<string, AbortController>;
   readonly pendingControlRequests: Map<string, PendingControlRequest>;
 }
@@ -61,6 +66,8 @@ export interface CloudQueryRunnerOptions {
   readonly streamRetryBaseMs?: number;
   /** Upper bound for the stream retry backoff. Default 60 s. */
   readonly streamRetryMaxMs?: number;
+  /** `owned` scope only: how long a finished session is still followed. Default 10 s. */
+  readonly ownedSettleMs?: number;
   /** T3's attachments directory, used to inline text/file attachments in cloud messages. */
   readonly attachmentsDir?: string | undefined;
 }
@@ -277,7 +284,13 @@ function decodeCloudMcpAuthenticate(response: unknown): string | null {
     : null;
 }
 
+/** Wake the event loop, which in `owned` scope also refreshes a session that went idle. */
 function wakePoller(state: OpenState): void {
+  state.owned?.touch();
+  resumeLoop(state);
+}
+
+function resumeLoop(state: OpenState): void {
   const wake = state.wake;
   state.wake = undefined;
   wake?.();
@@ -349,6 +362,7 @@ export function makeCloudQueryRunner(
     options.attachmentsDir ?? NodePath.join(config.homeDir, "userdata", "attachments");
   const streamRetryBaseMs = Math.max(1, options.streamRetryBaseMs ?? 5_000);
   const streamRetryMaxMs = Math.max(streamRetryBaseMs, options.streamRetryMaxMs ?? 60_000);
+  const ownedSettleMs = Math.max(1, options.ownedSettleMs ?? 10_000);
   // Older links (or a removed transcript cache) need their resume marker before the first turn
   // after a server restart, because resume preflight runs before any cloud query opens.
   for (const session of store.listSessions()) {
@@ -509,10 +523,31 @@ export function makeCloudQueryRunner(
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- plain async fetchEvents takes an AbortSignal that outlives one Effect step
         pollAbort: new AbortController(),
         unsubscribeCoordinator: undefined,
+        unsubscribeRefresh: undefined,
         streamAbort: undefined,
+        owned: undefined,
         abortControllers: new Map(),
         pendingControlRequests: new Map(),
       };
+      if (config.sessionScope === "owned") {
+        const owned = new OwnedSessionFollow({
+          run: state,
+          settleMs: ownedSettleMs,
+          hasPendingReplies: () => state.pendingControlRequests.size > 0,
+          onIdle: () => {
+            state.streamAbort?.abort();
+            resumeLoop(state);
+          },
+        });
+        // Continue a run that was active when the session was last closed.
+        for (const event of existingEvents) owned.observe(event);
+        owned.touch();
+        state.owned = owned;
+        state.unsubscribeRefresh = getThreadRefreshSignals(config.homeDir).subscribe(
+          input.threadId,
+          () => wakePoller(state),
+        );
+      }
 
       const requestCloudControl = async (
         request: Record<string, unknown>,
@@ -543,6 +578,7 @@ export function makeCloudQueryRunner(
         } finally {
           if (timer !== undefined) clearTimeout(timer);
           state.pendingControlRequests.delete(requestId);
+          state.owned?.touch();
         }
       };
       const coordinator = runtime.coordinator;
@@ -581,6 +617,8 @@ export function makeCloudQueryRunner(
       const handleEvent = async (event: CloudEventEnvelope): Promise<void> => {
         const payload = event.payload;
         const type = typeof payload.type === "string" ? payload.type : "";
+        state.owned?.observe(event);
+        state.owned?.touch();
         if (type === "rate_limit_event") runtime.observeRateLimitEvent(event);
         if (type === "control_request") {
           if (event.source === "worker") {
@@ -660,10 +698,15 @@ export function makeCloudQueryRunner(
       const ingestAndEmit = async (incoming: ReadonlyArray<CloudEventEnvelope>): Promise<void> => {
         if (incoming.length === 0) return;
         const ingested = store.ingestEvents(state.cloudSessionId, incoming);
+        let reconcileError: unknown;
         if (ingested.gap) {
-          await client.reconcileEvents(state.cloudSessionId).catch(() => undefined);
+          await client.reconcileEvents(state.cloudSessionId).catch((cause: unknown) => {
+            reconcileError = cause;
+          });
         }
         await emitStored();
+        // An owned session would go idle with the gap open, so fail this read and try again.
+        if (reconcileError !== undefined && state.owned !== undefined) throw reconcileError;
       };
 
       const pollOnce = async (): Promise<void> => {
@@ -684,15 +727,22 @@ export function makeCloudQueryRunner(
       const streamOnce = async (): Promise<void> => {
         const abort = new AbortController();
         state.streamAbort = abort;
+        let connected = false;
         try {
           for await (const event of client.streamSessionEventEnvelopes(state.cloudSessionId, {
             fromSequenceNum: store.getCursor(state.cloudSessionId),
             signal: abort.signal,
             maxReconnects: 0,
+            onOpen: () => {
+              connected = true;
+              state.owned?.touch();
+            },
           })) {
             if (state.closed) break;
             await ingestAndEmit([event]);
           }
+          // Stopped while still connecting: nothing was caught up, so fall back to a poll.
+          if (!connected && state.owned !== undefined) throw new Error("Stream never connected");
         } finally {
           if (state.streamAbort === abort) state.streamAbort = undefined;
         }
@@ -708,6 +758,19 @@ export function makeCloudQueryRunner(
             state.wake = resolve;
             // Re-check after registering the wake hook so a transition cannot be missed.
             if (!coordinator.paused || state.closed) {
+              state.wake = undefined;
+              resolve();
+            }
+          }),
+      ).pipe(Effect.ignore);
+
+      /** `owned` scope: make no request until the next send, open, focus, reconnect or control. */
+      const waitForRefresh = Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            state.wake = resolve;
+            // Re-check after registering the wake hook so a trigger cannot be missed.
+            if (state.owned?.idle !== true || state.closed) {
               state.wake = undefined;
               resolve();
             }
@@ -735,18 +798,24 @@ export function makeCloudQueryRunner(
             : Math.min(retryDelayMs * 2, streamRetryMaxMs);
           // The stream is unavailable or ended: fall back to adaptive polling, then retry it.
           let remainingMs = remainingWait;
-          while (!state.closed && remainingMs > 0) {
+          // Idle counts only after a stream or poll that worked, so no refresh is lost to an error.
+          let idle = streamOk && state.owned?.idle === true;
+          while (!idle && !state.closed && remainingMs > 0) {
             if (coordinator.paused) {
               yield* waitWhilePaused;
               state.wake = undefined;
               continue;
             }
-            yield* Effect.tryPromise({
-              try: pollOnce,
-              catch: (cause) => runnerError("poll", cause),
-            }).pipe(Effect.ignore);
+            const pollOk = yield* Effect.isSuccess(
+              Effect.tryPromise({
+                try: pollOnce,
+                catch: (cause) => runnerError("poll", cause),
+              }),
+            );
             if (state.closed) break;
             if (coordinator.paused) continue;
+            idle = pollOk && state.owned?.idle === true;
+            if (idle) break;
             const baseInterval = client.pollIntervalMs({
               workerStatus: state.workerStatus,
               idleSettled: state.settled,
@@ -762,7 +831,13 @@ export function makeCloudQueryRunner(
             );
             yield* Effect.race(Effect.sleep(waitMs), wakeSignal).pipe(Effect.ignore);
             state.wake = undefined;
-            if (!coordinator.paused) remainingMs -= waitMs;
+            // A session that just went idle gets one last poll before the stream is retried.
+            const needsLastPoll = pollOk && state.owned?.idle === true;
+            if (!coordinator.paused && !needsLastPoll) remainingMs -= waitMs;
+          }
+          if (idle) {
+            yield* waitForRefresh;
+            state.wake = undefined;
           }
         }
       });
@@ -951,6 +1026,9 @@ export function makeCloudQueryRunner(
           state.closed = true;
           state.unsubscribeCoordinator?.();
           state.unsubscribeCoordinator = undefined;
+          state.unsubscribeRefresh?.();
+          state.unsubscribeRefresh = undefined;
+          state.owned?.close();
           state.pollAbort.abort();
           state.streamAbort?.abort();
           state.streamAbort = undefined;

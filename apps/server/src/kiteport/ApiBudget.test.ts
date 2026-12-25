@@ -1,8 +1,18 @@
 // oxlint-disable t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- budget tests observe a paused request with a tiny wait
-import { describe, expect, it } from "@effect/vitest";
-import { ClaudeCloudClient } from "@kiteport/claude-cloud";
+// oxlint-disable effecttsgo/node-builtin-import -- the query runner writes resume markers to a temporary home
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
+import { ClaudeCloudClient, CloudStore } from "@kiteport/claude-cloud";
+import * as Effect from "effect/Effect";
+
+import type { ClaudeAgentSdkQueryOpenInput } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
+import { makeCloudQueryRunner } from "./CloudQueryRunner.ts";
+import type { CloudRuntime } from "./CloudRuntime.ts";
+import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
 
 interface RecordedRequest {
   readonly method: string;
@@ -288,4 +298,199 @@ describe("Claude API request budgets (docs/api-etiquette.md)", () => {
     harness.coordinator.detachGate(harness.client);
     harness.client.close();
   });
+});
+
+describe("Claude API request budgets per session scope", () => {
+  let homeDir: string;
+  beforeEach(() => {
+    homeDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kiteport-budget-"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    NodeFS.rmSync(homeDir, { recursive: true, force: true });
+  });
+
+  const advance = (ms: number) => Effect.promise(() => advanceClock(ms));
+  const advanceClock = async (ms: number) => {
+    for (let elapsed = 0; elapsed < ms; elapsed += 500) {
+      await vi.advanceTimersByTimeAsync(500);
+      // Let fibers that resumed on this step issue their next request.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  /** One open thread on the real query runner, with one T3 client connected. */
+  const openThread = Effect.fnUntraced(function* (input: {
+    readonly sessionScope: "shared" | "owned";
+    readonly streamAvailable: boolean;
+    readonly events: Array<Record<string, unknown>>;
+  }) {
+    const requests: Array<RecordedRequest> = [];
+    let openStreams = 0;
+    const after = (cursor: number) =>
+      input.events
+        .map((payload, index) => ({
+          sequence_num: String(index + 1),
+          event_id: `e${index + 1}`,
+          event_type: String(payload.type),
+          source: "worker",
+          payload,
+        }))
+        .slice(cursor);
+    const fetchImpl = (async (
+      raw: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      const url = new URL(String(raw));
+      requests.push({ method: init?.method ?? "GET", url: url.toString() });
+      if (url.pathname.endsWith("/events/stream")) {
+        if (!input.streamAvailable) return json({ error: { message: "no stream" } }, 404);
+        openStreams += 1;
+        const missed = after(Number(url.searchParams.get("from_sequence_num")));
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const event of missed) {
+              controller.enqueue(
+                encoder.encode(`event: client_event\ndata: ${JSON.stringify(event)}\n\n`),
+              );
+            }
+            init?.signal?.addEventListener("abort", () => {
+              openStreams -= 1;
+              controller.close();
+            });
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
+      return json({ data: after(Number(url.searchParams.get("cursor") ?? "0")) });
+    }) as typeof fetch;
+    const store = new CloudStore({ path: ":memory:" });
+    const client = new ClaudeCloudClient({
+      transport: "ios",
+      deviceId: "device-test",
+      tokenProvider: () => ({ token: "token-test", organizationUuid: "org-test" }),
+      fetch: fetchImpl,
+      store,
+    });
+    const coordinator = new ClientConnectionCoordinator({ gate: client });
+    coordinator.clientConnected();
+    store.linkSession("native-1", "cse_1", "thread-1");
+    const runner = makeCloudQueryRunner({
+      config: { homeDir, sessionScope: input.sessionScope },
+      store,
+      client,
+      coordinator,
+      archiver: new CloudSessionArchiver({ client, store }),
+    } as unknown as CloudRuntime);
+    yield* Effect.acquireRelease(
+      runner.open({
+        options: { resume: "native-1" },
+        threadId: "thread-1",
+        providerSessionId: "provider-session-1",
+      } as unknown as ClaudeAgentSdkQueryOpenInput),
+      (session) =>
+        session.close.pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => store.close()))),
+    );
+    return {
+      requests,
+      store,
+      openStreams: () => openStreams,
+      /** Requests made during the next `minutes`, per minute. */
+      perMinute: (minutes: number) =>
+        Effect.suspend(() => {
+          const before = requests.length;
+          return advance(minutes * 60_000).pipe(
+            Effect.map(() => (requests.length - before) / minutes),
+          );
+        }),
+    };
+  });
+
+  const finishedRun = () => [
+    { type: "system", subtype: "init" },
+    { type: "result", subtype: "success" },
+  ];
+  const activeRun = (): Array<Record<string, unknown>> => [{ type: "system", subtype: "init" }];
+
+  /** Neither scope lists or watches the account, or sends presence, in the background. */
+  const expectOnlyThisThread = (requests: ReadonlyArray<RecordedRequest>) => {
+    for (const request of requests) {
+      expect(new URL(request.url).pathname).toMatch(/^\/v1\/code\/sessions\/cse_1\/events/);
+    }
+  };
+
+  const scopes = ["shared", "owned"] as const;
+
+  it.live.each(scopes)("idle thread, stream available: only shared keeps it open (%s)", (scope) =>
+    Effect.gen(function* () {
+      const kept = scope === "shared" ? 1 : 0;
+      const thread = yield* openThread({
+        sessionScope: scope,
+        streamAvailable: true,
+        events: finishedRun(),
+      });
+      yield* advance(15_000);
+      expect(thread.store.getCursor("cse_1")).toBe(2);
+      expect(thread.requests).toHaveLength(1);
+      expect(thread.openStreams()).toBe(kept);
+      expect(yield* thread.perMinute(3)).toBe(0);
+      expect(thread.openStreams()).toBe(kept);
+      expectOnlyThisThread(thread.requests);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live.each(scopes)("idle thread, stream rejected: only shared keeps polling (%s)", (scope) =>
+    Effect.gen(function* () {
+      const thread = yield* openThread({
+        sessionScope: scope,
+        streamAvailable: false,
+        events: finishedRun(),
+      });
+      const firstMinute = yield* thread.perMinute(1);
+      expect(firstMinute).toBeGreaterThan(0);
+      expect(firstMinute).toBeLessThanOrEqual(12);
+      expect(thread.store.getCursor("cse_1")).toBe(2);
+      const later = yield* thread.perMinute(3);
+      if (scope === "owned") {
+        expect(firstMinute).toBeLessThanOrEqual(5);
+        expect(later).toBe(0);
+      } else {
+        expect(later).toBeGreaterThan(0);
+        expect(later).toBeLessThanOrEqual(12);
+      }
+      expectOnlyThisThread(thread.requests);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live.each(scopes)("unviewed run with a stream: one open connection, no polls (%s)", (scope) =>
+    Effect.gen(function* () {
+      const thread = yield* openThread({
+        sessionScope: scope,
+        streamAvailable: true,
+        events: activeRun(),
+      });
+      yield* advance(15_000);
+      expect(yield* thread.perMinute(2)).toBe(0);
+      expect(thread.openStreams()).toBe(1);
+      expectOnlyThisThread(thread.requests);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live.each(scopes)("unviewed run without a stream: polled to its result (%s)", (scope) =>
+    Effect.gen(function* () {
+      const events = activeRun();
+      const thread = yield* openThread({ sessionScope: scope, streamAvailable: false, events });
+      yield* advance(60_000);
+      const running = yield* thread.perMinute(2);
+      expect(running).toBeGreaterThanOrEqual(25);
+      expect(running).toBeLessThanOrEqual(40);
+      events.push({ type: "result", subtype: "success" });
+      yield* advance(5_000);
+      expect(thread.store.getCursor("cse_1")).toBe(2);
+      yield* advance(60_000);
+      if (scope === "owned") expect(yield* thread.perMinute(2)).toBe(0);
+      expectOnlyThisThread(thread.requests);
+    }).pipe(Effect.scoped),
+  );
 });
