@@ -476,10 +476,7 @@ export class ClaudeCloudClient {
     this.oauthOptions = options.oauthOptions ?? {};
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     const deviceId = options.deviceId ?? readOrCreateDeviceId(this.homeDir);
-    const session = readOAuthSession(this.now(), this.sessionOptions());
-    this.profile = resolveTransportProfile(options.transport, {
-      hasOAuth: session.credentials !== undefined,
-    });
+    this.profile = resolveTransportProfile(options.transport);
     this.tokenProvider = options.tokenProvider;
     this.pollProfile = POLL_PROFILES[parsePollProfile(options.pollProfile)];
     this.gateway = new ClaudeCloudGateway({

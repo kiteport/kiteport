@@ -1,15 +1,16 @@
-# Mobile-first transport
+# Mobile transport profiles
 
-Kiteport emulates an official **Claude mobile app** by default (`KITEPORT_TRANSPORT=auto` → `ios`).
-The mobile apps are official Claude Code cloud-session clients: they reach `api.anthropic.com`
-without claude.ai's Cloudflare wall and their client identity marks messages as human controllers
-on Anthropic's side.
+Kiteport can emulate an official **Claude mobile app** (`KITEPORT_TRANSPORT=ios` or `android`). The
+default is `cli-oauth`: Kiteport's bearer is a Claude Code OAuth grant, and with a mobile platform
+header the server leaves messages unstamped, so Claude takes them for another session's (see "Who
+Claude thinks sent a message" in `docs/claude-cloud-protocol.md`). The mobile profiles stay
+available for pinning and compatibility checks until Kiteport authenticates the way the apps do.
 
 ## Reverse-engineering status (2026-12-25; iOS runtime capture 2026-12-23)
 
 | Client                            | Binary RE done?                                                                                                                                                                                                   | Live API verified?                                                                                                                                               | What exists today                                                                                                                                                                       |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **iOS** (`ios`, default)          | **Yes** — decrypted IPA `1.261223.19` (build `51494958882`) unpacked/analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) plus a live Proxyman capture of `1.261218.19` on iOS 27.2.1 (2026-12-23) | **Yes** — full cloud-session loop with the runtime-captured iOS headers + CLI OAuth bearer; session `origin` = `ios` (re-verified 2026-12-25 with `1.261223.19`) | `ios` profile sends the runtime-captured identity headers (platform, app, version, build, OS version, device id, IANA timezone, capabilities, per-request request id, expected account) |
+| **iOS** (`ios`)                   | **Yes** — decrypted IPA `1.261223.19` (build `51494958882`) unpacked/analyzed (`strings`, `plutil`, `codesign`, `otool`, `llvm-objdump`) plus a live Proxyman capture of `1.261218.19` on iOS 27.2.1 (2026-12-23) | **Yes** — full cloud-session loop with the runtime-captured iOS headers + CLI OAuth bearer; session `origin` = `ios` (re-verified 2026-12-25 with `1.261223.19`) | `ios` profile sends the runtime-captured identity headers (platform, app, version, build, OS version, device id, IANA timezone, capabilities, per-request request id, expected account) |
 | **Android**                       | **Yes** — Google Play APK `1.261223.19` (base + 2 config splits) unpacked and statically analyzed (`jadx`, `strings`)                                                                                             | **Yes** — full cloud-session loop with the derived Android headers + CLI OAuth bearer; session `origin` = `android` (re-verified 2026-12-25 with `1.261223.19`)  | `android` profile sends the decoded app identity headers (platform, app, version, build=versionCode, OS version=API level, device id, IANA timezone)                                    |
 | **Web** (claude.ai/code)          | **No** — no HAR capture of the frontend                                                                                                                                                                           | Partly: `api.anthropic.com` endpoints with `web_claude_ai` headers work; website endpoints are Cloudflare-protected (403 to curl)                                | `web` transport profile (platform header + Chrome UA) as a fallback; the persistent browser profile's claude.ai login is exchanged for a Claude Code OAuth grant by `kiteport login`    |
 | **Claude Code CLI** (`cli-oauth`) | Not needed — OAuth login read from the keychain / credentials file                                                                                                                                                | **Yes** — original black-box probe path                                                                                                                          | `cli-oauth` profile + the OAuth bearer used by every transport profile today                                                                                                            |
@@ -387,13 +388,12 @@ With `KITEPORT_TRANSPORT=android` and the decoded Android headers (2026-12-23; r
 
 ## Verdict
 
-- **Primary/default: `ios`** — derived from the real app binary and verified live; works for the
-  full cloud-session loop with no browser or Cloudflare clearance.
-- **Fallback/profile pins**: `KITEPORT_TRANSPORT=android|web|cli-oauth`. `android` is now also
-  derived from the real app binary and verified live (`origin: android`); `web` sends claude.ai web
-  headers; `cli-oauth` is the original verified CLI-platform profile.
-- **Attestation**: optional for normal sessions; fall back to `web`/`cli-oauth` if an org enforces
-  trusted devices.
+- **Default: `cli-oauth`**: the only profile whose messages reach Claude as the user's own
+  (verified 2026-12-25).
+- **Profile pins**: `KITEPORT_TRANSPORT=ios|android`. Both are derived from the real app binaries and
+  complete the full cloud-session loop, but Claude treats their messages as another session's while
+  Kiteport authenticates with a Claude Code bearer. `web` currently fails with a 401.
+- **Attestation**: optional for normal sessions; use `cli-oauth` if an org enforces trusted devices.
 
 ## Auth from the browser login (2026-12-23)
 
