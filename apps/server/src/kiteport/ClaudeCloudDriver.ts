@@ -4,12 +4,12 @@ import {
   TextGenerationError,
   type OrchestrationV2ProviderCapabilities,
   type ServerProvider,
-  type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -36,8 +36,9 @@ import {
   ClaudeProviderCapabilities,
   type ClaudeAdapterDriverEnv,
 } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
+import { resolveClaudeModelCatalog } from "../provider/ClaudeModelCatalog.ts";
 import { ProviderDriverError } from "../provider/Errors.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ServerConfig from "../config.ts";
 import { formatClientGateTransition } from "./ClientConnectionCoordinator.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
@@ -45,6 +46,7 @@ import { cloudClaudeConfigDir, makeCloudQueryRunner } from "./CloudQueryRunner.t
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
+const MODEL_REFRESH_INTERVAL = "1 hour";
 
 /**
  * Cloud sessions support steering, interrupt, resume and subagent child threads; conversation
@@ -128,10 +130,6 @@ const CLOUD_PRESENTATION = {
   reportsContextWindow: true,
 } as const;
 
-function cloudModels(): ReadonlyArray<ServerProviderModel> {
-  return BUNDLED_CLAUDE_MODEL_CATALOG.models.map((entry) => entry.model);
-}
-
 function unsupportedTextGeneration(): ProviderTextGeneration {
   const fail = (operation: string) =>
     Effect.fail(
@@ -150,7 +148,7 @@ function unsupportedTextGeneration(): ProviderTextGeneration {
   } as unknown as ProviderTextGeneration;
 }
 
-export type ClaudeCloudDriverEnv = ClaudeAdapterDriverEnv;
+export type ClaudeCloudDriverEnv = ClaudeAdapterDriverEnv | ModelManifest.ModelManifest;
 
 export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriverEnv> = {
   driverKind: DRIVER_KIND,
@@ -190,7 +188,18 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
       continuationGroupKey,
     });
 
-    const buildSnapshot = (): ServerProvider => {
+    // T3 Code publishes new models in its live manifest; the bundled one is only the offline fallback.
+    const manifest = yield* ModelManifest.ModelManifest;
+    const modelCatalog = manifest.current.pipe(
+      Effect.map((data) =>
+        resolveClaudeModelCatalog(
+          ModelManifest.resolveProviderCatalog(data, DRIVER_KIND) ?? undefined,
+        ),
+      ),
+    );
+
+    const buildSnapshot = Effect.gen(function* () {
+      const { models } = yield* modelCatalog;
       const account = runtime.client.accountStatus();
       const checkedAt = DateTime.formatIso(DateTime.nowUnsafe());
       const planLabel = account.plan !== undefined ? `Claude ${account.plan}` : undefined;
@@ -203,7 +212,7 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
         presentation: CLOUD_PRESENTATION,
         enabled,
         checkedAt,
-        models: cloudModels(),
+        models: models.map((entry) => entry.model),
         probe: {
           installed: true,
           version: packageJson.version,
@@ -218,16 +227,16 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
         },
       });
       return stampIdentity(draft);
-    };
+    });
 
-    const initialSnapshot = buildSnapshot();
+    const initialSnapshot = yield* buildSnapshot;
     const currentSnapshot = yield* Ref.make(initialSnapshot);
     const snapshotChanges = yield* Effect.acquireRelease(
       PubSub.unbounded<ServerProvider>(),
       PubSub.shutdown,
     );
     const refreshSnapshot = Effect.gen(function* () {
-      const next = buildSnapshot();
+      const next = yield* buildSnapshot;
       yield* Ref.set(currentSnapshot, next);
       yield* PubSub.publish(snapshotChanges, next);
       return next;
@@ -244,7 +253,21 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
       streamChanges: Stream.fromPubSub(snapshotChanges),
       applyUsageLimits: () => Effect.void,
     };
-    const runSnapshot = Effect.runSyncWith(yield* Effect.context<never>());
+    // Opening the model picker refreshes the manifest too; this covers startup and servers that
+    // run for days without anyone opening it.
+    const shownManifest = yield* Ref.make((yield* manifest.current).updatedAt);
+    yield* manifest.refresh.pipe(
+      Effect.flatMap(({ updatedAt }) =>
+        Ref.getAndSet(shownManifest, updatedAt).pipe(
+          Effect.flatMap((shown) =>
+            shown === updatedAt ? Effect.void : Effect.asVoid(refreshSnapshot),
+          ),
+        ),
+      ),
+      Effect.repeat(Schedule.spaced(MODEL_REFRESH_INTERVAL)),
+      Effect.forkScoped,
+    );
+    const runSnapshot = Effect.runForkWith(yield* Effect.context<never>());
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         runtime.onUsageLimitsChanged(() => {
@@ -278,7 +301,7 @@ export const ClaudeCloudDriver: ProviderDriver<ClaudeSettings, ClaudeCloudDriver
             enabled,
             config,
           },
-          {},
+          { modelCatalog },
         ).pipe(Effect.map(withCloudCapabilities)),
     }).pipe(
       Effect.provideService(ClaudeAgentSdkQueryRunner, cloudRunner),
