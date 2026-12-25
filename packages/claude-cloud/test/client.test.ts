@@ -476,6 +476,41 @@ describe("ClaudeCloudClient", () => {
     expect(requests[1]!.headers.get("last-event-id")).toBe("2");
   });
 
+  it("ends an open stream as soon as it is aborted, without waiting for the next frame", async () => {
+    let bodySignal: AbortSignal | null | undefined;
+    const abort = new AbortController();
+    const client = new ClaudeCloudClient({
+      transport: "ios",
+      deviceId: "device-test",
+      tokenProvider: () => ({ token: "token-test" }),
+      minSpacingMs: 0,
+      fetch: (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        bodySignal = init?.signal;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            bodySignal?.addEventListener("abort", () => controller.error(bodySignal?.reason));
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }) as typeof fetch,
+    });
+    let opened = 0;
+    const events = [];
+    for await (const event of client.streamSessionEventEnvelopes("cse_stream", {
+      fromSequenceNum: 0,
+      signal: abort.signal,
+      onOpen: () => {
+        opened += 1;
+        queueMicrotask(() => abort.abort());
+      },
+    })) {
+      events.push(event);
+    }
+    expect(events).toEqual([]);
+    expect(opened).toBe(1);
+    expect(bodySignal?.aborted).toBe(true);
+  });
+
   it("ends a single-connection stream on close and throws rejections for polling fallback", async () => {
     const { client, requests } = makeClient(() =>
       sse(clientEventFrame(1, { type: "assistant", message: { role: "assistant", content: [] } })),

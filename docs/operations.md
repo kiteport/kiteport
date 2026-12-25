@@ -27,15 +27,18 @@ What `kiteport up` does:
 4. **Pairing** — waits for `http://127.0.0.1:<port>/.well-known/t3/environment`, then prints the
    pairing URL, app link and QR (same as `kiteport pair`).
 
-`npx kiteport pair --json` prints machine-readable pairing info. The pairing URL is LAN or loopback
-depending on the `--lan` setting and how the server was reached.
+The pairing URL is LAN or loopback depending on the `--lan` setting and how the server was reached.
+`kiteport pair` has no JSON output. Scripts can run `npx kiteport auth pairing create --json`, which
+prints the one-time code as `credential`; add `--base-url <url>` to also get a ready `pairUrl`.
+Unlike `pair`, it does not look for a running server, so for a server with a custom data home pass
+the same `--base-dir` (or `KITEPORT_HOME`). A code from another home is not valid on that server.
 
 ## Commands
 
 | Command                                                                                                      | Purpose                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | `kiteport up [--environment id] [--port n] [--lan/--no-lan] [--connect/--no-connect] [--yes] [--no-browser]` | First-time setup + service install + pairing                                                               |
-| `kiteport pair [--json] [--base-dir dir]`                                                                    | Mint a one-time pairing code on the running server                                                         |
+| `kiteport pair [--base-dir dir]`                                                                             | Mint a one-time pairing code on the running server                                                         |
 | `kiteport serve [--port n] [--base-dir dir] [--lan] [--no-browser]`                                          | Run the environment in the foreground                                                                      |
 | `kiteport login [--no-browser]` / `kiteport logout`                                                          | Browser login + Claude API authorization / clear Kiteport's stored browser login, oauth grant and env pick |
 | `kiteport status [--json] [--api-stats]`                                                                     | Login, cloud environment, transport, poll profile, server, service, access, request stats                  |
@@ -81,13 +84,19 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |
 | `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                    | `auto`, `ios`, `android`, `web`, `cli-oauth`              |
 | `KITEPORT_POLL_PROFILE`        | `polite`                                  | `polite`, `balanced`, `fast`                              |
-| `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `shared` (only mode in v1); `owned` reserved              |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `owned`: no requests for idle threads (see below)         |
 | `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                           | Playwright channel for the login profile                  |
 | `KITEPORT_CHROMIUM_PATH`       | —                                         | Explicit Chromium executable for the login profile        |
 | `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases                           | Override release download base                            |
 | `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                                         | CI/probe override for the Claude bearer (never logged)    |
 | `KITEPORT_CLAUDE_ORG_UUID`     | —                                         | Org UUID paired with the token override                   |
 | `KITEPORT_LOG_LEVEL`           | `info`                                    | Server log level                                          |
+
+Set `KITEPORT_SESSION_SCOPE=owned` in `service.env` when only Kiteport uses the Claude account, then
+restart the service. Idle threads stop following Claude and refresh when you send, open, focus or
+reconnect; active runs are followed to the end. Details are in `docs/api-etiquette.md`.
+`kiteport status` shows the scope and poll profile the service is configured with: `service.env`
+first, then the shell's environment.
 
 Usage analytics are off unless `T3CODE_TELEMETRY_ENABLED=true` (upstream: on). The events go to T3
 Tools at `ingest.t3.codes`, so set it in `service.env` only if you want that; `DO_NOT_TRACK=1` still
@@ -207,7 +216,8 @@ To exercise the real app's Update button without publishing a release:
 ## GitHub Actions: Kiteport workflows, secrets and variables
 
 Kiteport's own workflows are `.github/workflows/kiteport-ci.yml` (upstream diff policy + Claude Cloud
-client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, on push/PR) and
+client tests + live protocol E2E when `KITEPORT_CLAUDE_ACCESS_TOKEN` is set, plus a parallel job that
+builds the web client and server bundle the way a release does, on push/PR) and
 `kiteport-release.yml` (tag `v*`: builds, smoke-tests and archives 5 platforms, writes SHA256SUMS,
 creates the GitHub Release and publishes npm via trusted publishing). The CI protocol E2E step is
 `node scripts/kiteport/e2e.ts`; it skips clearly when no Claude credentials are configured. The

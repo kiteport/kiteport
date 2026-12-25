@@ -229,7 +229,7 @@ export class ClaudeCloudGateway {
       readonly accept?: string;
       readonly signal?: AbortSignal;
       readonly timeoutMs?: number;
-      /** Keep `signal` able to end the response body, not only the wait for its headers. */
+      /** The body stays open: `signal` keeps ending it after the headers arrived. */
       readonly streaming?: boolean;
     } = {},
   ): Promise<Response> {
@@ -254,16 +254,19 @@ export class ClaudeCloudGateway {
     const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? this.timeoutMs);
     const onAbort = () => controller.abort();
     init.signal?.addEventListener("abort", onAbort, { once: true });
+    let bodyOpen = false;
     try {
-      return await this.fetchImpl(this.buildUrl(path, init.query), {
+      const response = await this.fetchImpl(this.buildUrl(path, init.query), {
         method: init.method ?? "GET",
         headers,
         ...(body === undefined ? {} : { body }),
         signal: controller.signal,
       });
+      bodyOpen = init.streaming === true && response.ok;
+      return response;
     } finally {
       clearTimeout(timeout);
-      if (init.streaming !== true) init.signal?.removeEventListener("abort", onAbort);
+      if (!bodyOpen) init.signal?.removeEventListener("abort", onAbort);
     }
   }
 

@@ -94,9 +94,8 @@ minimal marker transcript per linked native session in `<home>/cloud/claude-conf
 and `ClaudeCloudDriver` points the adapter's `CLAUDE_CONFIG_DIR` there, so turns resume the linked
 cloud session in place.
 
-Remaining limitations filed during verification: `kiteport pair --json` is documented but
-unrecognized (#26). Settings → Providers renders an unconfigured Codex card from the client's static
-provider catalog; that is an accepted limit of the upstream client.
+Settings → Providers renders an unconfigured Codex card from the client's static provider catalog; that
+is an accepted limit of the upstream client.
 
 ## Protocol-level E2E without the app
 

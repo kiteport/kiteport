@@ -54,3 +54,39 @@ jobs:
           KITEPORT_CLAUDE_ACCESS_TOKEN: ${{ secrets.KITEPORT_CLAUDE_ACCESS_TOKEN }}
           KITEPORT_CLAUDE_ORG_UUID: ${{ secrets.KITEPORT_CLAUDE_ORG_UUID }}
         run: node scripts/kiteport/e2e.ts
+
+  # Same toolchain and commands as the "bundle" job in kiteport-release.yml, so a change that
+  # would break the release bundle fails here first.
+  web-build:
+    name: Web client & server bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Vite+ and Node.js
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install dependencies
+        shell: bash
+        run: vp install
+
+      - name: Build web client and server bundle
+        shell: bash
+        run: |
+          vp run --filter @t3tools/web build
+          node apps/server/scripts/cli.ts build
+
+      # The server build only warns when the web build left nothing to bundle.
+      - name: Check that the bundle contains the web client
+        shell: bash
+        working-directory: apps/server/dist/client
+        run: |
+          test -s index.html
+          test -s .vite/manifest.json
+          test -s third-party-licenses.json
