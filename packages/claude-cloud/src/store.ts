@@ -35,6 +35,12 @@ export interface IngestResult {
   readonly highestSeq: number;
 }
 
+export interface StoredEvent {
+  readonly sessionId: string;
+  readonly receivedAt: number;
+  readonly event: CloudEventEnvelope;
+}
+
 export interface CloudStoreOptions {
   readonly path: string;
   readonly now?: () => number;
@@ -73,6 +79,7 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (session_id, sequence_num)
 );
 CREATE INDEX IF NOT EXISTS events_session_seq ON events(session_id, sequence_num);
+CREATE INDEX IF NOT EXISTS events_type_seq ON events(event_type, sequence_num);
 CREATE TABLE IF NOT EXISTS archive_requests (
   session_id TEXT PRIMARY KEY,
   action TEXT NOT NULL
@@ -418,6 +425,18 @@ export class CloudStore {
       )
       .all(eventType, limit) as Array<Record<string, unknown>>;
     return rows.map((row) => this.rowToEvent(row));
+  }
+
+  /** Every stored event of one type, each session's in sequence order. */
+  listEventsByType(eventType: string): ReadonlyArray<StoredEvent> {
+    const rows = this.requireOpen()
+      .prepare("SELECT * FROM events WHERE event_type = ? ORDER BY sequence_num ASC")
+      .all(eventType) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      sessionId: String(row.session_id),
+      receivedAt: Number(row.received_at),
+      event: this.rowToEvent(row),
+    }));
   }
 
   eventCount(sessionId: string): number {

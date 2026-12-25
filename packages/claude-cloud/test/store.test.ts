@@ -48,6 +48,25 @@ describe("CloudStore", () => {
     store.close();
   });
 
+  it("lists one event type across sessions in sequence order", () => {
+    const store = new CloudStore({ path: ":memory:", now: () => 123 });
+    store.ingestEvents("cse_a", [event(3, { type: "result" }), event(1), event(2)]);
+    store.ingestEvents("cse_b", [event(1, { type: "result" })]);
+    expect(
+      store
+        .listEventsByType("result")
+        .map(({ sessionId, receivedAt, event: { sequenceNum } }) => [
+          sessionId,
+          sequenceNum,
+          receivedAt,
+        ]),
+    ).toEqual([
+      ["cse_b", "1", 123],
+      ["cse_a", "3", 123],
+    ]);
+    store.close();
+  });
+
   it("stores session links and metadata", () => {
     const store = new CloudStore({ path: ":memory:" });
     store.linkSession("native-1", "cse_abc", "thread-1");
