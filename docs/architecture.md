@@ -48,6 +48,9 @@ scripts.
 - **`ClientConnectionCoordinator.ts`**: counts connected T3 WebSocket clients from `ws.ts` and
   pauses/resumes the gateway at zero clients (logged transitions; no secrets); CLI runtimes stay
   unpaused.
+- **`OwnedSessionFollow.ts`** and **`ThreadRefreshSignals.ts`**: the `KITEPORT_SESSION_SCOPE=owned`
+  policy. The first tells `CloudQueryRunner` when an open session has nothing running and needs no
+  requests; the second carries thread-open and window-focus signals from `ws.ts` that refresh it.
 - **`CloudQueryRunner.ts`**: implements the `ClaudeAgentSdkQueryRunner` interface of upstream's
   `ClaudeAdapter` with a cloud session instead of a local `claude` child process. On `open` it
   resolves/creates the cloud session (persisted link), pushes the thread's GitHub branch when

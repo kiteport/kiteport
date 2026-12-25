@@ -81,13 +81,19 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |
 | `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                    | `auto`, `ios`, `android`, `web`, `cli-oauth`              |
 | `KITEPORT_POLL_PROFILE`        | `polite`                                  | `polite`, `balanced`, `fast`                              |
-| `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `shared` (only mode in v1); `owned` reserved              |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `owned`: no requests for idle threads (see below)         |
 | `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                           | Playwright channel for the login profile                  |
 | `KITEPORT_CHROMIUM_PATH`       | —                                         | Explicit Chromium executable for the login profile        |
 | `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases                           | Override release download base                            |
 | `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                                         | CI/probe override for the Claude bearer (never logged)    |
 | `KITEPORT_CLAUDE_ORG_UUID`     | —                                         | Org UUID paired with the token override                   |
 | `KITEPORT_LOG_LEVEL`           | `info`                                    | Server log level                                          |
+
+Set `KITEPORT_SESSION_SCOPE=owned` in `service.env` when only Kiteport uses the Claude account, then
+restart the service. Idle threads stop following Claude and refresh when you send, open, focus or
+reconnect; active runs are followed to the end. Details are in `docs/api-etiquette.md`.
+`kiteport status` shows the scope and poll profile the service is configured with: `service.env`
+first, then the shell's environment.
 
 Usage analytics are off unless `T3CODE_TELEMETRY_ENABLED=true` (upstream: on). The events go to T3
 Tools at `ingest.t3.codes`, so set it in `service.env` only if you want that; `DO_NOT_TRACK=1` still

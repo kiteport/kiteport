@@ -229,6 +229,8 @@ export class ClaudeCloudGateway {
       readonly accept?: string;
       readonly signal?: AbortSignal;
       readonly timeoutMs?: number;
+      /** The body stays open: `signal` keeps ending it after the headers arrived. */
+      readonly streaming?: boolean;
     } = {},
   ): Promise<Response> {
     const auth = await this.authProvider();
@@ -252,16 +254,19 @@ export class ClaudeCloudGateway {
     const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? this.timeoutMs);
     const onAbort = () => controller.abort();
     init.signal?.addEventListener("abort", onAbort, { once: true });
+    let bodyOpen = false;
     try {
-      return await this.fetchImpl(this.buildUrl(path, init.query), {
+      const response = await this.fetchImpl(this.buildUrl(path, init.query), {
         method: init.method ?? "GET",
         headers,
         ...(body === undefined ? {} : { body }),
         signal: controller.signal,
       });
+      bodyOpen = init.streaming === true && response.ok;
+      return response;
     } finally {
       clearTimeout(timeout);
-      init.signal?.removeEventListener("abort", onAbort);
+      if (!bodyOpen) init.signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -349,6 +354,7 @@ export class ClaudeCloudGateway {
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
         // SSE connections stay open; do not apply the normal request timeout.
         timeoutMs: options.timeoutMs ?? 24 * 60 * 60 * 1000,
+        streaming: true,
       });
       if (!response.ok) {
         const body = await safeJson(response);
