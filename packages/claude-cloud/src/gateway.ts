@@ -82,6 +82,14 @@ export interface RequestStats {
   readonly inFlight: number;
 }
 
+interface RawResponse {
+  readonly response: Response;
+  /** Parsed body. An accepted stream has none: its body is still open on `response`. */
+  readonly body: unknown;
+  /** Why the body could not be read to its end. */
+  readonly bodyError?: unknown;
+}
+
 interface CacheEntry {
   readonly expiresAt: number;
   readonly value: GatewayResponse<unknown>;
@@ -223,7 +231,11 @@ export class ClaudeCloudGateway {
     return url.toString();
   }
 
-  /** Low-level authorized request with no scheduler. Useful for tests and diagnostics. */
+  /**
+   * Low-level authorized request with no scheduler. Useful for tests and diagnostics. It reads the
+   * body itself so that the timeout and `signal` cover it too. The body of an accepted stream stays
+   * open: only `signal` ends it.
+   */
   async rawFetch(
     path: string,
     init: {
@@ -234,13 +246,14 @@ export class ClaudeCloudGateway {
       readonly headers?: Record<string, string>;
       readonly accept?: string;
       readonly signal?: AbortSignal;
-      /** Limits the wait for response headers, not an open body. */
       readonly timeoutMs?: number;
-      /** The body stays open: `signal` keeps ending it after the headers arrived. */
       readonly streaming?: boolean;
     } = {},
-  ): Promise<Response> {
+  ): Promise<RawResponse> {
     const auth = await this.authProvider();
+    if (init.signal?.aborted === true) {
+      throw new ClaudeCloudError("aborted", "Request aborted before it was sent");
+    }
     const headers = buildRequestHeaders({
       profile: this.profile,
       deviceId: this.deviceId,
@@ -261,7 +274,7 @@ export class ClaudeCloudGateway {
     const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? this.timeoutMs);
     const onAbort = () => controller.abort();
     init.signal?.addEventListener("abort", onAbort, { once: true });
-    let bodyOpen = false;
+    let streamOpen = false;
     try {
       const response = await this.fetchImpl(this.buildUrl(path, init.query), {
         method: init.method ?? "GET",
@@ -269,11 +282,11 @@ export class ClaudeCloudGateway {
         ...(body === undefined ? {} : { body }),
         signal: controller.signal,
       });
-      bodyOpen = init.streaming === true && response.ok;
-      return response;
+      streamOpen = init.streaming === true && response.ok;
+      return { response, ...(streamOpen ? { body: undefined } : await readJson(response)) };
     } finally {
       clearTimeout(timeout);
-      if (!bodyOpen) init.signal?.removeEventListener("abort", onAbort);
+      if (!streamOpen) init.signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -337,8 +350,8 @@ export class ClaudeCloudGateway {
   }
 
   /**
-   * Open an SSE response through the pause gate and log it as a long-lived request. Fails after
-   * `STREAM_CONNECT_TIMEOUT_MS` without response headers; an accepted stream has no time limit.
+   * Open an SSE response through the pause gate and log it as a long-lived request. Being accepted
+   * or rejected takes at most `STREAM_CONNECT_TIMEOUT_MS`; an accepted stream has no time limit.
    */
   async openStream(
     path: string,
@@ -354,7 +367,7 @@ export class ClaudeCloudGateway {
     await this.acquireSlot();
     const started = this.now();
     try {
-      const response = await this.rawFetch(path, {
+      const { response, body } = await this.rawFetch(path, {
         method: "GET",
         ...(options.query !== undefined ? { query: options.query } : {}),
         ...(options.beta !== undefined ? { beta: options.beta } : {}),
@@ -385,7 +398,6 @@ export class ClaudeCloudGateway {
         throw error;
       });
       if (!response.ok) {
-        const body = await safeJson(response);
         const error = errorFromResponse({
           status: response.status,
           headers: response.headers,
@@ -451,10 +463,10 @@ export class ClaudeCloudGateway {
       await this.waitForPauseGate(request.signal, request.ignorePause === true);
       await this.acquireSlot();
       const started = this.now();
-      let status = 0;
+      let retry = attempt < maxAttempts;
       try {
         await this.waitForSpacing(request.signal);
-        const response = await this.rawFetch(request.path, {
+        const { response, body, bodyError } = await this.rawFetch(request.path, {
           method: request.method,
           ...(request.query !== undefined ? { query: request.query } : {}),
           ...(request.body !== undefined ? { body: request.body } : {}),
@@ -463,11 +475,15 @@ export class ClaudeCloudGateway {
           ...(request.signal !== undefined ? { signal: request.signal } : {}),
           ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
         });
-        status = response.status;
-        const durationMs = this.now() - started;
         this.totalCount += 1;
+        if (response.ok && bodyError !== undefined) {
+          // Claude accepted the request, so sending anything but a GET again could run it twice.
+          if (request.method !== "GET") retry = false;
+          throw bodyError;
+        }
+        const status = response.status;
+        const durationMs = this.now() - started;
         if (response.ok) {
-          const body = (await safeJson(response)) as T;
           this.record({
             at: this.now(),
             method: request.method,
@@ -478,13 +494,12 @@ export class ClaudeCloudGateway {
             fromCache: false,
             attempt,
           });
-          return { status, headers: response.headers, body, fromCache: false };
+          return { status, headers: response.headers, body: body as T, fromCache: false };
         }
-        const errorBody = await safeJson(response);
         const error = errorFromResponse({
           status,
           headers: response.headers,
-          body: errorBody,
+          body,
           method: request.method,
           path: request.path,
         });
@@ -501,11 +516,11 @@ export class ClaudeCloudGateway {
           error: error.kind,
         });
         lastError = error;
-        if (!error.retryable || attempt === maxAttempts) throw error;
+        if (!error.retryable || !retry) throw error;
         await this.backoff(error, attempt, request.signal);
       } catch (thrown) {
         if (thrown instanceof ClaudeCloudError) {
-          if (!thrown.retryable || attempt === maxAttempts) throw thrown;
+          if (!thrown.retryable || !retry) throw thrown;
           lastError = thrown;
         } else {
           const aborted =
@@ -516,22 +531,20 @@ export class ClaudeCloudGateway {
             `${request.method} ${request.path} failed: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
             { cause: thrown },
           );
-          if (status === 0) {
-            this.errorCount += 1;
-            this.record({
-              at: this.now(),
-              method: request.method,
-              path: request.path,
-              status: 0,
-              durationMs: this.now() - started,
-              label: request.label,
-              fromCache: false,
-              attempt,
-              error: wrapped.kind,
-            });
-          }
+          this.errorCount += 1;
+          this.record({
+            at: this.now(),
+            method: request.method,
+            path: request.path,
+            status: 0,
+            durationMs: this.now() - started,
+            label: request.label,
+            fromCache: false,
+            attempt,
+            error: wrapped.kind,
+          });
           lastError = wrapped;
-          if (aborted || attempt === maxAttempts) throw wrapped;
+          if (aborted || !retry) throw wrapped;
         }
         await this.backoff(
           lastError instanceof ClaudeCloudError ? lastError : undefined,
@@ -606,13 +619,18 @@ export class ClaudeCloudGateway {
   }
 }
 
-async function safeJson(response: Response): Promise<unknown> {
-  const text = await response.text().catch(() => "");
-  if (text.length === 0) return undefined;
+async function readJson(response: Response): Promise<Omit<RawResponse, "response">> {
+  let text: string;
   try {
-    return JSON.parse(text);
+    text = await response.text();
+  } catch (bodyError) {
+    return { body: undefined, bodyError };
+  }
+  if (text.length === 0) return { body: undefined };
+  try {
+    return { body: JSON.parse(text) };
   } catch {
-    return { message: text.slice(0, 500) };
+    return { body: { message: text.slice(0, 500) } };
   }
 }
 
