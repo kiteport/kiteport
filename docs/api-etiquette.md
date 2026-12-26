@@ -143,3 +143,10 @@ the same minus the environment cache hit; a viewed running thread with the strea
 `events.stream` request for the turn instead of the 9 `events.list` polls (asserted in
 `apps/server/src/kiteport/CloudQueryRunner.test.ts`), with polling fallback + retries staying at
 ~34 req/min under the 40 req/min budget.
+
+`owned` scope against live Claude (2026-12-26, one session of about 3 minutes, driven over WS-RPC with
+a client viewing the thread throughout): no request in any of the four idle windows (39 s in total,
+each starting 13 s or more after the last activity). A message sent by a second client while the
+thread was idle was not fetched until the thread was opened again, which cost 1 `events.stream` and
+showed the reply in 0.4 s. Sending a message and regenerating the title from idle each cost 1
+`events.send` + 1 `events.stream`.
