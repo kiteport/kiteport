@@ -55,6 +55,7 @@
     "apps/server/src/mcp/toolkits/project/tools.ts",
     "apps/server/src/orchestration-v2/ThreadImportService.ts",
     "apps/server/src/orchestration-v2/ThreadTitleRegenerationService.ts",
+    "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
     "apps/server/src/orchestration-v2/runtimeLayer.ts",
     "apps/server/src/os-jank.ts",
     "apps/server/src/provider/builtInDrivers.ts",

@@ -84,6 +84,11 @@ CREATE TABLE IF NOT EXISTS archive_requests (
   session_id TEXT PRIMARY KEY,
   action TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shown_prompts (
+  session_id TEXT NOT NULL,
+  uuid TEXT NOT NULL,
+  PRIMARY KEY (session_id, uuid)
+) WITHOUT ROWID;
 `;
 
 /**
@@ -290,6 +295,21 @@ export class CloudStore {
 
   clearArchiveRequest(sessionId: string): void {
     this.requireOpen().prepare("DELETE FROM archive_requests WHERE session_id = ?").run(sessionId);
+  }
+
+  /** Remember a prompt that T3 sent or imported, so its event is not shown as a new message. */
+  markPromptShown(sessionId: string, uuid: string): void {
+    this.requireOpen()
+      .prepare("INSERT OR IGNORE INTO shown_prompts(session_id, uuid) VALUES(?, ?)")
+      .run(sessionId, uuid);
+  }
+
+  isPromptShown(sessionId: string, uuid: string): boolean {
+    return (
+      this.requireOpen()
+        .prepare("SELECT 1 AS ok FROM shown_prompts WHERE session_id = ? AND uuid = ?")
+        .get(sessionId, uuid) !== undefined
+    );
   }
 
   listSessions(): ReadonlyArray<StoredSession> {
