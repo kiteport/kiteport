@@ -133,3 +133,18 @@ disassembly structural match, Android `i53.w`/`f95.t.X`, descriptor/SDK changes,
 dex count changes) and refreshed fixtures/docs were committed. Artifacts and dumps live in
 `ios/1.261223.19/` and `android/1.261223.19/` (local and mirrored to
 `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/`); no binary content is in git.
+
+## Addendum (2026-12-26, Android 1.261224.19 refresh)
+
+Google Play Android updated to `1.261224.19` (versionCode `26122419`; base APK 74,232,066 bytes,
+SHA-256 `0536602532753f74cfbbc7f831edf413d9379bf93ca2749f4462f6bda47a6289`, plus
+`config.arm64_v8a` 10,003,376 bytes SHA-256
+`6e45cd883940b952206392bc66905267273e0fd785751de7729169348adddfbc` and `config.xxhdpi` 57,242
+bytes SHA-256 `e1cd3696972bdc7b6194e830323da71d3788b16bd2accfec189e65ea14af2bef`). The iOS app
+stayed at `1.261223.19`. Downloaded by the sentinel probe with `goopdl` 2.0.5 into
+`~/kiteport/tmp/mobile-apps/`, unpacked and re-analyzed outside git. Derived facts (version/build,
+unchanged identity header names and value derivations, moved builder/UA/timezone helper classes,
+dex/source counts and `librust_services.so` growth) and refreshed fixtures/docs were committed.
+Artifacts and dumps live in `android/1.261224.19/` (local and mirrored to
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261224.19/`); no binary content is
+in git.

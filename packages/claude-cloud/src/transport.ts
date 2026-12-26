@@ -27,9 +27,9 @@ export const IOS_ACCEPT_LANGUAGE = "en-PL, pl-PL;q=0.9";
  */
 export const IOS_CLIENT_CAPABILITIES =
   "artifacts_newest_first_v1,long_server_rows_v1,message_sender_v1,no_record_plans_v1,session_end_code_v1,voice_device_lock_v1";
-/** From the Google Play Claude 1.261223.19 APK (versionName / versionCode). */
-export const ANDROID_CLIENT_VERSION = "1.261223.19";
-export const ANDROID_CLIENT_BUILD = "26122319";
+/** From the Google Play Claude 1.261224.19 APK (versionName / versionCode). */
+export const ANDROID_CLIENT_VERSION = "1.261224.19";
+export const ANDROID_CLIENT_BUILD = "26122419";
 /** Emulated Android API level reported in Anthropic-Client-OS-Version and the User-Agent. */
 export const ANDROID_EMULATED_OS_VERSION = "36";
 export const CLAUDE_MOBILE_APP_ID = "com.anthropic.claude";
@@ -123,7 +123,7 @@ const androidProfile: TransportProfile = {
   headers: ({ deviceId, clientVersion, clientBuild, osVersion, formFactor, timeZone }) => {
     const version = clientVersion ?? ANDROID_CLIENT_VERSION;
     const os = osVersion ?? ANDROID_EMULATED_OS_VERSION;
-    // Derived from the Claude 1.261223.19 Android APK (docs/mobile-transport.md): OS-Version is the
+    // Derived from the Claude 1.261224.19 Android APK (docs/mobile-transport.md): OS-Version is the
     // API level, Build is the versionCode, and only PC/ARC adds `large-device`; dynamic headers are
     // documented but omitted.
     const largeDevice = formFactor === "computer" ? "large-device " : "";
