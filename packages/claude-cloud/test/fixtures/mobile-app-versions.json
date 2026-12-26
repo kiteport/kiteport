@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-12-25",
+  "checkedAt": "2026-12-26",
   "ios": {
     "appStoreId": "6473753684",
     "bundleId": "com.anthropic.claude",
@@ -132,35 +132,35 @@
   },
   "android": {
     "packageId": "com.anthropic.claude",
-    "version": "1.261223.19",
-    "build": "26122319",
+    "version": "1.261224.19",
+    "build": "26122419",
     "minimumSdk": 32,
     "targetSdk": 37,
     "compileSdk": 37,
-    "emulatedClientVersion": "1.261223.19",
-    "emulatedClientBuild": "26122319",
+    "emulatedClientVersion": "1.261224.19",
+    "emulatedClientBuild": "26122419",
     "emulatedOsVersion": "36",
     "verifiedLive": true,
-    "binaryAnalyzedAt": "2026-12-25",
-    "binaryAnalyzedVersion": "1.261223.19",
+    "binaryAnalyzedAt": "2026-12-26",
+    "binaryAnalyzedVersion": "1.261224.19",
     "apk": {
       "base": {
-        "file": "Claude-1.261223.19-base.apk",
-        "bytes": 73531650,
-        "sha256": "d96552577517c9bd3ca6ac9447f4fdc150349444e6322f060a00e4b1f6a2b0e1"
+        "file": "Claude-1.261224.19-base.apk",
+        "bytes": 74232066,
+        "sha256": "0536602532753f74cfbbc7f831edf413d9379bf93ca2749f4462f6bda47a6289"
       },
       "splits": [
         {
           "name": "config.arm64_v8a",
-          "file": "Claude-1.261223.19-config.arm64_v8a.apk",
-          "bytes": 7414704,
-          "sha256": "797acb5ef2f43f1646fb8770b6da57bbf81aa046ad0d9c7b054c9c476b5afa6e"
+          "file": "Claude-1.261224.19-config.arm64_v8a.apk",
+          "bytes": 10003376,
+          "sha256": "6e45cd883940b952206392bc66905267273e0fd785751de7729169348adddfbc"
         },
         {
           "name": "config.xxhdpi",
-          "file": "Claude-1.261223.19-config.xxhdpi.apk",
+          "file": "Claude-1.261224.19-config.xxhdpi.apk",
           "bytes": 57242,
-          "sha256": "bcbd72b0d0cb3b46a753e3d8368a8d016915d733d58b89025ba637c32a156a18"
+          "sha256": "e1cd3696972bdc7b6194e830323da71d3788b16bd2accfec189e65ea14af2bef"
         }
       ],
       "source": "Google Play latest via goopdl (anonymous Aurora dispenser)",
@@ -182,6 +182,6 @@
       "anthropic-client-request-reason",
       "Anthropic-Mcp-Client-Roster"
     ],
-    "note": "Latest Google Play APK (1.261223.19, versionCode 26122319: base + config.arm64_v8a + config.xxhdpi splits) was downloaded with goopdl 2.0.5 and statically analyzed (jadx + strings). Compared with 1.261222.19 the identity header builder moved to i53.w but keeps the same LinkedHashMap structure and headers with version 1.261223.19 and build String.valueOf(versionCode)=26122319; the User-Agent helper is f95.t.X with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) are unchanged and Anthropic-Client-Form-Factor remains absent. The 143 v1 endpoint paths and auth/trusted-device marker set are unchanged; no cloud-session protocol changes found. The base APK now has 7 dex files (69,647,192 bytes; 68,663 jadx sources) instead of 8; the arm64 split still has 10 native libs, with librust_services.so at 3,072,944 bytes (+2,016), libsentry.so at 887,712 (+34,128) and libsentry-android.so at 19,928 (-96). Artifacts stay outside git: tmp/mobile-apps/android/1.261223.19/ and NAS data/kiteport/mobile-apps/android/1.261223.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
+    "note": "Latest Google Play APK (1.261224.19, versionCode 26122419: base + config.arm64_v8a + config.xxhdpi splits) was downloaded with goopdl 2.0.5 and statically analyzed (jadx + strings). Compared with 1.261223.19 the identity header builder moved to i54.t (constructor call in i54.br) but keeps the same LinkedHashMap structure and headers with version 1.261224.19 and build String.valueOf(versionCode)=26122419; the User-Agent helper is f95.v.Z with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i09.bz/i1.c0 with the same logic, and Anthropic-Client-Form-Factor remains absent. The v1 endpoint-path set and auth/trusted-device marker set are unchanged from 1.261223.19; no cloud-session protocol changes found. The base APK grew to 74,232,066 bytes and has 7 dex files (70,342,868 bytes; 69,831 jadx sources); the arm64 split grew to 10,003,376 bytes and still has 10 native libs, with librust_services.so at 5,666,072 bytes (+2,593,128) and the other nine libraries unchanged in size. Artifacts stay outside git: tmp/mobile-apps/android/1.261224.19/ and NAS data/kiteport/mobile-apps/android/1.261224.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
   }
 }
