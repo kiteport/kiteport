@@ -473,7 +473,7 @@ describe("CloudQueryRunner", () => {
             driver: ProviderDriverKind.make("claudeAgent"),
             buffered: messages,
           }),
-        ).toMatchObject({ detail: "text of outside", sentByUser: true });
+        ).toEqual({ messageId: expect.any(String), detail: "text of outside" });
       }).pipe(
         Effect.ensuring(Effect.suspend(() => session.close).pipe(Effect.ignore)),
         Effect.ensuring(Effect.sync(() => store.close())),

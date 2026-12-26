@@ -194,7 +194,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { outsideWakeRequest, showOutsidePrompt } from "../../kiteport/OutsideMessages.ts";
+import {
+  opensWithOutsidePrompt,
+  outsideWakeRequest,
+  showOutsidePrompt,
+} from "../../kiteport/OutsideMessages.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   claudeProgramReader,
@@ -5389,8 +5393,7 @@ function isClaudeActiveSteeringAbortResult(message: SDKResultMessage): boolean {
 function isClaudeProviderContinuationTurn(
   input: ProviderAdapter.ProviderAdapterTurnInput,
 ): boolean {
-  // Kiteport: the user's own message opens the wake that answers it (see OutsideMessages.ts).
-  return input.message.creationSource === "provider";
+  return input.message.createdBy === "agent" && input.message.creationSource === "provider";
 }
 
 function isClaudePromptEchoGatedFrame(message: SDKMessage): boolean {
@@ -16260,7 +16263,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const ownEndIndex =
                   latch?.monitorEvent === true && latch.end !== undefined
                     ? buffered.indexOf(latch.end)
-                    : -1;
+                    : // Kiteport: a prompt sent outside T3 gets a run of its own behind another wake.
+                      buffered.findIndex(
+                        (entry, index) =>
+                          entry.type === "result" &&
+                          !isClaudeEmptyTaskNotificationSuccess(entry) &&
+                          opensWithOutsidePrompt(buffered.slice(index + 1)),
+                      );
                 const leavesLaterWake =
                   ownEndIndex !== -1 &&
                   (yield* holdsBufferedWake(nativeThreadId, buffered.slice(ownEndIndex + 1)));

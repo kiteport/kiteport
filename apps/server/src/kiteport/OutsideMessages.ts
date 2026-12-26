@@ -72,23 +72,34 @@ function opensWake(message: SDKMessage): boolean {
   }
 }
 
-/** How to open the run of a wake that answers an outside prompt; undefined for any other wake. */
+/** The outside prompt these buffered frames answer; undefined when something else woke Claude. */
+function openingPrompt(buffered: ReadonlyArray<SDKMessage>): CloudPrompt | undefined {
+  const first = buffered.find(opensWake);
+  return first === undefined ? undefined : outsidePrompts.get(first);
+}
+
+export const opensWithOutsidePrompt = (buffered: ReadonlyArray<SDKMessage>): boolean =>
+  openingPrompt(buffered) !== undefined;
+
+/**
+ * How to open the run of a wake that answers an outside prompt; undefined for any other wake. T3
+ * queues it as the wake it is, so Stop and a restart treat it like one. `showOutsidePrompt` turns
+ * its opening message into the user's when the run starts.
+ */
 export function outsideWakeRequest(input: {
   readonly derive: IdAllocatorV2Derive;
   readonly driver: ProviderDriverKind;
   readonly buffered: ReadonlyArray<SDKMessage>;
-}): Pick<ProviderContinuationRequest, "messageId" | "detail" | "sentByUser"> | undefined {
-  const first = input.buffered.find(opensWake);
-  const prompt = first === undefined ? undefined : outsidePrompts.get(first);
+}): Pick<ProviderContinuationRequest, "messageId" | "detail"> | undefined {
+  const prompt = openingPrompt(input.buffered);
   if (prompt === undefined) return undefined;
-  return {
-    messageId: messageIdOf(input.derive, input.driver, prompt),
-    detail: prompt.text,
-    sentByUser: true,
-  };
+  return { messageId: messageIdOf(input.derive, input.driver, prompt), detail: prompt.text };
 }
 
-/** Show an outside prompt inside the running turn, unless it is the message that opened the run. */
+/**
+ * Show an outside prompt in the turn that answers it, as the user's message. The one that opened
+ * the run replaces its notification, which shares its ids and keeps its place at the top.
+ */
 export const showOutsidePrompt = Effect.fnUntraced(function* (input: {
   readonly derive: IdAllocatorV2Derive;
   readonly driver: ProviderDriverKind;
@@ -102,7 +113,6 @@ export const showOutsidePrompt = Effect.fnUntraced(function* (input: {
   const prompt = outsidePrompts.get(input.message);
   if (prompt === undefined) return;
   const messageId = messageIdOf(derive, driver, prompt);
-  if (turn.message.messageId === messageId) return;
   const now = yield* DateTime.now;
   const shared = {
     createdBy: "user",
@@ -127,7 +137,7 @@ export const showOutsidePrompt = Effect.fnUntraced(function* (input: {
       id: derive.userTurnItem({ messageId }),
       type: "user_message",
       messageId,
-      inputIntent: "steer",
+      inputIntent: turn.message.messageId === messageId ? "turn_start" : "steer",
       providerThreadId: turn.providerThread.id,
       providerTurnId: input.providerTurnId,
       nativeItemRef: { driver, nativeId: prompt.uuid, strength: "strong" },

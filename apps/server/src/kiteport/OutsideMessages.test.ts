@@ -265,6 +265,35 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
     ),
   );
 
+  it.effect("shows with its reply when a T3 message is sent at the same time", () =>
+    withThread(
+      (cloud, prompt) => {
+        if (prompt.text === "ping") {
+          answer(cloud, sendFromOutside(cloud, "say alpha"), "alpha");
+          answer(cloud, prompt, "pong");
+        } else {
+          const outside = sendFromOutside(cloud, "say beta");
+          cloud.push("worker", naming(ClaudeSdkFrames.init(), outside, prompt));
+          cloud.push("worker", naming(ClaudeSdkFrames.assistantText("beta pong"), outside, prompt));
+          cloud.push(
+            "worker",
+            naming(ClaudeSdkFrames.result({ result: "beta pong" }), outside, prompt),
+          );
+        }
+      },
+      Effect.fnUntraced(function* ({ send, finishedRuns }) {
+        yield* send("ping");
+        yield* finishedRuns(1);
+        yield* send("ping again");
+
+        expect(shownRuns(yield* finishedRuns(2))).toEqual([
+          ["user: ping", "user: say alpha", "claude: alpha", "claude: pong"],
+          ["user: ping again", "user: say beta", "claude: beta pong"],
+        ]);
+      }),
+    ),
+  );
+
   it.effect("keeps its text next to a background wake", () =>
     withThread(
       (cloud, prompt) => answer(cloud, prompt, "pong"),
@@ -280,16 +309,50 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
         wake("the build is done");
         answer(cloud, sendFromOutside(cloud, "say beta"), "beta");
 
-        expect(shownRuns(yield* finishedRuns(3))).toEqual([
+        expect(shownRuns(yield* finishedRuns(4))).toEqual([
           ["user: ping", "claude: pong"],
           ["user: say alpha", "claude: alpha"],
-          [
-            "notice: Background activity updated",
-            "claude: the build is done",
-            "user: say beta",
-            "claude: beta",
-          ],
+          ["notice: Background activity updated", "claude: the build is done"],
+          ["user: say beta", "claude: beta"],
         ]);
+      }),
+    ),
+  );
+
+  it.effect("leaves the report of a finished background task", () =>
+    withThread(
+      (cloud, prompt) => {
+        const task = { task_id: "bash_1", task_type: "local_bash", description: "build" };
+        cloud.push("worker", naming(ClaudeSdkFrames.init(), prompt));
+        cloud.push("worker", {
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [task],
+        });
+        cloud.push("worker", naming(ClaudeSdkFrames.assistantText("started"), prompt));
+        cloud.push("worker", naming(ClaudeSdkFrames.result({ result: "started" }), prompt));
+      },
+      Effect.fnUntraced(function* ({ cloud, send, finishedRuns }) {
+        yield* send("build in the background");
+        yield* finishedRuns(1);
+        cloud.push(
+          "worker",
+          ClaudeSdkFrames.taskNotification({ taskId: "bash_1", summary: "The build finished" }),
+        );
+        const outside = sendFromOutside(cloud, "how is it going?");
+        cloud.push("worker", ClaudeSdkFrames.init());
+        cloud.push("worker", ClaudeSdkFrames.assistantText("the build is done"));
+        cloud.push("worker", ClaudeSdkFrames.result({ result: "the build is done" }));
+        answer(cloud, outside, "all done");
+
+        const projection = yield* finishedRuns(3);
+
+        expect(shownRuns(projection)).toEqual([
+          ["user: build in the background", "claude: started"],
+          ['notice: Command "build" finished', "claude: the build is done"],
+          ["user: how is it going?", "claude: all done"],
+        ]);
+        expect(projection.messages.map((message) => message.text)).toContain("The build finished");
       }),
     ),
   );
