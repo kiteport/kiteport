@@ -194,6 +194,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import {
+  opensWithOutsidePrompt,
+  outsideWakeRequest,
+  showOutsidePrompt,
+} from "../../kiteport/OutsideMessages.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   claudeProgramReader,
@@ -12004,10 +12009,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId);
           const token = Symbol(nativeThreadId);
+          // Kiteport: a wake that answers a prompt sent outside T3 opens its run with that prompt.
+          const outsideWake = outsideWakeRequest({
+            derive: idAllocator.derive,
+            driver: CLAUDE_PROVIDER,
+            buffered: buffered?.messages ?? [],
+          });
           // A recorded report names finished work, which outranks Monitor progress.
           const monitorEvent =
+            outsideWake === undefined &&
             ((yield* Ref.get(wakeReportsByNativeThread)).reports.get(nativeThreadId)?.size ?? 0) ===
-              0 && isClaudeMonitorEventWake(buffered?.messages ?? []);
+              0 &&
+            isClaudeMonitorEventWake(buffered?.messages ?? []);
           const shouldOffer = yield* Ref.modify(requestedContinuations, (current) => {
             if (current.has(nativeThreadId)) {
               return [false, current] as const;
@@ -12019,14 +12032,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 (entry) => entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
               ),
               retired: null,
-              monitorEvent,
+              // Kiteport: like a Monitor event, it leaves a later wake for a run of its own.
+              monitorEvent: monitorEvent || outsideWake !== undefined,
             });
             return [true, updated] as const;
           });
           if (!shouldOffer) {
             return;
           }
-          const reports = yield* takeWakeReports(nativeThreadId);
+          const reports =
+            outsideWake === undefined ? yield* takeWakeReports(nativeThreadId) : undefined;
           const notification = backgroundWorkNotification(
             monitorEvent
               ? [{ kind: "monitor", outcome: "updated" }]
@@ -12046,6 +12061,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             driver: CLAUDE_PROVIDER,
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
+            ...outsideWake,
             clearIfCurrent: retire,
             onRunEndedWithoutStarting: retire,
           });
@@ -12798,6 +12814,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
           }
           yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
+          // Kiteport: a prompt sent outside T3 that Claude read during this turn.
+          yield* showOutsidePrompt({
+            derive: idAllocator.derive,
+            driver: CLAUDE_PROVIDER,
+            message,
+            turn: context.input,
+            providerTurnId: context.providerTurnId,
+            ordinal: (nativeItemId) => resolveItemOrdinal(context, nativeItemId),
+            emit: emitProviderEvent,
+          });
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
@@ -16237,7 +16263,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const ownEndIndex =
                   latch?.monitorEvent === true && latch.end !== undefined
                     ? buffered.indexOf(latch.end)
-                    : -1;
+                    : // Kiteport: a prompt sent outside T3 gets a run of its own behind another wake.
+                      buffered.findIndex(
+                        (entry, index) =>
+                          entry.type === "result" &&
+                          !isClaudeEmptyTaskNotificationSuccess(entry) &&
+                          opensWithOutsidePrompt(buffered.slice(index + 1)),
+                      );
                 const leavesLaterWake =
                   ownEndIndex !== -1 &&
                   (yield* holdsBufferedWake(nativeThreadId, buffered.slice(ownEndIndex + 1)));

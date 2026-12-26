@@ -216,6 +216,36 @@ function toolResultText(content: unknown): string {
 const isSubagentPayload = (payload: Record<string, unknown>): boolean =>
   typeof payload.parent_tool_use_id === "string" && payload.parent_tool_use_id.length > 0;
 
+/** A prompt someone sent to a cloud session, as its event log stores it. */
+export interface CloudPrompt {
+  readonly uuid: string;
+  readonly text: string;
+}
+
+/** The prompt a `source: "client"` user event carries; undefined for every other event. */
+export function promptFromEvent(event: CloudEventEnvelope): CloudPrompt | undefined {
+  const { payload } = event;
+  if (event.source !== "client" || payload.type !== "user" || typeof payload.uuid !== "string") {
+    return undefined;
+  }
+  if (isSubagentPayload(payload) || payload.isReplay === true) return undefined;
+  const message = payload.message as Record<string, unknown> | null | undefined;
+  const blocks = contentBlocks(message?.content);
+  if (blocks.length === 0 || blocks.some((block) => block.type === "tool_result")) return undefined;
+  const text = joinTextBlocks(blocks);
+  return {
+    uuid: payload.uuid,
+    text: text.length > 0 ? text : blocks.map((block) => `[${String(block.type)}]`).join(" "),
+  };
+}
+
+/** Uuids of the prompts a worker event answers. A turn's first event names every prompt it read. */
+export function answeredPromptUuids(event: CloudEventEnvelope): ReadonlyArray<string> {
+  const { user_message_uuids: uuids, user_message_uuid: uuid } = event.payload;
+  const named = Array.isArray(uuids) ? uuids : [uuid];
+  return named.filter((value): value is string => typeof value === "string");
+}
+
 /**
  * Map a Claude Code cloud event log to the conversation shown in an imported T3 thread:
  * user/assistant text, thinking, and tool calls paired with their results. Tool-result user

@@ -252,6 +252,19 @@ the same family the upstream T3 `ClaudeAdapter` maps:
 
 Real examples are in `packages/claude-cloud/test/fixtures/session-events-sample.json`.
 
+### Which prompt a turn answers (`user_message_uuids`, verified 2026-12-26)
+
+Recorded with worker 2.1.354. Every prompt is stored as a `source: "client"` `user` event with its
+`uuid`, whoever sent it, and the order of these events does not say when Claude read them. Worker
+events name the prompts they answer in `user_message_uuids`:
+
+- `system`/`init` names the prompt a turn starts with. A prompt sent while Claude writes text waits
+  for the turn's `result` and gets its own `init`.
+- A prompt sent while a tool runs joins the running turn: the next `system`/`status`
+  (`status: "requesting"`) names both prompts, and no other `init` follows.
+- `result` names the prompts again. `assistant` events name them only before the first tool result.
+- Turns Claude starts by itself are expected to carry no uuids; that was not recorded.
+
 ### Session titles (`generate_session_title`, verified 2026-12-25)
 
 Checked with the `cli-oauth` profile and `claude-sonnet-5-5`:
