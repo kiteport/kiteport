@@ -67,6 +67,13 @@ scripts.
   `CloudAttachments.ts` maps T3 attachments into cloud content blocks (base64 images, inlined text
   files with truncation notes, PDF/binary degradation) because the cloud VM cannot read the host's
   attachment paths.
+- **`OutsideMessages.ts`**: a prompt sent to the cloud session by claude.ai, a Claude app or another
+  Kiteport shows its own text in the thread. T3 did not start that turn, so `ClaudeAdapter` treats it
+  as a wake, like a finished background task. `CloudQueryRunner` stores the uuid of every message it
+  sends (`sent_messages`), holds any other prompt until the worker names it in `user_message_uuids`,
+  and hands it over right before that frame. Named by `init`, it opens a run of its own; named by a
+  later `status`, Claude read it during the running turn and it shows there. A prompt Claude has not
+  read yet does not show, and only its text does, not its attachments.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the Claude model catalog, an honest message
   when not logged in, and cached Claude plan usage windows when observed.

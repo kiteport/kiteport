@@ -271,14 +271,19 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             messageId,
             text: request.detail ?? CONTINUATION_MESSAGE_TEXT,
-            notification: request.notification ?? {
-              source: { kind: "background_task" },
-              outcome: "updated",
-              summary: "Background activity updated",
-            },
+            // Kiteport: the user's own message is no notification.
+            ...(request.sentByUser === true
+              ? {}
+              : {
+                  notification: request.notification ?? {
+                    source: { kind: "background_task" },
+                    outcome: "updated",
+                    summary: "Background activity updated",
+                  },
+                }),
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
-            createdBy: "agent",
+            createdBy: request.sentByUser === true ? "user" : "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })

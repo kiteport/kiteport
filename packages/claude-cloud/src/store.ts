@@ -84,6 +84,11 @@ CREATE TABLE IF NOT EXISTS archive_requests (
   session_id TEXT PRIMARY KEY,
   action TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sent_messages (
+  session_id TEXT NOT NULL,
+  uuid TEXT NOT NULL,
+  PRIMARY KEY (session_id, uuid)
+) WITHOUT ROWID;
 `;
 
 /**
@@ -290,6 +295,21 @@ export class CloudStore {
 
   clearArchiveRequest(sessionId: string): void {
     this.requireOpen().prepare("DELETE FROM archive_requests WHERE session_id = ?").run(sessionId);
+  }
+
+  /** Remember a user message this Kiteport sends, so its echo in the event log is not a new one. */
+  recordSentMessage(sessionId: string, uuid: string): void {
+    this.requireOpen()
+      .prepare("INSERT OR IGNORE INTO sent_messages(session_id, uuid) VALUES(?, ?)")
+      .run(sessionId, uuid);
+  }
+
+  isSentMessage(sessionId: string, uuid: string): boolean {
+    return (
+      this.requireOpen()
+        .prepare("SELECT 1 AS ok FROM sent_messages WHERE session_id = ? AND uuid = ?")
+        .get(sessionId, uuid) !== undefined
+    );
   }
 
   listSessions(): ReadonlyArray<StoredSession> {

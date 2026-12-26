@@ -32,6 +32,7 @@ import {
 import { prepareCloudSdkUserMessage } from "./CloudAttachments.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import type { AskCloudSession } from "./CloudSessionTitles.ts";
+import { HeldOutsidePrompts, markOutsidePrompt } from "./OutsideMessages.ts";
 import { OwnedSessionFollow } from "./OwnedSessionFollow.ts";
 import { getThreadRefreshSignals } from "./ThreadRefreshSignals.ts";
 
@@ -538,6 +539,14 @@ export function makeCloudQueryRunner(
         abortControllers: new Map(),
         pendingControlRequests: new Map(),
       };
+      const outsidePrompts = new HeldOutsidePrompts((uuid) =>
+        store.isSentMessage(state.cloudSessionId, uuid),
+      );
+      // Pick up prompts that were still unanswered when the session was last closed.
+      for (const event of existingEvents) {
+        outsidePrompts.release(event);
+        outsidePrompts.hold(event);
+      }
       if (config.sessionScope === "owned") {
         const owned = new OwnedSessionFollow({
           run: state,
@@ -640,6 +649,14 @@ export function makeCloudQueryRunner(
         }).pipe(Effect.ignore);
       }
 
+      // Claude Code in the VM has its own session id, and `/clear` changes it. ClaudeAdapter moves
+      // the thread to any new id it sees, but the turn, its resume marker and the session link keep
+      // the id T3 opened, so after a restart T3 would hand off the context instead of resuming.
+      const toSdkMessage = (payload: CloudEventEnvelope["payload"]): SDKMessage =>
+        (typeof payload.session_id === "string"
+          ? { ...payload, session_id: resolved.nativeSessionId }
+          : payload) as unknown as SDKMessage;
+
       const handleEvent = async (event: CloudEventEnvelope): Promise<void> => {
         const payload = event.payload;
         const type = typeof payload.type === "string" ? payload.type : "";
@@ -702,14 +719,13 @@ export function makeCloudQueryRunner(
           state.workerStatus = "idle";
           state.settled = true;
         }
-        // Claude Code in the VM has its own session id, and `/clear` changes it. ClaudeAdapter moves
-        // the thread to any new id it sees, but the turn, its resume marker and the session link keep
-        // the id T3 opened, so after a restart T3 would hand off the context instead of resuming.
-        const message =
-          typeof payload.session_id === "string"
-            ? { ...payload, session_id: resolved.nativeSessionId }
-            : payload;
-        Queue.offerUnsafe(queue, { _tag: "message", message: message as unknown as SDKMessage });
+        for (const [held, prompt] of outsidePrompts.release(event)) {
+          const message = toSdkMessage(held.payload);
+          markOutsidePrompt(message, prompt);
+          Queue.offerUnsafe(queue, { _tag: "message", message });
+        }
+        if (outsidePrompts.hold(event)) return;
+        Queue.offerUnsafe(queue, { _tag: "message", message: toSdkMessage(payload) });
       };
 
       /** Deliver the gap-free stored prefix after `apiCursor` in sequence order. */
@@ -897,7 +913,11 @@ export function makeCloudQueryRunner(
                 message as unknown as Record<string, unknown>,
                 { attachmentsDir },
               );
-              await client.sendSdkUserMessage(state.cloudSessionId, sdkMessage);
+              // Recorded first: the event stream can echo the message before the request returns.
+              const uuid =
+                typeof sdkMessage.uuid === "string" ? sdkMessage.uuid : NodeCrypto.randomUUID();
+              store.recordSentMessage(state.cloudSessionId, uuid);
+              await client.sendSdkUserMessage(state.cloudSessionId, { ...sdkMessage, uuid });
               onQueued?.();
               state.workerStatus = "running";
               state.settled = false;

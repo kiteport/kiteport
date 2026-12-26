@@ -3,14 +3,17 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
 
 import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
@@ -25,6 +28,7 @@ import {
   type CloudQueryRunnerOptions,
 } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import { outsideWakeRequest } from "./OutsideMessages.ts";
 import { CloudSessionTitles } from "./CloudSessionTitles.ts";
 import { makeClientFocusReporter, trackThreadView } from "./ThreadRefreshSignals.ts";
 import {
@@ -437,6 +441,44 @@ describe("CloudQueryRunner", () => {
         Effect.ensuring(Effect.sync(() => store.close())),
       );
     }),
+  );
+
+  it.effect("tells prompts sent outside T3 from its own after the session was closed", () =>
+    Effect.gen(function* () {
+      const { runner, client, store } = makeRunner();
+      const prompt = (sequence: number, uuid: string) =>
+        event(sequence, "client", {
+          type: "user",
+          uuid,
+          message: { role: "user", content: [{ type: "text", text: `text of ${uuid}` }] },
+        });
+      store.linkSession("native-1", "session_test", "thread-1");
+      store.recordSentMessage("session_test", "from-t3");
+      store.ingestEvents("session_test", [prompt(1, "from-t3"), prompt(2, "outside")]);
+      client.events.push(
+        event(3, "worker", {
+          type: "system",
+          subtype: "init",
+          user_message_uuids: ["from-t3", "outside"],
+        }),
+      );
+      const session = yield* runner.open(openInput());
+      yield* Effect.gen(function* () {
+        const messages = yield* session.messages.pipe(Stream.take(2), Stream.runCollect);
+        const { derive } = yield* IdAllocator.IdAllocatorV2;
+        expect(messages.map((message) => message.type)).toEqual(["user", "system"]);
+        expect(
+          outsideWakeRequest({
+            derive,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            buffered: messages,
+          }),
+        ).toMatchObject({ detail: "text of outside", sentByUser: true });
+      }).pipe(
+        Effect.ensuring(Effect.suspend(() => session.close).pipe(Effect.ignore)),
+        Effect.ensuring(Effect.sync(() => store.close())),
+      );
+    }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
   );
 
   it.effect("surfaces cloud direct-execution rejection from callMcpTool", () =>

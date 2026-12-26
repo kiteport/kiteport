@@ -28,6 +28,8 @@ export interface ProviderContinuationRequest {
   readonly delayMs?: number;
   /** adapter_buffered (default) ingests existing CLI output; message_text delivers app-owned wake text. */
   readonly delivery?: "adapter_buffered" | "message_text";
+  /** Kiteport: the buffered output answers `detail`, a message the user sent outside T3. */
+  readonly sentByUser?: true;
   readonly messageId?: MessageId;
   readonly dispatchIfCurrent?: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
