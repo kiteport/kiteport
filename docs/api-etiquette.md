@@ -11,10 +11,10 @@ goes through one `ClaudeCloudGateway` (`packages/claude-cloud/src/gateway.ts`).
 | Minimum spacing between request starts (120 ms)                | serialized spacing chain                                                   | code + budget tests below                                                                          |
 | Identical GETs coalesce                                        | single-flight map                                                          | "single-flights identical GETs"                                                                    |
 | GET caches with TTLs                                           | 10 min environments, 15 s session list, 3 s session detail                 | "serves GETs from TTL cache and refetches after expiry"                                            |
-| `429`/`5xx` honour `Retry-After`, exponential backoff + jitter | `backoff()` (capped 60 s), retries GETs only (POSTs opt-in)                | "honours Retry-After on 429 and retries", "gives up after the retry budget"                        |
+| `429`/`5xx` honour `Retry-After`, exponential backoff + jitter | `backoff()` (capped 60 s), GETs only (POSTs opt-in, never after a `2xx`)   | "honours Retry-After on 429 and retries", "gives up after the retry budget"                        |
 | Pause gate when no T3 clients are connected                    | `pause()`/`resume()`; requests wait; `ignorePause` for CLI diagnostics     | "pauses all requests until resumed", stream/retry pause tests                                      |
 | Pause coordinator: zero T3 WebSocket clients pauses traffic    | `ClientConnectionCoordinator` wired to `ws.ts`; logs transitions           | `ClientConnectionCoordinator.test.ts`, `ApiBudget.test.ts`                                         |
-| A request that is not fully answered fails after 30 s          | `timeoutMs` runs until the whole body is read; a timeout is not retried    | "fails a request whose body stalls within the timeout and frees its slot"                          |
+| A request attempt that is not fully answered ends after 30 s   | `timeoutMs` runs until the whole body is read; a timeout is not retried    | "fails a request whose body stalls within the timeout and frees its slot"                          |
 | A stream request that is not accepted fails after 10 s         | `STREAM_CONNECT_TIMEOUT_MS` in `openStream()`; an open stream has no limit | "fails and logs a stream request that gets no response headers", "never cuts a stream that opened" |
 | A request aborted before it starts is not sent or logged       | `rawFetch()` checks the signal once it has the login token                 | "a request aborted before it is sent"                                                              |
 | Every request logged                                           | ring buffer (500) + bounded JSONL at `<home>/cloud/requests.log`           | `kiteport status --api-stats`                                                                      |
@@ -42,7 +42,8 @@ backoff (1 s base, capped 30 s in the client). If the stream is rejected, is not
 10 s, or ends, the runner polls once immediately, follows the adaptive poll table above, and retries
 the stream with a 5 s base backoff doubling to 60 s. The runner does not poll while a stream request
 connects, so a stream that keeps hanging delays new messages by up to 10 s per retry. An error
-response whose body stalls keeps its status and `Retry-After` when the timeout ends the read. The
+response whose body stalls keeps its status and `Retry-After` when the timeout ends the read, so a
+GET that got a `429` or `5xx` is still retried, each attempt with its own timeout. The
 list-fallback, presence-heartbeat and watch rows are client capabilities; the server currently runs
 only the per-open-thread stream/poller (no account list/watch polls yet), and the pause coordinator
 holds every request at the gateway while zero clients are connected.

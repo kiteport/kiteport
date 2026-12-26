@@ -86,6 +86,8 @@ interface RawResponse {
   readonly response: Response;
   /** Parsed body. An accepted stream has none: its body is still open on `response`. */
   readonly body: unknown;
+  /** Why the body could not be read to its end. */
+  readonly bodyError?: unknown;
 }
 
 interface CacheEntry {
@@ -281,7 +283,7 @@ export class ClaudeCloudGateway {
         signal: controller.signal,
       });
       streamOpen = init.streaming === true && response.ok;
-      return { response, body: streamOpen ? undefined : await readJson(response) };
+      return { response, ...(streamOpen ? { body: undefined } : await readJson(response)) };
     } finally {
       clearTimeout(timeout);
       if (!streamOpen) init.signal?.removeEventListener("abort", onAbort);
@@ -461,9 +463,10 @@ export class ClaudeCloudGateway {
       await this.waitForPauseGate(request.signal, request.ignorePause === true);
       await this.acquireSlot();
       const started = this.now();
+      let retry = attempt < maxAttempts;
       try {
         await this.waitForSpacing(request.signal);
-        const { response, body } = await this.rawFetch(request.path, {
+        const { response, body, bodyError } = await this.rawFetch(request.path, {
           method: request.method,
           ...(request.query !== undefined ? { query: request.query } : {}),
           ...(request.body !== undefined ? { body: request.body } : {}),
@@ -472,6 +475,11 @@ export class ClaudeCloudGateway {
           ...(request.signal !== undefined ? { signal: request.signal } : {}),
           ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
         });
+        if (response.ok && bodyError !== undefined) {
+          // Claude accepted the request, so sending anything but a GET again could run it twice.
+          if (request.method !== "GET") retry = false;
+          throw bodyError;
+        }
         const status = response.status;
         const durationMs = this.now() - started;
         this.totalCount += 1;
@@ -508,11 +516,11 @@ export class ClaudeCloudGateway {
           error: error.kind,
         });
         lastError = error;
-        if (!error.retryable || attempt === maxAttempts) throw error;
+        if (!error.retryable || !retry) throw error;
         await this.backoff(error, attempt, request.signal);
       } catch (thrown) {
         if (thrown instanceof ClaudeCloudError) {
-          if (!thrown.retryable || attempt === maxAttempts) throw thrown;
+          if (!thrown.retryable || !retry) throw thrown;
           lastError = thrown;
         } else {
           const aborted =
@@ -536,7 +544,7 @@ export class ClaudeCloudGateway {
             error: wrapped.kind,
           });
           lastError = wrapped;
-          if (aborted || attempt === maxAttempts) throw wrapped;
+          if (aborted || !retry) throw wrapped;
         }
         await this.backoff(
           lastError instanceof ClaudeCloudError ? lastError : undefined,
@@ -611,17 +619,18 @@ export class ClaudeCloudGateway {
   }
 }
 
-/** An error response whose body cannot be read still counts by its status and `Retry-After`. */
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text().catch((cause: unknown) => {
-    if (response.ok) throw cause;
-    return "";
-  });
-  if (text.length === 0) return undefined;
+async function readJson(response: Response): Promise<Omit<RawResponse, "response">> {
+  let text: string;
   try {
-    return JSON.parse(text);
+    text = await response.text();
+  } catch (bodyError) {
+    return { body: undefined, bodyError };
+  }
+  if (text.length === 0) return { body: undefined };
+  try {
+    return { body: JSON.parse(text) };
   } catch {
-    return { message: text.slice(0, 500) };
+    return { body: { message: text.slice(0, 500) } };
   }
 }
 

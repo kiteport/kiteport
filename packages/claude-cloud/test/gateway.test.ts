@@ -395,6 +395,20 @@ describe("ClaudeCloudGateway", () => {
     expect(calls).toBe(2);
   });
 
+  it("never sends a POST again once Claude accepted it", async () => {
+    let calls = 0;
+    const { gateway } = makeGateway({
+      fetch: (async () => {
+        calls += 1;
+        return stalledResponse(AbortSignal.timeout(1));
+      }) as typeof fetch,
+    });
+    await expect(
+      gateway.request({ method: "POST", path: "/v1/x", label: "test", body: {}, retryPost: true }),
+    ).rejects.toMatchObject({ kind: "network" });
+    expect(calls).toBe(1);
+  });
+
   it("ends a body read as soon as the caller aborts", async () => {
     const abort = new AbortController();
     const { gateway } = makeGateway({
