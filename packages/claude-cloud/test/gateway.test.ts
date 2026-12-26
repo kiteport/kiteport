@@ -347,6 +347,7 @@ describe("ClaudeCloudGateway", () => {
       ]);
       expect((await next).body).toEqual({ ok: true });
       expect(paths).toEqual(["/v1/stalled", "/v1/next"]);
+      expect(gateway.stats()).toMatchObject({ total: 2, errors: 1 });
     } finally {
       vi.useRealTimers();
     }

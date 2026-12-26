@@ -475,6 +475,7 @@ export class ClaudeCloudGateway {
           ...(request.signal !== undefined ? { signal: request.signal } : {}),
           ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
         });
+        this.totalCount += 1;
         if (response.ok && bodyError !== undefined) {
           // Claude accepted the request, so sending anything but a GET again could run it twice.
           if (request.method !== "GET") retry = false;
@@ -482,7 +483,6 @@ export class ClaudeCloudGateway {
         }
         const status = response.status;
         const durationMs = this.now() - started;
-        this.totalCount += 1;
         if (response.ok) {
           this.record({
             at: this.now(),
