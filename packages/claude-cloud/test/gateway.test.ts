@@ -15,6 +15,19 @@ function jsonResponse(
   });
 }
 
+/** Headers and half a JSON body, then nothing until the request is aborted, like real `fetch`. */
+function stalledResponse(signal: AbortSignal | null | undefined, init: ResponseInit = {}) {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode('{"data": ['));
+        signal?.addEventListener("abort", () => controller.error(signal.reason));
+      },
+    }),
+    init,
+  );
+}
+
 function makeGateway(overrides: Partial<ConstructorParameters<typeof ClaudeCloudGateway>[0]> = {}) {
   const sleeps: number[] = [];
   const gateway = new ClaudeCloudGateway({
@@ -299,6 +312,168 @@ describe("ClaudeCloudGateway", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("fails a request whose body stalls within the timeout and frees its slot", async () => {
+    vi.useFakeTimers();
+    try {
+      const paths: string[] = [];
+      const { gateway } = makeGateway({
+        maxConcurrent: 1,
+        timeoutMs: 30_000,
+        fetch: (async (input, init) => {
+          const path = new URL(String(input)).pathname;
+          paths.push(path);
+          return path === "/v1/stalled"
+            ? stalledResponse(init?.signal)
+            : jsonResponse({ ok: true });
+        }) as typeof fetch,
+      });
+      let failure: unknown;
+      gateway
+        .request({ method: "GET", path: "/v1/stalled", label: "events.list" })
+        .catch((error: unknown) => {
+          failure = error;
+        });
+      const next = gateway.request({ method: "GET", path: "/v1/next", label: "test" });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(failure).toBeUndefined();
+      expect(paths).toEqual(["/v1/stalled"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failure).toBeInstanceOf(ClaudeCloudError);
+      expect(gateway.recentRequests()).toMatchObject([
+        { path: "/v1/stalled", status: 0, durationMs: 30_000 },
+        { path: "/v1/next", status: 200 },
+      ]);
+      expect((await next).body).toEqual({ ok: true });
+      expect(paths).toEqual(["/v1/stalled", "/v1/next"]);
+      expect(gateway.stats()).toMatchObject({ total: 2, errors: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails a rejected stream whose error body stalls, keeping its status and Retry-After", async () => {
+    vi.useFakeTimers();
+    try {
+      const { gateway } = makeGateway({
+        fetch: (async (_input, init) =>
+          stalledResponse(init?.signal, {
+            status: 429,
+            headers: { "retry-after": "7" },
+          })) as typeof fetch,
+      });
+      let failure: unknown;
+      gateway
+        .openStream("/v1/code/sessions/cse_1/events/stream", { label: "events.stream" })
+        .catch((error: unknown) => {
+          failure = error;
+        });
+      await vi.advanceTimersByTimeAsync(STREAM_CONNECT_TIMEOUT_MS - 1);
+      expect(failure).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failure).toMatchObject({ kind: "rate_limit", status: 429, retryAfterMs: 7_000 });
+      expect(gateway.recentRequests()).toMatchObject([
+        { label: "events.stream", status: 429, error: "rate_limit" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a GET whose body breaks off instead of returning an empty one", async () => {
+    let calls = 0;
+    const { gateway } = makeGateway({
+      fetch: (async () => {
+        calls += 1;
+        return calls === 1
+          ? stalledResponse(AbortSignal.timeout(1))
+          : jsonResponse({ data: ["event"] });
+      }) as typeof fetch,
+    });
+    const response = await gateway.request({ method: "GET", path: "/v1/x", label: "test" });
+    expect(response.body).toEqual({ data: ["event"] });
+    expect(calls).toBe(2);
+  });
+
+  it("never sends a POST again once Claude accepted it", async () => {
+    let calls = 0;
+    const { gateway } = makeGateway({
+      fetch: (async () => {
+        calls += 1;
+        return stalledResponse(AbortSignal.timeout(1));
+      }) as typeof fetch,
+    });
+    await expect(
+      gateway.request({ method: "POST", path: "/v1/x", label: "test", body: {}, retryPost: true }),
+    ).rejects.toMatchObject({ kind: "network" });
+    expect(calls).toBe(1);
+  });
+
+  it("ends a body read as soon as the caller aborts", async () => {
+    const abort = new AbortController();
+    const { gateway } = makeGateway({
+      fetch: (async (_input, init) => {
+        setTimeout(() => abort.abort(), 1);
+        return stalledResponse(init?.signal);
+      }) as typeof fetch,
+    });
+    await expect(
+      gateway.request({ method: "GET", path: "/v1/x", label: "test", signal: abort.signal }),
+    ).rejects.toMatchObject({ kind: "aborted" });
+  });
+
+  describe.each(["request", "stream"] as const)("a %s aborted before it is sent", (kind) => {
+    const send = (gateway: ClaudeCloudGateway, signal: AbortSignal) =>
+      kind === "request"
+        ? gateway.request({ method: "GET", path: "/v1/aborted", label: "test", signal })
+        : gateway.openStream("/v1/aborted", { label: "test", signal });
+
+    it("is not sent when it was waiting for a slot", async () => {
+      const paths: string[] = [];
+      let release: (() => void) | undefined;
+      const { gateway } = makeGateway({
+        maxConcurrent: 1,
+        fetch: (async (input) => {
+          const path = new URL(String(input)).pathname;
+          paths.push(path);
+          if (path === "/v1/first") {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          }
+          return jsonResponse({ ok: true });
+        }) as typeof fetch,
+      });
+      const first = gateway.request({ method: "GET", path: "/v1/first", label: "test" });
+      const abort = new AbortController();
+      const aborted = send(gateway, abort.signal);
+      await vi.waitFor(() => expect(paths).toEqual(["/v1/first"]));
+      abort.abort();
+      release?.();
+      await expect(aborted).rejects.toMatchObject({ kind: "aborted" });
+      await first;
+      expect(paths).toEqual(["/v1/first"]);
+      expect(gateway.recentRequests()).toMatchObject([{ path: "/v1/first" }]);
+    });
+
+    it("is not sent when it was waiting for the login token", async () => {
+      let calls = 0;
+      const abort = new AbortController();
+      const { gateway } = makeGateway({
+        auth: async () => {
+          abort.abort();
+          return { token: "test-token" };
+        },
+        fetch: (async () => {
+          calls += 1;
+          return jsonResponse({ ok: true });
+        }) as typeof fetch,
+      });
+      await expect(send(gateway, abort.signal)).rejects.toMatchObject({ kind: "aborted" });
+      expect(calls).toBe(0);
+      expect(gateway.recentRequests()).toEqual([]);
+    });
   });
 
   it("pauses retries at the pause gate too", async () => {
