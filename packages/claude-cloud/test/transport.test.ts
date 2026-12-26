@@ -49,18 +49,18 @@ describe("transport profiles", () => {
     });
     expect(androidHeaders["anthropic-client-platform"]).toBe("android");
     expect(androidHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(androidHeaders["anthropic-client-version"]).toBe("1.261223.19");
-    expect(androidHeaders["anthropic-client-build"]).toBe("26122319");
+    expect(androidHeaders["anthropic-client-version"]).toBe("1.261224.19");
+    expect(androidHeaders["anthropic-client-build"]).toBe("26122419");
     expect(androidHeaders["anthropic-client-os-version"]).toBe("36");
     expect(androidHeaders["anthropic-client-timezone"]).toBe("Europe/Warsaw");
     expect(androidHeaders["anthropic-device-id"]).toBe("11111111-2222-3333-4444-555555555555");
     expect(androidHeaders["anthropic-client-form-factor"]).toBeUndefined();
     expect(androidHeaders["user-agent"]).toBe(
-      "Claude com.anthropic.claude/1.261223.19 (Android 36) Claude/1.261223.19",
+      "Claude com.anthropic.claude/1.261224.19 (Android 36) Claude/1.261224.19",
     );
     expect(androidHeaders["accept-language"]).toBe("en-US");
     expect(android.headers({ deviceId: "d", formFactor: "computer" })["user-agent"]).toContain(
-      "(Android 36) large-device Claude/1.261223.19",
+      "(Android 36) large-device Claude/1.261224.19",
     );
     expect(
       android.headers({ deviceId: "d", osVersion: "37", clientBuild: "123" })[
@@ -137,13 +137,13 @@ describe("transport profiles", () => {
     expect(androidHeaders["anthropic-beta"]).toBe("ccr-byoc-2025-07-29");
     expect(androidHeaders["anthropic-client-platform"]).toBe("android");
     expect(androidHeaders["anthropic-client-app"]).toBe("com.anthropic.claude");
-    expect(androidHeaders["anthropic-client-version"]).toBe("1.261223.19");
-    expect(androidHeaders["anthropic-client-build"]).toBe("26122319");
+    expect(androidHeaders["anthropic-client-version"]).toBe("1.261224.19");
+    expect(androidHeaders["anthropic-client-build"]).toBe("26122419");
     expect(androidHeaders["anthropic-client-os-version"]).toBe("36");
     expect(androidHeaders["anthropic-device-id"]).toBe("dev");
     expect(androidHeaders["anthropic-client-timezone"]).toBeTruthy();
     expect(androidHeaders["user-agent"]).toBe(
-      "Claude com.anthropic.claude/1.261223.19 (Android 36) Claude/1.261223.19",
+      "Claude com.anthropic.claude/1.261224.19 (Android 36) Claude/1.261224.19",
     );
   });
 });
