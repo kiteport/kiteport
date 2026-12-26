@@ -22,16 +22,16 @@ import * as Effect from "effect/Effect";
  */
 export class HeldOutsidePrompts {
   private readonly held = new Map<string, readonly [CloudEventEnvelope, CloudPrompt]>();
-  private readonly isSentFromT3: (uuid: string) => boolean;
+  private readonly isShown: (uuid: string) => boolean;
 
-  constructor(isSentFromT3: (uuid: string) => boolean) {
-    this.isSentFromT3 = isSentFromT3;
+  constructor(isShown: (uuid: string) => boolean) {
+    this.isShown = isShown;
   }
 
   /** Keep the event back if it is an outside prompt. */
   hold(event: CloudEventEnvelope): boolean {
     const prompt = promptFromEvent(event);
-    if (prompt === undefined || this.isSentFromT3(prompt.uuid)) return false;
+    if (prompt === undefined || this.isShown(prompt.uuid)) return false;
     this.held.set(prompt.uuid, [event, prompt]);
     return true;
   }
@@ -59,7 +59,10 @@ const messageIdOf = (
   prompt: CloudPrompt,
 ): MessageId => derive.messageFromProviderItem({ driver, nativeItemId: prompt.uuid });
 
-/** Whether a buffered frame says what woke Claude: a subagent's own frames and task starts do not. */
+/**
+ * Whether a buffered frame says what woke Claude. A subagent's own frames and task starts do not, nor
+ * does the empty result of a finished task, which ends no turn.
+ */
 function opensWake(message: SDKMessage): boolean {
   switch (message.type) {
     case "system":
@@ -68,7 +71,7 @@ function opensWake(message: SDKMessage): boolean {
     case "assistant":
       return message.parent_tool_use_id == null;
     default:
-      return message.type === "result";
+      return message.type === "result" && message.num_turns !== 0;
   }
 }
 

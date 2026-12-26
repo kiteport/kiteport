@@ -540,7 +540,7 @@ export function makeCloudQueryRunner(
         pendingControlRequests: new Map(),
       };
       const outsidePrompts = new HeldOutsidePrompts((uuid) =>
-        store.isSentMessage(state.cloudSessionId, uuid),
+        store.isPromptShown(state.cloudSessionId, uuid),
       );
       // Pick up prompts that were still unanswered when the session was last closed.
       for (const event of existingEvents) {
@@ -916,7 +916,7 @@ export function makeCloudQueryRunner(
               // Recorded first: the event stream can echo the message before the request returns.
               const uuid =
                 typeof sdkMessage.uuid === "string" ? sdkMessage.uuid : NodeCrypto.randomUUID();
-              store.recordSentMessage(state.cloudSessionId, uuid);
+              store.markPromptShown(state.cloudSessionId, uuid);
               await client.sendSdkUserMessage(state.cloudSessionId, { ...sdkMessage, uuid });
               onQueued?.();
               state.workerStatus = "running";

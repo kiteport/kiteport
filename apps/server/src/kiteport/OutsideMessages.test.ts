@@ -307,6 +307,14 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
         yield* finishedRuns(1);
         answer(cloud, sendFromOutside(cloud, "say alpha"), "alpha");
         wake("the build is done");
+        cloud.push(
+          "worker",
+          ClaudeSdkFrames.result({
+            result: "",
+            numTurns: 0,
+            origin: { kind: "task-notification" },
+          }),
+        );
         answer(cloud, sendFromOutside(cloud, "say beta"), "beta");
 
         expect(shownRuns(yield* finishedRuns(4))).toEqual([
@@ -394,7 +402,7 @@ describe("HeldOutsidePrompts", () => {
   const prompt = (uuid: string, content: unknown) =>
     event("client", { type: "user", uuid, message: { role: "user", content } });
 
-  it("holds only prompts T3 did not send", () => {
+  it("holds only prompts the thread does not show yet", () => {
     const held = new HeldOutsidePrompts((uuid) => uuid === "from-t3");
     expect(held.hold(prompt("from-t3", "hi"))).toBe(false);
     expect(held.hold(event("worker", prompt("worker", "hi").payload))).toBe(false);

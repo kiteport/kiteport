@@ -126,6 +126,7 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
           created_at: "2026-12-22T00:00:01.000Z",
           payload: {
             type: "user",
+            uuid: "imported-prompt",
             message: { role: "user", content: [{ type: "text", text: "Run echo hello" }] },
           },
         },
@@ -287,6 +288,8 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
       expect(store.getSessionByNativeId("11111111-1111-4111-8111-111111111111")?.threadId).toBe(
         first.threadId,
       );
+      // If Claude answers the prompt only after the import, the thread shows it already.
+      expect(store.isPromptShown("session_abc", "imported-prompt")).toBe(true);
       expect(requests.filter((request) => request.includes("/events")).length).toBe(1);
       expect(requests.every((request) => !request.startsWith("POST "))).toBe(true);
 

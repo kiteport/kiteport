@@ -453,7 +453,7 @@ describe("CloudQueryRunner", () => {
           message: { role: "user", content: [{ type: "text", text: `text of ${uuid}` }] },
         });
       store.linkSession("native-1", "session_test", "thread-1");
-      store.recordSentMessage("session_test", "from-t3");
+      store.markPromptShown("session_test", "from-t3");
       store.ingestEvents("session_test", [prompt(1, "from-t3"), prompt(2, "outside")]);
       client.events.push(
         event(3, "worker", {

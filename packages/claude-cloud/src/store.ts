@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS archive_requests (
   session_id TEXT PRIMARY KEY,
   action TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS sent_messages (
+CREATE TABLE IF NOT EXISTS shown_prompts (
   session_id TEXT NOT NULL,
   uuid TEXT NOT NULL,
   PRIMARY KEY (session_id, uuid)
@@ -297,17 +297,17 @@ export class CloudStore {
     this.requireOpen().prepare("DELETE FROM archive_requests WHERE session_id = ?").run(sessionId);
   }
 
-  /** Remember a user message this Kiteport sends, so its echo in the event log is not a new one. */
-  recordSentMessage(sessionId: string, uuid: string): void {
+  /** Remember a prompt that T3 sent or imported, so its event is not shown as a new message. */
+  markPromptShown(sessionId: string, uuid: string): void {
     this.requireOpen()
-      .prepare("INSERT OR IGNORE INTO sent_messages(session_id, uuid) VALUES(?, ?)")
+      .prepare("INSERT OR IGNORE INTO shown_prompts(session_id, uuid) VALUES(?, ?)")
       .run(sessionId, uuid);
   }
 
-  isSentMessage(sessionId: string, uuid: string): boolean {
+  isPromptShown(sessionId: string, uuid: string): boolean {
     return (
       this.requireOpen()
-        .prepare("SELECT 1 AS ok FROM sent_messages WHERE session_id = ? AND uuid = ?")
+        .prepare("SELECT 1 AS ok FROM shown_prompts WHERE session_id = ? AND uuid = ?")
         .get(sessionId, uuid) !== undefined
     );
   }

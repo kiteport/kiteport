@@ -17,7 +17,12 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { CloudSessionImportError, type CloudTranscriptEntry } from "@kiteport/claude-cloud";
+import {
+  CloudSessionImportError,
+  promptFromEvent,
+  type CloudEventEnvelope,
+  type CloudTranscriptEntry,
+} from "@kiteport/claude-cloud";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -164,6 +169,11 @@ export function buildImportedCloudTranscriptEvents(input: {
   return events;
 }
 
+interface SessionHistory {
+  readonly events: ReadonlyArray<CloudEventEnvelope>;
+  readonly transcript: ReadonlyArray<CloudTranscriptEntry>;
+}
+
 interface LoadedThreadRecords {
   readonly thread: OrchestrationV2AppThread;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -268,7 +278,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
 
     const writeHistory = Effect.fn("kiteport.CloudSessionImport.writeHistory")(function* (
       threadId: ThreadId,
-      transcript: ReadonlyArray<CloudTranscriptEntry>,
+      { events, transcript }: SessionHistory,
       nativeSessionId: string,
     ) {
       const historyEvents = buildImportedCloudTranscriptEvents({
@@ -279,6 +289,11 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       const written = yield* imports
         .writeImportedHistory({ threadId, events: historyEvents })
         .pipe(Effect.mapError((cause) => failure("orchestration_error", messageFor(cause))));
+      // A prompt Claude has not answered yet is in the history already.
+      for (const event of events) {
+        const prompt = promptFromEvent(event);
+        if (prompt !== undefined) runtime.store.markPromptShown(cloudSessionId, prompt.uuid);
+      }
       linkSession(threadId, nativeSessionId);
       return written ? transcript.length : 0;
     });
@@ -312,7 +327,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
         stored?.nativeSessionId ??
         history.nativeSessionId ??
         (yield* random.uuidV4());
-      const entries = yield* writeHistory(existingThreadId, history.transcript, nativeSessionId);
+      const entries = yield* writeHistory(existingThreadId, history, nativeSessionId);
       return {
         threadId: existingThreadId,
         projectId: input.projectId,
@@ -347,7 +362,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
         creationSource: "web",
       })
       .pipe(Effect.mapError((cause) => failure("orchestration_error", messageFor(cause))));
-    const entries = yield* writeHistory(launched.threadId, history.transcript, nativeSessionId);
+    const entries = yield* writeHistory(launched.threadId, history, nativeSessionId);
     return {
       threadId: launched.threadId,
       projectId: input.projectId,
