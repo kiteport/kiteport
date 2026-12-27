@@ -236,14 +236,28 @@ describe("syncLocalMirror", () => {
     expect(repositories.read("cloud.txt")).toBeUndefined();
   });
 
-  it("finishes the running checkout but starts no other step once it is stopped", async () => {
+  it("does not move another branch that tracks the session's branch", async () => {
     const repositories = makeRepositories();
     const { worktree } = repositories;
-    const marker = NodePath.join(worktree, "..", "checkout-started");
-    git(worktree, "config", "filter.slow.smudge", `touch '${marker}'; sleep 0.3; cat`);
-    repositories.cloudCommit(".gitattributes", "*.slow filter=slow\n");
-    const first = repositories.cloudCommit("one.slow", "one\n");
-    repositories.cloudCommit("two.slow", "two\n");
+    const before = repositories.head();
+    git(worktree, "switch", "-q", "-c", "other", "--track", `origin/${BRANCH}`);
+    repositories.cloudCommit("cloud.txt", "from the VM\n");
+
+    expect(await repositories.sync()).toMatchObject({ status: "unavailable" });
+    expect(git(worktree, "rev-parse", "other", BRANCH)).toBe(`${before}\n${before}`);
+  });
+
+  it("starts no step when it is stopped while it reads the worktree", async () => {
+    const repositories = makeRepositories();
+    const { worktree } = repositories;
+    const before = repositories.head();
+    const marker = NodePath.join(worktree, "..", "status-started");
+    const monitor = NodePath.join(worktree, "..", "fsmonitor");
+    NodeFS.writeFileSync(monitor, `#!/bin/sh\ntouch '${marker}'\nsleep 0.3\nexit 1\n`, {
+      mode: 0o755,
+    });
+    repositories.cloudCommit("cloud.txt", "from the VM\n");
+    git(worktree, "config", "core.fsmonitor", monitor);
     const stop = new AbortController();
 
     const syncing = repositories.sync(stop.signal);
@@ -254,9 +268,50 @@ describe("syncLocalMirror", () => {
       status: "skipped",
       reason: "the sync was stopped before it finished",
     });
-    expect(repositories.head()).toBe(first);
-    expect(git(worktree, "status", "--porcelain")).toBe("");
-    expect(await repositories.sync()).toMatchObject({ status: "updated", from: first });
+    expect(repositories.head()).toBe(before);
+  });
+
+  describe("during a slow checkout of the first of two commits", () => {
+    /** Runs `meanwhile` while Git writes the first commit's file. */
+    const syncSlowly = async (meanwhile: () => void, signal?: AbortSignal) => {
+      const repositories = makeRepositories();
+      const { worktree } = repositories;
+      const marker = NodePath.join(worktree, "..", "checkout-started");
+      git(worktree, "config", "filter.slow.smudge", `touch '${marker}'; sleep 0.3; cat`);
+      repositories.cloudCommit(".gitattributes", "*.slow filter=slow\n");
+      const first = repositories.cloudCommit("one.slow", "one\n");
+      repositories.cloudCommit("two.slow", "two\n");
+      const syncing = repositories.sync(signal);
+      await vi.waitFor(() => expect(NodeFS.existsSync(marker)).toBe(true), { timeout: 10_000 });
+      meanwhile();
+      return { repositories, first, result: await syncing };
+    };
+
+    it("finishes it but starts no other step once it is stopped", async () => {
+      const stop = new AbortController();
+      const { repositories, first, result } = await syncSlowly(() => stop.abort(), stop.signal);
+
+      expect(result).toMatchObject({
+        status: "skipped",
+        reason: "the sync was stopped before it finished",
+      });
+      expect(repositories.head()).toBe(first);
+      expect(git(repositories.worktree, "status", "--porcelain")).toBe("");
+      expect(await repositories.sync()).toMatchObject({ status: "updated", from: first });
+    });
+
+    it("stops after it when the user adds a file", async () => {
+      const { repositories, first, result } = await syncSlowly(() => {
+        NodeFS.writeFileSync(NodePath.join(roots.at(-1)!, "worktree", "notes.txt"), "mine\n");
+      });
+
+      expect(result).toMatchObject({
+        status: "skipped",
+        reason: "the worktree has uncommitted changes",
+      });
+      expect(repositories.head()).toBe(first);
+      expect(repositories.read("notes.txt")).toBe("mine\n");
+    });
   });
 
   it("fast-forwards whatever merge options the user set for the branch", async () => {

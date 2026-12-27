@@ -17,10 +17,11 @@
   and after 45 s the turn ends without it; only a checkout that is already running still finishes.
 - **Local work always wins.** Only a clean worktree (no edits, no untracked files) on the session's
   branch that can fast-forward is updated. Anything else is left as it is and logged, and the next
-  turn tries again: dirty, diverged, detached, another branch, no GitHub remote, failed fetch. The
-  branch and commit are read again before every step, because the user can switch branches during the
-  fetch and a merge moves whatever is checked out. An
+  turn tries again: dirty, diverged, detached, another branch, no GitHub remote, failed fetch. An
   ignored file that a cloud commit now tracks stops it before that commit (`--no-overwrite-ignore`).
+- The branch, commit and status are read again before every step: the user can edit or switch
+  branches at any time, and a merge moves whatever is checked out. A renamed thread branch still
+  counts as the session's, but only while no local branch has the old name.
 - Git hooks are off during the sync. With a versioned hooks folder (`.husky`), a cloud commit could
   otherwise run its code on this machine.
 - The session is created with `outcomes: []`. With an outcome branch, Claude works on a renamed copy

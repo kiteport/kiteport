@@ -110,6 +110,8 @@ function runGit(
           GIT_TERMINAL_PROMPT: "0",
           GCM_INTERACTIVE: "never",
           GIT_REFLOG_ACTION: CLOUD_REFLOG_ACTION,
+          // A status must not take the index lock that a command of the user needs.
+          GIT_OPTIONAL_LOCKS: "0",
           LC_ALL: "C",
         },
       },
@@ -156,6 +158,24 @@ async function fetchBranch(
   return fetch();
 }
 
+/** What is checked out and whether it has changes, from one command so that they belong together. */
+async function readWorktree(cwd: string, signal: AbortSignal | undefined) {
+  const result = await runGit(
+    cwd,
+    ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+    { signal },
+  );
+  const lines = result.stdout.split("\n");
+  const header = (name: string) =>
+    lines.find((line) => line.startsWith(`# branch.${name} `))?.slice(`# branch.${name} `.length);
+  return {
+    result,
+    branch: header("head"),
+    commit: header("oid"),
+    clean: lines.every((line) => line.startsWith("# ")),
+  };
+}
+
 /**
  * Bring the commits a cloud session pushed into the thread's local worktree, which is what T3 reads
  * for diffs, checkpoints and PRs. It only fast-forwards a clean worktree that is on the session's
@@ -180,10 +200,16 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
   const head = await runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (!head.ok) return unavailable("the worktree has a detached HEAD");
   if (head.stdout !== branch) {
-    // T3 or the user can rename the branch after its first push; Git keeps the upstream then.
+    // T3 or the user can rename the branch after its first push; Git keeps the upstream then. While
+    // the session's branch still exists, this one is only another branch with the same upstream.
+    const original = await runGit(cwd, ["show-ref", "--verify", `refs/heads/${branch}`]);
     const upstream = await runGit(cwd, ["config", "--get", `branch.${head.stdout}.merge`]);
     const upstreamRemote = await runGit(cwd, ["config", "--get", `branch.${head.stdout}.remote`]);
-    if (upstreamRemote.stdout !== "origin" || upstream.stdout !== `refs/heads/${branch}`) {
+    if (
+      original.ok ||
+      upstreamRemote.stdout !== "origin" ||
+      upstream.stdout !== `refs/heads/${branch}`
+    ) {
       return unavailable(`the worktree is on ${head.stdout}, not on the cloud branch ${branch}`);
     }
   }
@@ -210,9 +236,6 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
   if (!(await isAncestor(from, to))) {
     return skipped("the local and cloud branches have diverged");
   }
-  const changes = await runGit(cwd, ["status", "--porcelain", "--untracked-files=normal"]);
-  if (!changes.ok) return skipped("the worktree status could not be read", changes);
-  if (changes.stdout.length > 0) return skipped("the worktree has uncommitted changes");
 
   // One step per commit gives each its own reflog entry. Only the branch's own line is walked, so
   // T3 still leaves out the files of a main branch that Claude merged in.
@@ -224,17 +247,22 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
     `${from}..${to}`,
   ]);
   if (!steps.ok) return skipped("the cloud commits could not be listed", steps);
-  /** The user can switch branches or commit at any time, and a merge moves whatever is checked out. */
-  const isAt = async (commit: string) =>
-    (await runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout === head.stdout &&
-    (await runGit(cwd, ["rev-parse", "HEAD"])).stdout === commit;
   let at = from;
   for (const commit of steps.stdout.split("\n").toReversed()) {
+    // The user can edit, commit or switch branches at any time, and a merge moves whatever is
+    // checked out.
+    const worktree = await readWorktree(cwd, signal);
     if (aborted()) return stopped();
-    if (!(await isAt(at))) return skipped("the worktree's branch changed during the sync");
-    // Git checks the worktree again, so an edit made since the status still stops the merge. The
-    // flags override the user's merge settings; without the first one it would replace an ignored
-    // file. No timeout: a killed checkout leaves half the files.
+    if (!worktree.result.ok) {
+      return skipped("the worktree status could not be read", worktree.result);
+    }
+    if (worktree.branch !== head.stdout || worktree.commit !== at) {
+      return skipped("the worktree's branch changed during the sync");
+    }
+    if (!worktree.clean) return skipped("the worktree has uncommitted changes");
+    // Git itself refuses to replace a file edited since then. The flags override the user's merge
+    // settings; without the first one it would replace an ignored file. No timeout: a killed
+    // checkout leaves half the files.
     const merged = await runGit(
       cwd,
       [
@@ -252,7 +280,8 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
     if (!merged.ok) return skipped("git refused the fast-forward", merged);
     at = commit;
   }
-  return (await isAt(to))
+  const after = await readWorktree(cwd, undefined);
+  return after.branch === head.stdout && after.commit === to
     ? { status: "updated", branch, from, to }
     : skipped("the worktree's branch changed during the sync");
 }
