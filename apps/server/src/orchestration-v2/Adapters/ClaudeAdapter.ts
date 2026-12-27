@@ -201,7 +201,7 @@ import {
 } from "../../kiteport/OutsideMessages.ts";
 import {
   awaitsStoredReplies,
-  frameShown,
+  nameWakeRun,
   takeStoredReplies,
 } from "../../kiteport/StoredReplies.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
@@ -12069,6 +12069,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
             ...outsideWake,
+            // Kiteport: a restart finds out from this run whether the reply was shown.
+            ...nameWakeRun(buffered?.messages ?? [], outsideWake?.messageId),
             clearIfCurrent: retire,
             onRunEndedWithoutStarting: retire,
           });
@@ -12831,8 +12833,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ordinal: (nativeItemId) => resolveItemOrdinal(context, nativeItemId),
             emit: emitProviderEvent,
           });
-          // Kiteport: the reply this frame belongs to needs no new run after a restart.
-          frameShown(message, context.input);
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;

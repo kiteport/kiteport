@@ -46,10 +46,12 @@ export interface StoredEvent {
   readonly event: CloudEventEnvelope;
 }
 
-/** A reply no T3 run has shown yet, named by the event that starts Claude's turn. */
+/** A reply that is not in its T3 thread yet, named by the event that starts Claude's turn. */
 export interface UnshownReply {
   readonly sessionId: string;
   readonly startSeq: number;
+  /** The message of the run that is to show it, once there is one. */
+  readonly messageId: string | undefined;
 }
 
 export interface CloudStoreOptions {
@@ -103,6 +105,7 @@ CREATE TABLE IF NOT EXISTS shown_prompts (
 CREATE TABLE IF NOT EXISTS unshown_replies (
   session_id TEXT NOT NULL,
   start_seq INTEGER NOT NULL,
+  message_id TEXT,
   PRIMARY KEY (session_id, start_seq)
 ) WITHOUT ROWID;
 `;
@@ -335,15 +338,31 @@ export class CloudStore {
     );
   }
 
-  /** Replies to anything but T3's own prompts that no run has shown, oldest first per session. */
+  /** Replies to anything but T3's own prompts that are still to be shown, oldest first per session. */
   listUnshownReplies(): ReadonlyArray<UnshownReply> {
     const rows = this.requireOpen()
-      .prepare("SELECT session_id, start_seq FROM unshown_replies ORDER BY session_id, start_seq")
-      .all() as Array<{ session_id: string; start_seq: number }>;
-    return rows.map((row) => ({ sessionId: row.session_id, startSeq: Number(row.start_seq) }));
+      .prepare(
+        "SELECT session_id, start_seq, message_id FROM unshown_replies ORDER BY session_id, start_seq",
+      )
+      .all() as Array<{ session_id: string; start_seq: number; message_id: string | null }>;
+    return rows.map((row) => ({
+      sessionId: row.session_id,
+      startSeq: Number(row.start_seq),
+      messageId: row.message_id ?? undefined,
+    }));
   }
 
-  markReplyShown({ sessionId, startSeq }: UnshownReply): void {
+  /** Remember which run is to show a reply. */
+  setReplyMessage(
+    { sessionId, startSeq }: Pick<UnshownReply, "sessionId" | "startSeq">,
+    messageId: string,
+  ): void {
+    this.requireOpen()
+      .prepare("UPDATE unshown_replies SET message_id = ? WHERE session_id = ? AND start_seq = ?")
+      .run(messageId, sessionId, startSeq);
+  }
+
+  markReplyShown({ sessionId, startSeq }: Pick<UnshownReply, "sessionId" | "startSeq">): void {
     this.requireOpen()
       .prepare("DELETE FROM unshown_replies WHERE session_id = ? AND start_seq = ?")
       .run(sessionId, startSeq);

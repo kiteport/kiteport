@@ -5,16 +5,16 @@ import {
   type CloudStore,
   type UnshownReply,
 } from "@kiteport/claude-cloud";
-import type { MessageId, ThreadId } from "@t3tools/contracts";
+import { MessageId, type ThreadId } from "@t3tools/contracts";
 import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import { HeldOutsidePrompts } from "./OutsideMessages.ts";
 
 /**
- * Replies to something other than a T3 message: a prompt from claude.ai, or a background wake. The
- * event store counts one as unshown until a run shows it. ClaudeAdapter keeps it only in memory while
- * that run is queued, so after a restart `StoredReplyRuns` gives it a new one and
- * `takeStoredReplies` hands it over.
+ * Replies to something other than a T3 message: a prompt from claude.ai, or a background wake.
+ * ClaudeAdapter keeps one only in memory until the run that shows it starts, so the event store lists
+ * it as unshown until that run has ended. `StoredReplyRuns` gives what a restart left over a new run,
+ * and `takeStoredReplies` hands it over.
  */
 
 /**
@@ -30,14 +30,31 @@ export const toSdkMessage = (
     ? { ...payload, session_id: nativeSessionId }
     : payload) as unknown as SDKMessage;
 
-/** What to do once a run shows a frame; ClaudeAdapter keeps frame identity throughout. */
-const onShown = new WeakMap<SDKMessage, () => void>();
+interface TrackedReply {
+  readonly store: CloudStore;
+  readonly sessionId: string;
+  readonly startSeq: number;
+}
 
-/** ClaudeAdapter handles this frame in a run, so the reply it belongs to needs no other one. */
-export function frameShown(message: SDKMessage, turn: ProviderAdapterTurnInput): void {
-  // The run of a T3 message also handles the `init` of a reply that it may not go on to show.
-  if (message.type === "system" && turn.message.creationSource !== "provider") return;
-  onShown.get(message)?.();
+/** The reply a frame belongs to; ClaudeAdapter keeps frame identity throughout. */
+const replyOf = new WeakMap<SDKMessage, TrackedReply>();
+
+/**
+ * Name the run that a buffered wake is about to get, and remember it with the reply. After a
+ * restart, that run says whether the reply was shown or stopped. A wake that is not a reply yet, such
+ * as the notice of a finished subagent, gets no name.
+ */
+export function nameWakeRun(
+  buffered: ReadonlyArray<SDKMessage>,
+  outsideMessageId: MessageId | undefined,
+): { readonly messageId: MessageId } | undefined {
+  const opening = buffered.find((message) => replyOf.has(message));
+  const reply = opening === undefined ? undefined : replyOf.get(opening);
+  if (reply === undefined) return undefined;
+  const messageId =
+    outsideMessageId ?? MessageId.make(`message:wake:${reply.sessionId}:${reply.startSeq}`);
+  reply.store.setReplyMessage(reply, messageId);
+  return { messageId };
 }
 
 /** A result ends Claude's turn, except the empty one that only reports a finished task. */
@@ -47,11 +64,11 @@ const endsTurn = ({ payload }: CloudEventEnvelope): boolean =>
 const isRootFrame = (message: SDKMessage): boolean =>
   !("parent_tool_use_id" in message) || message.parent_tool_use_id == null;
 
-/** Ties the frames of an open session to the replies they show. */
+/** Ties the frames of an open session to the replies they belong to. */
 export class ReplyTracker {
   private readonly store: CloudStore;
   private readonly sessionId: string;
-  private shown: (() => void) | undefined;
+  private reply: TrackedReply | undefined;
 
   constructor(store: CloudStore, sessionId: string) {
     this.store = store;
@@ -60,17 +77,13 @@ export class ReplyTracker {
 
   track(event: CloudEventEnvelope, frames: ReadonlyArray<SDKMessage>): void {
     if (startsTurn(event)) {
-      const reply = { sessionId: this.sessionId, startSeq: Number(event.sequenceNum) };
-      let marked = false;
-      this.shown = () => {
-        if (!marked) this.store.markReplyShown(reply);
-        marked = true;
-      };
+      const startSeq = Number(event.sequenceNum);
+      this.reply = { store: this.store, sessionId: this.sessionId, startSeq };
     }
-    if (this.shown !== undefined) {
-      for (const frame of frames) if (isRootFrame(frame)) onShown.set(frame, this.shown);
+    if (this.reply !== undefined) {
+      for (const frame of frames) if (isRootFrame(frame)) replyOf.set(frame, this.reply);
     }
-    if (endsTurn(event)) this.shown = undefined;
+    if (endsTurn(event)) this.reply = undefined;
   }
 }
 
@@ -94,6 +107,24 @@ export interface StoredReply extends UnshownReply {
   readonly endSeq: number;
 }
 
+/** Ends a reply that has no result of its own; ClaudeAdapter would wait for one. */
+const cutOffResult = (sessionId: string): SDKMessage =>
+  ({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    num_turns: 1,
+    duration_ms: 0,
+    duration_api_ms: 0,
+    result: "",
+    stop_reason: null,
+    total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0 },
+    modelUsage: {},
+    permission_denials: [],
+    session_id: sessionId,
+  }) as unknown as SDKMessage;
+
 /** A stored reply as ClaudeAdapter would have buffered it, up to its result or what there is of it. */
 export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId: string) {
   const { sessionId, startSeq, endSeq } = reply;
@@ -105,6 +136,10 @@ export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId
     const seq = Number(event.sequenceNum);
     if (seq > endSeq) break;
     if (seq > startSeq && startsTurn(event)) {
+      // Claude was cut off, for example with its VM, and went on with another turn.
+      if (frames.some((frame) => frame.type !== "system")) {
+        frames.push(cutOffResult(nativeSessionId));
+      }
       finished = true;
       break;
     }
@@ -119,10 +154,19 @@ export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId
       break;
     }
   }
-  const hasContent = frames.some(
-    (frame) => (frame.type === "assistant" || frame.type === "user") && isRootFrame(frame),
-  );
-  return { frames, finished, hasContent };
+  return { frames, finished };
+}
+
+/** The ids T3 stores with the thread items it makes from Claude's own frames. */
+export function replyItemIds(frames: ReadonlyArray<SDKMessage>): ReadonlyArray<string> {
+  return frames.flatMap((frame) => {
+    if (frame.type !== "assistant" || !isRootFrame(frame)) return [];
+    const { content, id } = frame.message;
+    const toolUses = Array.isArray(content)
+      ? content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
+      : [];
+    return [frame.uuid, id, ...toolUses];
+  });
 }
 
 interface StoredReplyRun {

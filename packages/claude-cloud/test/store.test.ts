@@ -144,6 +144,13 @@ describe("CloudStore", () => {
     const starts = () => store.listUnshownReplies().map(({ startSeq }) => startSeq);
     expect(starts()).toEqual([2, 4, 6]);
 
+    store.setReplyMessage({ sessionId: "cse_a", startSeq: 4 }, "message-1");
+    expect(store.listUnshownReplies().map(({ messageId }) => messageId)).toEqual([
+      undefined,
+      "message-1",
+      undefined,
+    ]);
+
     store.markReplyShown({ sessionId: "cse_a", startSeq: 2 });
     // Reconciling a gap reads the whole log again.
     store.ingestEvents("cse_a", [init(2, "outside"), init(4)]);

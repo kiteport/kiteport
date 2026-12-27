@@ -72,7 +72,7 @@ const showing =
     projection.runs.every((run) => !["queued", "starting", "running"].includes(run.status)) &&
     lines.every((line) => shown(projection).flat().includes(line));
 
-describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope)", (scope) => {
+describe("a reply left by a restart", () => {
   const withHome = <A, E, R>(
     test: (home: {
       readonly cloud: FakeCloud;
@@ -81,10 +81,16 @@ describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope
        * keeps the next run queued. It ends like a crash, or in the order `serverRuntimeStartup` uses.
        */
       readonly server: <A1, E1, R1>(
-        options: { readonly busy?: boolean; readonly end?: "crash" | "shutdown" },
+        options: {
+          readonly busy?: boolean;
+          readonly end?: "crash" | "shutdown";
+          /** Without them, this server ends before they can act on what happened last. */
+          readonly replyRuns?: boolean;
+        },
         use: (server: Server) => Effect.Effect<A1, E1, R1>,
       ) => Effect.Effect<A1, never, Exclude<R1, Scope.Scope>>;
     }) => Effect.Effect<A, E, R>,
+    scope: "shared" | "owned" = "shared",
   ) =>
     Effect.gen(function* () {
       const homeDir = yield* Effect.acquireRelease(
@@ -98,7 +104,7 @@ describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope
       let started = 0;
       return yield* test({
         cloud,
-        server: ({ busy = false, end = "crash" }, use) =>
+        server: ({ busy = false, end = "crash", replyRuns = true }, use) =>
           Effect.gen(function* () {
             const orchestrator = yield* Orchestrator.OrchestratorV2;
             const recovery = yield* ProviderRuntimeRecoveryService;
@@ -113,11 +119,13 @@ describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope
                 Effect.forkScoped,
               );
             }
-            const store = yield* Effect.acquireRelease(
-              Effect.sync(() => new CloudStore({ path: NodePath.join(homeDir, "cloud.sqlite") })),
-              (opened) => Effect.sync(() => opened.close()),
-            );
-            yield* StoredReplyRuns.make({ store }).pipe(Effect.provide(cloudTestNodeLayer));
+            if (replyRuns) {
+              const store = yield* Effect.acquireRelease(
+                Effect.sync(() => new CloudStore({ path: NodePath.join(homeDir, "cloud.sqlite") })),
+                (opened) => Effect.sync(() => opened.close()),
+              );
+              yield* StoredReplyRuns.make({ store }).pipe(Effect.provide(cloudTestNodeLayer));
+            }
             if (started === 1) {
               yield* orchestrator.dispatch({
                 type: "thread.create",
@@ -192,7 +200,12 @@ describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope
     }).pipe(Effect.scoped, provideDeterministicTestRuntime);
 
   // regression: #88 the queued run was cancelled and nothing showed what Claude had said
-  it.effect.each(["crash", "shutdown"] as const)("appears once after a %s", (end) =>
+  it.effect.each([
+    ["crash", "shared"],
+    ["crash", "owned"],
+    ["shutdown", "shared"],
+    ["shutdown", "owned"],
+  ] as const)("appears once after a %s (%s scope)", ([end, scope]) =>
     withHome(
       Effect.fnUntraced(function* ({ cloud, server }) {
         yield* server(
@@ -229,6 +242,7 @@ describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope
         expect(cloud.sessionsCreated()).toBe(1);
         expect(cloud.prompts.map((prompt) => prompt.text)).toEqual(["ping", "anything else?"]);
       }),
+      scope,
     ),
   );
 
@@ -375,6 +389,156 @@ describe.each(["shared", "owned"] as const)("a reply left by a restart (%s scope
             expect(shown(yield* until(showing("claude: hello phone")))).toEqual([
               ["user: ping", "claude: re: ping"],
               ["user: from my phone", "claude: one moment", "claude: hello phone"],
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("is not lost when the server stops right after its run started", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        const outside = yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until(showing("claude: re: ping"));
+            const prompt = sendFromOutside(cloud, "from my phone");
+            cloud.push("worker", naming(ClaudeSdkFrames.init(), prompt));
+            yield* until((projection) => shown(projection).flat().includes("user: from my phone"));
+            return prompt;
+          }),
+        );
+        cloud.push("worker", naming(ClaudeSdkFrames.assistantText("hello phone"), outside));
+        cloud.push("worker", naming(ClaudeSdkFrames.result({ result: "hello phone" }), outside));
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ until }) {
+            expect(shown(yield* until(showing("claude: hello phone")))).toEqual([
+              ["user: ping", "claude: re: ping"],
+              ["user: from my phone"],
+              ["user: from my phone", "claude: hello phone"],
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("does not repeat the part that a run had shown", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        const outside = yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until(showing("claude: re: ping"));
+            const prompt = sendFromOutside(cloud, "from my phone");
+            cloud.push("worker", naming(ClaudeSdkFrames.init(), prompt));
+            cloud.push("worker", naming(ClaudeSdkFrames.assistantText("one moment"), prompt));
+            yield* until((projection) => shown(projection).flat().includes("claude: one moment"));
+            return prompt;
+          }),
+        );
+        cloud.push("worker", naming(ClaudeSdkFrames.assistantText("hello phone"), outside));
+        cloud.push("worker", naming(ClaudeSdkFrames.result({ result: "hello phone" }), outside));
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("anything else?");
+            const lines = shown(yield* until(showing("claude: re: anything else?"))).flat();
+            for (const line of ["user: from my phone", "claude: one moment", "claude: hello phone"])
+              expect(lines.filter((candidate) => candidate === line)).toHaveLength(1);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("does not keep the thread working when Claude never finished it", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          { busy: true },
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until((projection) => statuses(projection).join() === "completed");
+            cloud.push("worker", ClaudeSdkFrames.init());
+            cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
+            // The VM went away, and a new one went on with the next prompt.
+            answer(cloud, sendFromOutside(cloud, "still there?"), "yes");
+            yield* until((projection) => statuses(projection).join() === "completed,queued");
+          }),
+        );
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ until }) {
+            expect(shown(yield* until(showing("claude: yes")))).toEqual([
+              ["user: ping", "claude: re: ping"],
+              ["notice: Background activity updated", "claude: building"],
+              ["user: still there?", "claude: yes"],
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("appears when only the start of a background wake was stored", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          { busy: true },
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until((projection) => statuses(projection).join() === "completed");
+            cloud.push("worker", ClaudeSdkFrames.init());
+            yield* until((projection) => statuses(projection).join() === "completed,queued");
+          }),
+        );
+        cloud.push("worker", ClaudeSdkFrames.assistantText("the build is done"));
+        cloud.push("worker", ClaudeSdkFrames.result({ result: "the build is done" }));
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ until }) {
+            expect(shown(yield* until(showing("claude: the build is done")))).toEqual([
+              ["user: ping", "claude: re: ping"],
+              ["notice: Background activity updated", "claude: the build is done"],
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("stays away when the server stops right after Stop", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          { busy: true, replyRuns: false },
+          Effect.fnUntraced(function* ({ dispatch, send, until }) {
+            yield* send("ping");
+            yield* until((projection) => statuses(projection).join() === "completed");
+            answer(cloud, sendFromOutside(cloud, "from my phone"), "hello phone");
+            const { runs } = yield* until(
+              (projection) => statuses(projection).join() === "completed,queued",
+            );
+            yield* dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make("cancel"),
+              threadId,
+              runId: runs[1]!.id,
+            });
+          }),
+        );
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("anything else?");
+            expect(shown(yield* until(showing("claude: re: anything else?")))).toEqual([
+              ["user: ping", "claude: re: ping"],
+              ["user: anything else?", "claude: re: anything else?"],
             ]);
           }),
         );
