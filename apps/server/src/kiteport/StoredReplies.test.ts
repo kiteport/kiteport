@@ -5,20 +5,15 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
 import { CloudStore } from "@kiteport/claude-cloud";
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { provideDeterministicTestRuntime } from "../../testkit/DeterministicRuntime.ts";
 import { CLAUDE_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
@@ -476,6 +471,7 @@ describe("a reply left by a restart", () => {
               cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
               if (time === "before") goOn();
               yield* until((projection) => statuses(projection).join() === "completed,queued");
+              yield* Effect.promise(cloud.stored);
             }),
           );
           if (time === "after") goOn();
@@ -504,6 +500,7 @@ describe("a reply left by a restart", () => {
             cloud.push("worker", ClaudeSdkFrames.init());
             cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
             yield* until((projection) => statuses(projection).join() === "completed,queued");
+            yield* Effect.promise(cloud.stored);
           }),
         );
         yield* server(
@@ -538,6 +535,7 @@ describe("a reply left by a restart", () => {
             cloud.push("worker", ClaudeSdkFrames.init());
             cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
             yield* until((projection) => statuses(projection).join() === "completed,queued");
+            yield* Effect.promise(cloud.stored);
           }),
         );
         yield* server(
@@ -574,6 +572,7 @@ describe("a reply left by a restart", () => {
               cloud.push("worker", ClaudeSdkFrames.assistantText(text));
             }
             yield* until((projection) => statuses(projection).join() === "completed,queued");
+            yield* Effect.promise(cloud.stored);
           }),
         );
         yield* server(
