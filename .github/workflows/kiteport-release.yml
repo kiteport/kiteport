@@ -64,7 +64,7 @@ jobs:
             echo "$name"
             value="$(sed -n "s/^T3CODE_${name}=//p" .env.example)"
             test -n "$value"
-            grep -rlF -- "$value" apps/server/dist/client/assets
+            grep -rlF --include="*.js" -- "$value" apps/server/dist/client/assets
           done
 
       # The client's .vite/manifest.json is hidden; include it for the archive smoke test.
