@@ -1,13 +1,13 @@
 # Kiteport
 
-Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that runs every T3 thread in its own Claude Code cloud VM on Anthropic's infrastructure. It is unofficial, not affiliated with T3 Tools, Inc. or Anthropic.
+Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.18`) that runs every T3 thread in its own Claude Code cloud VM on Anthropic's infrastructure. It is unofficial, not affiliated with T3 Tools, Inc. or Anthropic.
 
 ## Commands
 
 - Install: `curl -fsSL https://vite.plus | bash`, then `export PATH="$HOME/.local/share/vite-plus/bin:$PATH"` and `vp i`.
 - Claude Cloud client tests: `cd packages/claude-cloud && vp test run --config ../../vite.config.ts --dir .`
-- Lint/format/type check changed files: `node scripts/lint-staged.ts <paths>` (plain `vp check`/`vp lint` can fail with `Unknown plugin: effecttsgo`). Before pushing run `vp run check:changed v0.1.17 --compact`. `--compact` cuts a failing step to 40 lines, so drop it to see every failure. Pre-commit runs `vp fmt` + lint-staged on **staged** content; `oxlint-disable` directives must be used and combined on one line; no em dashes in product copy.
-- Upstream policy check: `node scripts/kiteport/check-upstream-diff.mjs v0.1.17` (also Kiteport CI).
+- Lint/format/type check changed files: `node scripts/lint-staged.ts <paths>` (plain `vp check`/`vp lint` can fail with `Unknown plugin: effecttsgo`). Before pushing run `vp env exec --node 26.15.1 vp run check:changed v0.1.18 --compact` (the Node version `package.json` pins; with another one, query plan tests fail). `--compact` cuts a failing step to 40 lines, so drop it to see every failure. Pre-commit runs `vp fmt` + lint-staged on **staged** content; `oxlint-disable` directives must be used and combined on one line; no em dashes in product copy.
+- Upstream policy check: `node scripts/kiteport/check-upstream-diff.mjs v0.1.18` (also Kiteport CI).
 - Live Claude smoke: `node apps/server/src/bin.ts probe [--json]` (creates, streams and archives one tiny cloud session; needs a Claude login).
 - Protocol-level E2E without the desktop app: see "Protocol-level E2E without the app" in `docs/t3-compatibility.md`.
 - Run the server from source: `node apps/server/src/bin.ts serve --port 3774 --base-dir <scratch dir outside this repo> --no-browser`.
@@ -36,6 +36,6 @@ Kiteport is an independent T3 Code Environment (built on T3 Code `v0.1.17`) that
 ## Working in parallel
 
 - Run `vp i` in each fresh worktree. Unit tests need no dev server, ports or `~/.kiteport` state; if you run a server or stateful CLI (`probe`, `cleanup`, `status`) pass a scratch `--base-dir` outside the repo so parallel agents do not share `~/.kiteport/cloud/state.sqlite`, and use an unused port.
-- Take turns with `node scripts/kiteport/claim.mjs <name> -- <command>` (locks live in `~/.kiteport/locks`, shared across worktrees; waits, records its owner and clears stale locks). Wrap anything that sends live requests to the Claude account (`probe`, live E2E, mobile transport checks) as `claude-live` (1 slot), the full `vp run check:changed v0.1.17 --compact` as `check-changed` (2 slots), and anything using the single desktop app as `desktop-app` (1 slot). `node scripts/kiteport/claim.mjs status` lists holders.
+- Take turns with `node scripts/kiteport/claim.mjs <name> -- <command>` (locks live in `~/.kiteport/locks`, shared across worktrees; waits, records its owner and clears stale locks). Wrap anything that sends live requests to the Claude account (`probe`, live E2E, mobile transport checks) as `claude-live` (1 slot), the full `vp env exec --node 26.15.1 vp run check:changed v0.1.18 --compact` as `check-changed` (2 slots), and anything using the single desktop app as `desktop-app` (1 slot). `node scripts/kiteport/claim.mjs status` lists holders.
 - Leave issues labelled `needs-decision` or `needs-user` until the user clears them. New work you find becomes an issue, not a TODO in a doc.
 - When you learn something that would save the next agent real time and the code does not show it, add it to the doc for that area in the same change.
