@@ -74,7 +74,8 @@ scripts.
   worker names it in `user_message_uuids`, and hands it over right before that frame. Named by
   `init`, it opens a run of its own; named by a later `status`, Claude read it during the running
   turn and it shows there. A prompt Claude has not read yet does not show, and only its text does,
-  not its attachments.
+  not its attachments. Unlike other wakes, the run that answers it does not take over the start time
+  of the run before it: "Working for" counts from its own start.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the Claude model catalog, an honest message
   when not logged in, and cached Claude plan usage windows when observed.

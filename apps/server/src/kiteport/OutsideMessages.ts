@@ -60,6 +60,13 @@ const messageIdOf = (
 ): MessageId => derive.messageFromProviderItem({ driver, nativeItemId: prompt.uuid });
 
 /**
+ * Whether a wake answers an outside prompt. Only those take their message id from a provider item,
+ * and the id is stored with the message, so this also holds for a wake that waited in the queue.
+ */
+export const isOutsideWake = (messageId: MessageId): boolean =>
+  messageId.startsWith("message:provider:");
+
+/**
  * Whether a buffered frame says what woke Claude. A subagent's own frames and task starts do not, nor
  * does the empty result of a finished task, which ends no turn.
  */
