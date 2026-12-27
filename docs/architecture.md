@@ -67,6 +67,12 @@ scripts.
   `CloudAttachments.ts` maps T3 attachments into cloud content blocks (base64 images, inlined text
   files with truncation notes, PDF/binary degradation) because the cloud VM cannot read the host's
   attachment paths.
+- **`LocalMirrorSync.ts`**: at the end of a turn, fast-forwards the thread's worktree to the commits
+  the VM pushed. It never changes local work: see
+  [ADR 0005](./decisions/0005-repo-source-and-mirror.md) for when it skips and why it moves one
+  commit at a time.
+- **`CloudTextGeneration.ts`**: wraps T3's text generation so that **Create PR** works without a text
+  model; the title and body then come from the branch's commits.
 - **`OutsideMessages.ts`**: a prompt sent to the cloud session by claude.ai, a Claude app or another
   Kiteport shows its own text in the thread. T3 did not start that turn, so `ClaudeAdapter` treats it
   as a wake, like a finished background task. `CloudQueryRunner` stores the uuid of every message it
@@ -150,10 +156,12 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
    no marker and no turns, and the first message after a restart would hand off the context.
 5. A worker `control_request` is handed to `ClaudeAdapter`'s `canUseTool`; the UI shows a T3
    approval or question card, and the answer is posted back as a `control_response`.
-6. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
-7. On session close the stream/poller stops; the cloud session remains on Anthropic's side and is
+6. When a `result` arrives, `LocalMirrorSync` fetches the session's branch and fast-forwards the
+   worktree. Only then is the `result` handed on, because T3 takes the turn's checkpoint right after it.
+7. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
+8. On session close the stream/poller stops; the cloud session remains on Anthropic's side and is
    reattached by native id on the next turn or after a server restart.
-8. Settling the thread archives the cloud session in Claude; the next turn unarchives it and continues
+9. Settling the thread archives the cloud session in Claude; the next turn unarchives it and continues
    the same conversation.
 
 ## Coexistence and data

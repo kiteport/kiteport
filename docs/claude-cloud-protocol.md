@@ -356,6 +356,14 @@ Failed metadata reads keep the last windows and count against the TTL.
   kiteport/kiteport for your organization. An org admin can install the Claude GitHub App…`. The
   cloud VM also installed a Stop hook that reminds the agent when commits are unpushed. Repos where
   the Claude GitHub App is installed (or `/web-setup` token connected) can be pushed to from the VM.
+- With the app installed (verified live 2026-12-27), `outcomes` decides the branch. With `[]` the VM
+  stays on the `revision` branch and pushes there. With
+  `[{type:"git_repository", git_info:{type:"github", repo, branches:["<branch>"]}}]` Claude adds a
+  random suffix, returns `<branch>-<suffix>` in `outcomes`, checks that out and pushes it instead.
+  Neither limits pushes: both sessions could also push a third branch.
+- `POST /v1/sessions` returns the sources and outcomes under `session_context`;
+  `GET /v1/code/sessions/{id}` returns them under `config`. `external_metadata.current_branches` names
+  the VM's current branch.
 - Creating a session with `sources: []` gives an empty `/home/user` workspace; tools and Q&A work.
 
 ## Errors and rate limits
