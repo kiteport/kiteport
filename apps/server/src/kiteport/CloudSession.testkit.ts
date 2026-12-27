@@ -11,8 +11,13 @@ import {
   type CloudEventEnvelope,
   type CreateCloudSessionInput,
 } from "@kiteport/claude-cloud";
-import { ClaudeSettings } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  orchestrationV2RunWorkStartedAt,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -21,6 +26,7 @@ import { CLAUDE_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
 import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { ClaudeSdkFrames } from "../orchestration-v2/Adapters/ClaudeQueryFake.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import { withCloudCapabilities } from "./ClaudeCloudDriver.ts";
@@ -94,6 +100,71 @@ export function makeFakeCloudSession(onPrompt: (prompt: FakeCloudPrompt) => void
   } as unknown as ClaudeCloudClient;
   return { client, prompts, push, sessionsCreated: () => created };
 }
+
+export type FakeCloud = ReturnType<typeof makeFakeCloudSession>;
+
+/** The worker names the prompts a frame answers, as recorded from cloud sessions on 2026-12-26. */
+export const naming = (frame: SDKMessage, ...prompts: ReadonlyArray<FakeCloudPrompt>) => ({
+  ...frame,
+  user_message_uuids: prompts.map((prompt) => prompt.uuid),
+});
+
+let outsideCount = 0;
+/** A prompt from claude.ai, a Claude app or another Kiteport. */
+export const sendFromOutside = (cloud: FakeCloud, text: string): FakeCloudPrompt => {
+  outsideCount += 1;
+  const uuid = `0a75de00-0000-4000-8000-${String(outsideCount).padStart(12, "0")}`;
+  cloud.push("client", {
+    type: "user",
+    uuid,
+    parent_tool_use_id: null,
+    client_platform: "web_claude_ai",
+    message: { role: "user", content: [{ type: "text", text }] },
+  });
+  return { uuid, text };
+};
+
+export const answer = (cloud: FakeCloud, prompt: FakeCloudPrompt, reply: string) => {
+  cloud.push("worker", naming(ClaudeSdkFrames.init(), prompt));
+  cloud.push("worker", naming(ClaudeSdkFrames.status("requesting"), prompt));
+  cloud.push("worker", naming(ClaudeSdkFrames.assistantText(reply), prompt));
+  cloud.push("worker", naming(ClaudeSdkFrames.result({ result: reply }), prompt));
+};
+
+/** Claude starts a turn that answers no prompt, such as after a background task. */
+export const wake = (cloud: FakeCloud, reply: string) => {
+  cloud.push("worker", ClaudeSdkFrames.init());
+  cloud.push("worker", ClaudeSdkFrames.assistantText(reply));
+  cloud.push("worker", ClaudeSdkFrames.result({ result: reply }));
+};
+
+/** What a T3 client shows, one list of lines per run. */
+export const shownRuns = (projection: OrchestrationV2ThreadProjection) =>
+  projection.runs.map((run) =>
+    projection.turnItems
+      .filter((item) => item.runId === run.id)
+      .toSorted((left, right) => left.ordinal - right.ordinal)
+      .flatMap((item) => {
+        switch (item.type) {
+          case "user_message":
+            return [`${item.createdBy}: ${item.text}`];
+          case "assistant_message":
+            return [`claude: ${item.text}`];
+          case "notification":
+            return [`notice: ${item.summary}`];
+          case "command_execution":
+            return [`tool: ${item.input}`];
+          default:
+            return [];
+        }
+      }),
+  );
+
+/** The minute "Working for" counts from, one per run. The test clock starts at 0. */
+export const workingSince = (projection: OrchestrationV2ThreadProjection) =>
+  projection.runs.map(
+    (run) => DateTime.toEpochMillis(orchestrationV2RunWorkStartedAt(run)) / 60_000,
+  );
 
 /** The adapter registry of one server lifetime, over the home and cloud session it shares. */
 export const layerCloudRegistry = (

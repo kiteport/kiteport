@@ -387,3 +387,16 @@ export function planLabel(subscriptionType: string | undefined): string | undefi
       return subscriptionType;
   }
 }
+
+/** Uuids of the prompts a worker event answers. A turn's first event names every prompt it read. */
+export function answeredPromptUuids(event: CloudEventEnvelope): ReadonlyArray<string> {
+  const { user_message_uuids: uuids, user_message_uuid: uuid } = event.payload;
+  const named = Array.isArray(uuids) ? uuids : [uuid];
+  return named.filter((value): value is string => typeof value === "string");
+}
+
+/** Whether this event starts one of Claude's turns. */
+export function startsTurn(event: CloudEventEnvelope): boolean {
+  const { type, subtype } = event.payload;
+  return event.source !== "client" && type === "system" && subtype === "init";
+}

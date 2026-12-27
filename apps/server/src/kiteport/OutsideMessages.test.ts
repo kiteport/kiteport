@@ -3,7 +3,6 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "@effect/vitest";
 import type { CloudEventEnvelope } from "@kiteport/claude-cloud";
 import {
@@ -11,10 +10,8 @@ import {
   MessageId,
   ProjectId,
   ThreadId,
-  orchestrationV2RunWorkStartedAt,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -28,88 +25,30 @@ import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { ClaudeSdkFrames } from "../orchestration-v2/Adapters/ClaudeQueryFake.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
+  answer,
   layerCloudRegistry,
   makeFakeCloudSession,
+  naming,
+  sendFromOutside,
+  shownRuns,
+  wake,
+  workingSince,
+  type FakeCloud,
   type FakeCloudPrompt,
 } from "./CloudSession.testkit.ts";
 import { HeldOutsidePrompts } from "./OutsideMessages.ts";
 import { getThreadRefreshSignals } from "./ThreadRefreshSignals.ts";
 
-type Cloud = ReturnType<typeof makeFakeCloudSession>;
-
 const threadId = ThreadId.make("thread:outside-messages");
-
-/** The worker names the prompts a frame answers, as recorded from cloud sessions on 2026-12-26. */
-const naming = (frame: SDKMessage, ...prompts: ReadonlyArray<FakeCloudPrompt>) => ({
-  ...frame,
-  user_message_uuids: prompts.map((prompt) => prompt.uuid),
-});
-
-let outsideCount = 0;
-/** A prompt from claude.ai, a Claude app or another Kiteport. */
-const sendFromOutside = (cloud: Cloud, text: string): FakeCloudPrompt => {
-  outsideCount += 1;
-  const uuid = `0a75de00-0000-4000-8000-${String(outsideCount).padStart(12, "0")}`;
-  cloud.push("client", {
-    type: "user",
-    uuid,
-    parent_tool_use_id: null,
-    client_platform: "web_claude_ai",
-    message: { role: "user", content: [{ type: "text", text }] },
-  });
-  return { uuid, text };
-};
-
-const answer = (cloud: Cloud, prompt: FakeCloudPrompt, reply: string) => {
-  cloud.push("worker", naming(ClaudeSdkFrames.init(), prompt));
-  cloud.push("worker", naming(ClaudeSdkFrames.status("requesting"), prompt));
-  cloud.push("worker", naming(ClaudeSdkFrames.assistantText(reply), prompt));
-  cloud.push("worker", naming(ClaudeSdkFrames.result({ result: reply }), prompt));
-};
-
-/** Claude starts a turn that answers no prompt, such as after a background task. */
-const wake = (cloud: Cloud, reply: string) => {
-  cloud.push("worker", ClaudeSdkFrames.init());
-  cloud.push("worker", ClaudeSdkFrames.assistantText(reply));
-  cloud.push("worker", ClaudeSdkFrames.result({ result: reply }));
-};
-
-/** What a T3 client shows, one list of lines per run. */
-const shownRuns = (projection: OrchestrationV2ThreadProjection) =>
-  projection.runs.map((run) =>
-    projection.turnItems
-      .filter((item) => item.runId === run.id)
-      .toSorted((left, right) => left.ordinal - right.ordinal)
-      .flatMap((item) => {
-        switch (item.type) {
-          case "user_message":
-            return [`${item.createdBy}: ${item.text}`];
-          case "assistant_message":
-            return [`claude: ${item.text}`];
-          case "notification":
-            return [`notice: ${item.summary}`];
-          case "command_execution":
-            return [`tool: ${item.input}`];
-          default:
-            return [];
-        }
-      }),
-  );
-
-/** The minute "Working for" counts from, one per run. The test clock starts at 0. */
-const workingSince = (projection: OrchestrationV2ThreadProjection) =>
-  projection.runs.map(
-    (run) => DateTime.toEpochMillis(orchestrationV2RunWorkStartedAt(run)) / 60_000,
-  );
 
 const scopes = ["shared", "owned"] as const;
 
 describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
   /** Run a thread whose cloud session answers each T3 prompt through `onPrompt`. */
   const withThread = <A, E, R>(
-    onPrompt: (cloud: Cloud, prompt: FakeCloudPrompt) => void,
+    onPrompt: (cloud: FakeCloud, prompt: FakeCloudPrompt) => void,
     test: (thread: {
-      readonly cloud: Cloud;
+      readonly cloud: FakeCloud;
       readonly send: (text: string) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
       /** Fetch what happened outside, then wait for this many finished runs. */
       readonly finishedRuns: (
@@ -126,7 +65,7 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
         Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kiteport-outside-"))),
         (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
       );
-      const cloud: Cloud = makeFakeCloudSession((prompt) => onPrompt(cloud, prompt));
+      const cloud: FakeCloud = makeFakeCloudSession((prompt) => onPrompt(cloud, prompt));
       return yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         yield* orchestrator.dispatch({

@@ -44,24 +44,49 @@ export class HeldOutsidePrompts {
       return entry === undefined ? [] : [entry];
     });
   }
+
+  /** What ClaudeAdapter gets for an event: the prompts it answers, then the event unless held. */
+  framesOf(
+    event: CloudEventEnvelope,
+    toSdkMessage: (payload: CloudEventEnvelope["payload"]) => SDKMessage,
+  ): ReadonlyArray<SDKMessage> {
+    const frames = this.release(event).map(([held, prompt]) => {
+      const message = toSdkMessage(held.payload);
+      outsidePrompts.set(message, prompt);
+      return message;
+    });
+    return this.hold(event) ? frames : [...frames, toSdkMessage(event.payload)];
+  }
+}
+
+interface OutsidePrompt extends CloudPrompt {
+  /** The message of the run this prompt opens, when that run was not named after the prompt. */
+  readonly messageId?: MessageId;
 }
 
 /** Marks the frames that carry an outside prompt; ClaudeAdapter keeps frame identity throughout. */
-const outsidePrompts = new WeakMap<SDKMessage, CloudPrompt>();
+const outsidePrompts = new WeakMap<SDKMessage, OutsidePrompt>();
 
-export function markOutsidePrompt(message: SDKMessage, prompt: CloudPrompt): void {
-  outsidePrompts.set(message, prompt);
+export const outsidePromptOf = (message: SDKMessage): CloudPrompt | undefined =>
+  outsidePrompts.get(message);
+
+/** Show the outside prompt this frame carries, if any, as the opening message of its run. */
+export function openRunWithPrompt(message: SDKMessage, messageId: MessageId): void {
+  const prompt = outsidePrompts.get(message);
+  if (prompt !== undefined) outsidePrompts.set(message, { ...prompt, messageId });
 }
 
 const messageIdOf = (
   derive: IdAllocatorV2Derive,
   driver: ProviderDriverKind,
-  prompt: CloudPrompt,
-): MessageId => derive.messageFromProviderItem({ driver, nativeItemId: prompt.uuid });
+  prompt: OutsidePrompt,
+): MessageId =>
+  prompt.messageId ?? derive.messageFromProviderItem({ driver, nativeItemId: prompt.uuid });
 
 /**
- * Whether a wake answers an outside prompt. Only those take their message id from a provider item,
- * and the id is stored with the message, so this also holds for a wake that waited in the queue.
+ * Whether a wake answers an outside prompt or shows a reply from before a restart. Only those take
+ * their message id from a provider item, and the id is stored with the message, so this also holds
+ * for a wake that waited in the queue.
  */
 export const isOutsideWake = (messageId: MessageId): boolean =>
   messageId.startsWith("message:provider:");
@@ -83,7 +108,7 @@ function opensWake(message: SDKMessage): boolean {
 }
 
 /** The outside prompt these buffered frames answer; undefined when something else woke Claude. */
-function openingPrompt(buffered: ReadonlyArray<SDKMessage>): CloudPrompt | undefined {
+function openingPrompt(buffered: ReadonlyArray<SDKMessage>): OutsidePrompt | undefined {
   const first = buffered.find(opensWake);
   return first === undefined ? undefined : outsidePrompts.get(first);
 }
