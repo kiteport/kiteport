@@ -11,13 +11,16 @@ import {
   MessageId,
   ProjectId,
   ThreadId,
+  orchestrationV2RunWorkStartedAt,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import { provideDeterministicTestRuntime } from "../../testkit/DeterministicRuntime.ts";
 import { CLAUDE_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
@@ -64,6 +67,13 @@ const answer = (cloud: Cloud, prompt: FakeCloudPrompt, reply: string) => {
   cloud.push("worker", naming(ClaudeSdkFrames.result({ result: reply }), prompt));
 };
 
+/** Claude starts a turn that answers no prompt, such as after a background task. */
+const wake = (cloud: Cloud, reply: string) => {
+  cloud.push("worker", ClaudeSdkFrames.init());
+  cloud.push("worker", ClaudeSdkFrames.assistantText(reply));
+  cloud.push("worker", ClaudeSdkFrames.result({ result: reply }));
+};
+
 /** What a T3 client shows, one list of lines per run. */
 const shownRuns = (projection: OrchestrationV2ThreadProjection) =>
   projection.runs.map((run) =>
@@ -84,6 +94,12 @@ const shownRuns = (projection: OrchestrationV2ThreadProjection) =>
             return [];
         }
       }),
+  );
+
+/** The minute "Working for" counts from, one per run. The test clock starts at 0. */
+const workingSince = (projection: OrchestrationV2ThreadProjection) =>
+  projection.runs.map(
+    (run) => DateTime.toEpochMillis(orchestrationV2RunWorkStartedAt(run)) / 60_000,
   );
 
 const scopes = ["shared", "owned"] as const;
@@ -215,6 +231,36 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
     ),
   );
 
+  // regression: #89 "Working for" counted from an earlier run
+  it.effect("counts the work from the message, and a background wake from the run before", () =>
+    withThread(
+      (cloud, prompt) => answer(cloud, prompt, "pong"),
+      Effect.fnUntraced(function* ({ cloud, send, finishedRuns }) {
+        yield* send("ping");
+        let projection = yield* finishedRuns(1);
+        for (const next of [
+          () => wake(cloud, "the build is done"),
+          () => answer(cloud, sendFromOutside(cloud, "say alpha"), "alpha"),
+          () => answer(cloud, sendFromOutside(cloud, "say beta"), "beta"),
+          () => wake(cloud, "the tests are done"),
+        ]) {
+          yield* TestClock.adjust("1 minute");
+          next();
+          projection = yield* finishedRuns(projection.runs.length + 1);
+        }
+
+        expect(shownRuns(projection).map(([opening]) => opening)).toEqual([
+          "user: ping",
+          "notice: Background activity updated",
+          "user: say alpha",
+          "user: say beta",
+          "notice: Background activity updated",
+        ]);
+        expect(workingSince(projection)).toEqual([0, 0, 2, 3, 3]);
+      }),
+    ),
+  );
+
   it.effect("shows inside the running turn when Claude reads it there", () =>
     withThread(
       (cloud, prompt) => {
@@ -298,15 +344,10 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
     withThread(
       (cloud, prompt) => answer(cloud, prompt, "pong"),
       Effect.fnUntraced(function* ({ cloud, send, finishedRuns }) {
-        const wake = (reply: string) => {
-          cloud.push("worker", ClaudeSdkFrames.init());
-          cloud.push("worker", ClaudeSdkFrames.assistantText(reply));
-          cloud.push("worker", ClaudeSdkFrames.result({ result: reply }));
-        };
         yield* send("ping");
         yield* finishedRuns(1);
         answer(cloud, sendFromOutside(cloud, "say alpha"), "alpha");
-        wake("the build is done");
+        wake(cloud, "the build is done");
         cloud.push(
           "worker",
           ClaudeSdkFrames.result({
@@ -371,9 +412,7 @@ describe.each(scopes)("a prompt sent outside T3 (%s scope)", (scope) => {
       Effect.fnUntraced(function* ({ cloud, send, finishedRuns }) {
         yield* send("ping");
         yield* finishedRuns(1);
-        cloud.push("worker", ClaudeSdkFrames.init());
-        cloud.push("worker", ClaudeSdkFrames.assistantText("the build is done"));
-        cloud.push("worker", ClaudeSdkFrames.result({ result: "the build is done" }));
+        wake(cloud, "the build is done");
 
         const projection = yield* finishedRuns(2);
 
