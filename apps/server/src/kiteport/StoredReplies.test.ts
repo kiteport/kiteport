@@ -522,6 +522,81 @@ describe("a reply left by a restart", () => {
     ),
   );
 
+  it.effect("does not keep the thread working behind another reply either", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          { busy: true },
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until((projection) => statuses(projection).join() === "completed");
+            answer(cloud, sendFromOutside(cloud, "say alpha"), "alpha");
+            cloud.push("worker", ClaudeSdkFrames.init());
+            cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
+            yield* until((projection) => statuses(projection).join() === "completed,queued");
+          }),
+        );
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* until((projection) => shown(projection).flat().includes("claude: building"));
+            yield* send("anything else?");
+            yield* until(
+              (projection) => statuses(projection).slice(-2).join() === "running,queued",
+            );
+            yield* TestClock.adjust("2 minutes");
+            expect(shown(yield* until(showing("claude: re: anything else?")))).toEqual([
+              ["user: ping", "claude: re: ping"],
+              ["user: say alpha", "claude: alpha"],
+              ["notice: Background activity updated", "claude: building"],
+              ["user: anything else?", "claude: re: anything else?"],
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("goes on behind a wake that Claude had given up", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          { busy: true },
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until((projection) => statuses(projection).join() === "completed");
+            for (const text of ["building", "building again"]) {
+              cloud.push("worker", ClaudeSdkFrames.init());
+              cloud.push("worker", ClaudeSdkFrames.assistantText(text));
+            }
+            yield* until((projection) => statuses(projection).join() === "completed,queued");
+          }),
+        );
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ until }) {
+            yield* until(
+              (projection) =>
+                shown(projection).flat().includes("claude: building again") &&
+                statuses(projection).at(-1) === "running",
+            );
+            cloud.push("worker", ClaudeSdkFrames.assistantText("the build is done"));
+            cloud.push("worker", ClaudeSdkFrames.result({ result: "the build is done" }));
+            expect(shown(yield* until(showing("claude: the build is done")))).toEqual([
+              ["user: ping", "claude: re: ping"],
+              [
+                "notice: Background activity updated",
+                "claude: building",
+                "claude: building again",
+                "claude: the build is done",
+              ],
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
   it.effect("appears when only the start of a background wake was stored", () =>
     withHome(
       Effect.fnUntraced(function* ({ cloud, server }) {

@@ -201,6 +201,7 @@ import {
 } from "../../kiteport/OutsideMessages.ts";
 import {
   awaitsStoredReplies,
+  isStoredFrame,
   nameWakeRun,
   takeStoredReplies,
 } from "../../kiteport/StoredReplies.ts";
@@ -16382,10 +16383,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }
+                const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 // Kiteport: Claude can have given up an unfinished stored reply, so its run waits no
                 // longer for the next frame than a wake waits for its first.
-                if (storedReplies.length > 0) context.nativeWakeStarted = false;
-                const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
+                if (wakeStart !== undefined && isStoredFrame(wakeStart)) {
+                  context.nativeWakeStarted = false;
+                }
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
                 if (wakeAbsorbed || (hasOpaqueTaskNotification && !context.nativeWakeStarted)) {

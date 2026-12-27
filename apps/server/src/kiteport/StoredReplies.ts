@@ -66,14 +66,15 @@ const isRootFrame = (message: SDKMessage): boolean =>
 
 /**
  * Ends a reply that Claude gave up, for example because its VM went away, once another turn starts.
- * It names a prompt nobody sent, so that the run of a T3 message does not take it for its own result.
+ * It names a prompt nobody sent, so that the run of a T3 message does not take it for its own result,
+ * and counts no turns, so that ClaudeAdapter does not end the turn after it.
  */
 export const cutOffResult = (sessionId: string): SDKMessage =>
   ({
     type: "result",
     subtype: "success",
     is_error: false,
-    num_turns: 1,
+    num_turns: 0,
     duration_ms: 0,
     duration_api_ms: 0,
     result: "",
@@ -142,6 +143,11 @@ export interface StoredReply extends UnshownReply {
   readonly endSeq: number;
 }
 
+const storedFrames = new WeakSet<SDKMessage>();
+
+/** Whether a frame was stored before the last restart, so Claude may not be working on it any more. */
+export const isStoredFrame = (message: SDKMessage): boolean => storedFrames.has(message);
+
 /** A stored reply as ClaudeAdapter would have buffered it, up to its result or what there is of it. */
 export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId: string) {
   const { sessionId, startSeq, endSeq } = reply;
@@ -170,6 +176,7 @@ export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId
       break;
     }
   }
+  for (const frame of frames) storedFrames.add(frame);
   return { frames, finished };
 }
 
