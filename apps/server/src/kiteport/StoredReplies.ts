@@ -123,6 +123,14 @@ export class ReplyTracker {
   }
 }
 
+/** Whether buffered frames still wait for the result of the turn they are from. */
+export function endsWithUnfinishedTurn(buffered: ReadonlyArray<SDKMessage>): boolean {
+  const last = buffered.findLast(
+    (message) => message.type === "result" || (message.type !== "system" && isRootFrame(message)),
+  );
+  return last !== undefined && last.type !== "result";
+}
+
 /** The frames ClaudeAdapter keeps for a queued wake; the others only matter while they are live. */
 function isReplyFrame(message: SDKMessage): boolean {
   switch (message.type) {

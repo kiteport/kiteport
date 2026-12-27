@@ -201,6 +201,7 @@ import {
 } from "../../kiteport/OutsideMessages.ts";
 import {
   awaitsStoredReplies,
+  endsWithUnfinishedTurn,
   isStoredFrame,
   nameWakeRun,
   takeStoredReplies,
@@ -14508,6 +14509,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   message: frame,
                 });
               }
+              return;
+            }
+            // Kiteport: frames of that turn that came before this one attached are still buffered.
+            const buffered = (yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId)?.messages;
+            if (endsWithUnfinishedTurn(buffered ?? [])) {
+              yield* bufferWakeMessage({
+                nativeThreadId: liveQuery.nativeThreadId,
+                source: liveQuery.query,
+                message,
+              });
               return;
             }
             // Foreign output already streamed; exclude its result so only the prompt's own echoing result settles the turn.

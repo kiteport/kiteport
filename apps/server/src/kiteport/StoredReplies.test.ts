@@ -55,7 +55,7 @@ const statuses = (projection: OrchestrationV2ThreadProjection) =>
 
 interface Server {
   readonly dispatch: Orchestrator.OrchestratorV2["Service"]["dispatch"];
-  /** Send a T3 message; the fake cloud answers it with "re: <text>". */
+  /** Send a T3 message; the cloud answers "re: <text>", but only starts on a "long task". */
   readonly send: (text: string) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
   readonly until: (
     done: (projection: OrchestrationV2ThreadProjection) => boolean,
@@ -97,9 +97,11 @@ describe("a reply left by a restart", () => {
         Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kiteport-stored-"))),
         (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
       );
-      const cloud: FakeCloud = makeFakeCloudSession((prompt) =>
-        answer(cloud, prompt, `re: ${prompt.text}`),
-      );
+      const cloud: FakeCloud = makeFakeCloudSession((prompt) => {
+        if (prompt.text !== "long task") return answer(cloud, prompt, `re: ${prompt.text}`);
+        cloud.push("worker", naming(ClaudeSdkFrames.init(), prompt));
+        cloud.push("worker", naming(ClaudeSdkFrames.assistantText("part one"), prompt));
+      });
       let sent = 0;
       let started = 0;
       return yield* test({
@@ -447,7 +449,9 @@ describe("a reply left by a restart", () => {
           {},
           Effect.fnUntraced(function* ({ send, until }) {
             yield* send("anything else?");
-            const lines = shown(yield* until(showing("claude: re: anything else?"))).flat();
+            const lines = shown(
+              yield* until(showing("claude: hello phone", "claude: re: anything else?")),
+            ).flat();
             for (const line of ["user: from my phone", "claude: one moment", "claude: hello phone"])
               expect(lines.filter((candidate) => candidate === line)).toHaveLength(1);
           }),
@@ -591,6 +595,59 @@ describe("a reply left by a restart", () => {
                 "claude: the build is done",
               ],
             ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("shows the rest of a T3 turn that the restart cut off", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("long task");
+            yield* until((projection) => shown(projection).flat().includes("claude: part one"));
+          }),
+        );
+        const [longTask] = cloud.prompts;
+        cloud.push("worker", naming(ClaudeSdkFrames.assistantText("part two"), longTask!));
+        cloud.push("worker", naming(ClaudeSdkFrames.result({ result: "part two" }), longTask!));
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("anything else?");
+            const lines = shown(
+              yield* until(showing("claude: part two", "claude: re: anything else?")),
+            ).flat();
+            expect(lines.filter((line) => line === "claude: part two")).toHaveLength(1);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("shows a reply from while no server ran next to a new T3 message", () =>
+    withHome(
+      Effect.fnUntraced(function* ({ cloud, server }) {
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("ping");
+            yield* until(showing("claude: re: ping"));
+          }),
+        );
+        answer(cloud, sendFromOutside(cloud, "from my phone"), "hello phone");
+        yield* server(
+          {},
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* send("anything else?");
+            const lines = shown(
+              yield* until(showing("claude: hello phone", "claude: re: anything else?")),
+            ).flat();
+            for (const line of ["user: from my phone", "claude: hello phone"])
+              expect(lines.filter((candidate) => candidate === line)).toHaveLength(1);
           }),
         );
       }),
