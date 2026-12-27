@@ -39,7 +39,7 @@ import type { AskCloudSession } from "./CloudSessionTitles.ts";
 import { normalizeGitHubRemoteUrl, syncLocalMirror } from "./LocalMirrorSync.ts";
 import { HeldOutsidePrompts } from "./OutsideMessages.ts";
 import { OwnedSessionFollow } from "./OwnedSessionFollow.ts";
-import { ReplyTracker, toSdkMessage } from "./StoredReplies.ts";
+import { cutOffResult, ReplyTracker, toSdkMessage } from "./StoredReplies.ts";
 import { getThreadRefreshSignals } from "./ThreadRefreshSignals.ts";
 
 type StreamEntry =
@@ -795,6 +795,10 @@ export function makeCloudQueryRunner(
         const frames = outsidePrompts.framesOf(event, (raw) =>
           toSdkMessage(raw, resolved.nativeSessionId),
         );
+        if (replies.givesUpReply(event, storedCursor)) {
+          const message = cutOffResult(resolved.nativeSessionId);
+          Queue.offerUnsafe(queue, { _tag: "message", message });
+        }
         replies.track(event, frames);
         for (const message of frames) Queue.offerUnsafe(queue, { _tag: "message", message });
       };

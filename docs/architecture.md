@@ -90,7 +90,8 @@ scripts.
   their run ended by itself or by Stop, or the thread has items with the ids of their frames. The
   cancels of T3's recovery are told apart by their command id, `command:runtime-reconcile:`. What is
   left gets a new wake run, and `ClaudeAdapter` takes the frames from the store when that run starts,
-  ahead of anything that arrived since. A run is queued mostly while the checkpoint of the run before
+  ahead of anything that arrived since. A reply that Claude had not finished goes on in that run; it
+  ends when Claude starts another turn, or after two minutes without a frame. A run is queued mostly while the checkpoint of the run before
   it is captured. A reply Claude gives while T3's own run is active shows in that run.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the Claude model catalog, an honest message

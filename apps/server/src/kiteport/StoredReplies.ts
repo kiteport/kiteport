@@ -64,6 +64,28 @@ const endsTurn = ({ payload }: CloudEventEnvelope): boolean =>
 const isRootFrame = (message: SDKMessage): boolean =>
   !("parent_tool_use_id" in message) || message.parent_tool_use_id == null;
 
+/**
+ * Ends a reply that Claude gave up, for example because its VM went away, once another turn starts.
+ * It names a prompt nobody sent, so that the run of a T3 message does not take it for its own result.
+ */
+export const cutOffResult = (sessionId: string): SDKMessage =>
+  ({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    num_turns: 1,
+    duration_ms: 0,
+    duration_api_ms: 0,
+    result: "",
+    stop_reason: null,
+    total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0 },
+    modelUsage: {},
+    permission_denials: [],
+    session_id: sessionId,
+    user_message_uuids: ["kiteport:cut-off"],
+  }) as unknown as SDKMessage;
+
 /** Ties the frames of an open session to the replies they belong to. */
 export class ReplyTracker {
   private readonly store: CloudStore;
@@ -73,6 +95,19 @@ export class ReplyTracker {
   constructor(store: CloudStore, sessionId: string) {
     this.store = store;
     this.sessionId = sessionId;
+  }
+
+  /** Whether this event shows that Claude gave up a reply stored up to `seq` and still to be shown. */
+  givesUpReply(event: CloudEventEnvelope, seq: number): boolean {
+    const { reply } = this;
+    return (
+      reply !== undefined &&
+      reply.startSeq <= seq &&
+      startsTurn(event) &&
+      this.store
+        .listUnshownReplies()
+        .some((row) => row.sessionId === this.sessionId && row.startSeq === reply.startSeq)
+    );
   }
 
   track(event: CloudEventEnvelope, frames: ReadonlyArray<SDKMessage>): void {
@@ -107,24 +142,6 @@ export interface StoredReply extends UnshownReply {
   readonly endSeq: number;
 }
 
-/** Ends a reply that has no result of its own; ClaudeAdapter would wait for one. */
-const cutOffResult = (sessionId: string): SDKMessage =>
-  ({
-    type: "result",
-    subtype: "success",
-    is_error: false,
-    num_turns: 1,
-    duration_ms: 0,
-    duration_api_ms: 0,
-    result: "",
-    stop_reason: null,
-    total_cost_usd: 0,
-    usage: { input_tokens: 0, output_tokens: 0 },
-    modelUsage: {},
-    permission_denials: [],
-    session_id: sessionId,
-  }) as unknown as SDKMessage;
-
 /** A stored reply as ClaudeAdapter would have buffered it, up to its result or what there is of it. */
 export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId: string) {
   const { sessionId, startSeq, endSeq } = reply;
@@ -136,7 +153,6 @@ export function readReply(store: CloudStore, reply: StoredReply, nativeSessionId
     const seq = Number(event.sequenceNum);
     if (seq > endSeq) break;
     if (seq > startSeq && startsTurn(event)) {
-      // Claude was cut off, for example with its VM, and went on with another turn.
       if (frames.some((frame) => frame.type !== "system")) {
         frames.push(cutOffResult(nativeSessionId));
       }

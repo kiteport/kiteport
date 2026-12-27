@@ -456,7 +456,40 @@ describe("a reply left by a restart", () => {
     ),
   );
 
-  it.effect("does not keep the thread working when Claude never finished it", () =>
+  it.effect.each(["before", "after"] as const)(
+    "ends when Claude had given it up and went on %s the restart",
+    (time) =>
+      withHome(
+        Effect.fnUntraced(function* ({ cloud, server }) {
+          // The VM went away, and a new one goes on with the next prompt.
+          const goOn = () => answer(cloud, sendFromOutside(cloud, "still there?"), "yes");
+          yield* server(
+            { busy: true },
+            Effect.fnUntraced(function* ({ send, until }) {
+              yield* send("ping");
+              yield* until((projection) => statuses(projection).join() === "completed");
+              cloud.push("worker", ClaudeSdkFrames.init());
+              cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
+              if (time === "before") goOn();
+              yield* until((projection) => statuses(projection).join() === "completed,queued");
+            }),
+          );
+          if (time === "after") goOn();
+          yield* server(
+            {},
+            Effect.fnUntraced(function* ({ until }) {
+              expect(shown(yield* until(showing("claude: yes")))).toEqual([
+                ["user: ping", "claude: re: ping"],
+                ["notice: Background activity updated", "claude: building"],
+                ["user: still there?", "claude: yes"],
+              ]);
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect("does not keep the thread working when Claude never goes on", () =>
     withHome(
       Effect.fnUntraced(function* ({ cloud, server }) {
         yield* server(
@@ -466,18 +499,22 @@ describe("a reply left by a restart", () => {
             yield* until((projection) => statuses(projection).join() === "completed");
             cloud.push("worker", ClaudeSdkFrames.init());
             cloud.push("worker", ClaudeSdkFrames.assistantText("building"));
-            // The VM went away, and a new one went on with the next prompt.
-            answer(cloud, sendFromOutside(cloud, "still there?"), "yes");
             yield* until((projection) => statuses(projection).join() === "completed,queued");
           }),
         );
         yield* server(
           {},
-          Effect.fnUntraced(function* ({ until }) {
-            expect(shown(yield* until(showing("claude: yes")))).toEqual([
+          Effect.fnUntraced(function* ({ send, until }) {
+            yield* until((projection) => shown(projection).flat().includes("claude: building"));
+            yield* send("anything else?");
+            yield* until(
+              (projection) => statuses(projection).join() === "completed,cancelled,running,queued",
+            );
+            yield* TestClock.adjust("2 minutes");
+            expect(shown(yield* until(showing("claude: re: anything else?")))).toEqual([
               ["user: ping", "claude: re: ping"],
               ["notice: Background activity updated", "claude: building"],
-              ["user: still there?", "claude: yes"],
+              ["user: anything else?", "claude: re: anything else?"],
             ]);
           }),
         );
