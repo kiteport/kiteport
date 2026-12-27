@@ -645,11 +645,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           ),
         ),
       );
+      // Not `sleep`: the helper is found by its environment, which macOS hides for Apple's binaries.
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "job.cjs"),
+        `require("node:fs").openSync(__dirname + "/alive", "w");\nsetTimeout(() => {}, 600_000);\n`,
+      );
       const command = "/bin/sh";
       const args = [
         "-c",
         `read -r line
-        perl -e 'setpgrp(0,0); exec @ARGV' sh -c 'sleep 600 > alive & echo $! > pid'
+        perl -e 'setpgrp(0,0); exec @ARGV' sh -c '"${process.execPath}" job.cjs & echo $! > pid'
         echo '{"id":1,"result":{"capabilities":{}}}'
         cat >/dev/null`,
       ];
