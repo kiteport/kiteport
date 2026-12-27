@@ -93,7 +93,7 @@ Honest status for each T3 Code capability. This table is updated as features lan
 
 | Capability                                 | Status        | Notes                                                                                                                                                                                         |
 | ------------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; T3 Connect (`--connect`, unverified end-to-end)                                                                           |
+| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; T3 Connect (`--connect`, needs a release after 1.1.2)                                                                     |
 | Environment descriptor / coexistence       | works         | Label `Kiteport`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                                                                       |
 | Provider snapshot: Claude Code ready       | works         | `claudeAgent` driver is the only provider; shows login e-mail and plan; no local Claude Code install needed                                                                                   |
 | New thread                                 | works         | Creates a fresh Claude Code cloud session (new VM) per thread                                                                                                                                 |
@@ -170,8 +170,9 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
   things like provider, model, outcome and token counts, not prompts or file contents
   ([details](docs/user/telemetry.md)).
 - **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
-  links the environment through T3's relay (configured from upstream; end-to-end verification is
-  still open).
+  links the environment to your T3 account through T3's relay, so your other devices list it without
+  a pairing code. Releases up to 1.1.2 were built without it
+  ([details and limits](docs/operations.md#t3-connect)).
 
 ## Troubleshooting / FAQ
 

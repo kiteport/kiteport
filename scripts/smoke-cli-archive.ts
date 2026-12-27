@@ -144,6 +144,16 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
 
+  // Without the public T3 Connect values a build still starts, but `connect` has no subcommands.
+  // runExecutable passes no T3CODE_* variables, so only baked-in values count.
+  const connect = yield* runExecutable(executable, ["connect", "link", "--help"], contentDir);
+  if (connect.exitCode !== 0 || !connect.stdout.includes("kiteport connect link")) {
+    return yield* new CliArchiveSmokeError({
+      step: "checking that T3 Connect is built in",
+      detail: `exit ${String(connect.exitCode)}\n${connect.stdout}${connect.stderr}`,
+    });
+  }
+
   // The service launcher loads outside the embedded CLI; without KITEPORT_HOME it exits right away.
   const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir);
   if (launcher.exitCode !== 1 || !launcher.stderr.includes("KITEPORT_HOME is required")) {
@@ -210,7 +220,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
   yield* Effect.log(
-    `[cli-smoke] ${root}: --version and __service-launcher passed, and serve answered on ${String(port)}.`,
+    `[cli-smoke] ${root}: --version, connect and __service-launcher passed, and serve answered on ${String(port)}.`,
   );
 });
 
