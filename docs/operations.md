@@ -106,8 +106,8 @@ T3 Tools at `ingest.t3.codes`. To send them, raise the level of this server in T
 **Settings → General → Privacy & telemetry**, or set `T3CODE_TELEMETRY_ENABLED=true` in `service.env`;
 `DO_NOT_TRACK=1` still wins. T3 Code never raises a server without asking, but choosing **Full** there
 offers to raise every connected one that is off. `0.1.17-kiteport.0` was released with them on; on that
-version set `T3CODE_TELEMETRY_ENABLED=false`. Relay connection traces follow the same level, and
-Kiteport builds contain no trace endpoint or token, so none are sent.
+version set `T3CODE_TELEMETRY_ENABLED=false`. Relay connection traces are never sent:
+Kiteport builds contain no trace endpoint or token.
 
 Inherited `T3CODE_*` variables are ignored for Kiteport's own documented defaults; some upstream
 feature flags still read `T3CODE_*` (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`). T3 Connect uses the
