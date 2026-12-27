@@ -175,5 +175,6 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 | Environment label | machine name                                    | `Kiteport` (`KITEPORT_LABEL=hostname` opts into the host label) |
 
 Kiteport never reads or writes `~/.t3` and ignores `T3CODE_*` for its own defaults. T3 Connect
-keeps working through the upstream cloud code and public relay identifiers from `.env.example`
-(`t3code` relay) when `--connect` is passed.
+works through the upstream cloud code and T3's relay, with the public identifiers from
+`.env.example` baked into release builds, once you turn it on with `--connect`
+([operations](./operations.md#t3-connect)).

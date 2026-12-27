@@ -471,7 +471,9 @@ export const kiteportUpCommand = Command.make("up", {
     Flag.optional,
   ),
   connect: Flag.Boolean("connect").pipe(
-    Flag.withDescription("Also link this machine through T3 Connect. Off with --no-connect."),
+    Flag.withDescription(
+      "Also link this machine through T3 Connect. Off until you ask for it; --no-connect unlinks.",
+    ),
     Flag.optional,
   ),
   lan: Flag.Boolean("lan").pipe(
@@ -610,17 +612,18 @@ export const kiteportUpCommand = Command.make("up", {
           KITEPORT_PORT: String(flags.port.value),
         });
       }
-      const connect = Option.getOrElse(flags.connect, () => false);
       const lan = Option.getOrElse(flags.lan, () => true);
       const effectivePort = configuredPort(baseDir, Option.getOrUndefined(flags.port));
       yield* Console.log(
-        `Step 3/4 · Installing the background service (port ${effectivePort}, LAN ${lan ? "on" : "off"}, T3 Connect ${connect ? "on" : "off"})...`,
+        `Step 3/4 · Installing the background service (port ${effectivePort}, LAN ${lan ? "on" : "off"}${Option.match(flags.connect, { onNone: () => "", onSome: (on) => `, T3 Connect ${on ? "on" : "off"}` })})...`,
       );
       yield* runCloudCommand(
         { baseDir: flags.baseDir },
         setUp({
           baseDir: flags.baseDir,
-          connect: Option.some(connect),
+          // Without the flag a linked machine stays linked; a new one gets no T3 Connect, since
+          // naming a LAN choice turns off upstream's default.
+          connect: flags.connect,
           lan: Option.some(lan),
           yes: true,
           headless: flags.noBrowser,
