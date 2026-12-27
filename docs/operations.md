@@ -23,7 +23,7 @@ What `kiteport up` does:
 3. **Service** — reuses T3's launcher-based installer with Kiteport identity
    (`dev.kiteport.server` launchd label / `kiteport.service` systemd unit / `Kiteport` task). Extra
    options: `--port 3774`, `--lan` / `--no-lan` (default LAN on), `--connect` / `--no-connect`
-   (T3 Connect, default off), `--yes`, `--no-browser`.
+   (T3 Connect, off until you ask for it; see [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
 4. **Pairing** — waits for `http://127.0.0.1:<port>/.well-known/t3/environment`, then prints the
    pairing URL, app link and QR (same as `kiteport pair`).
 
@@ -48,7 +48,7 @@ the same `--base-dir` (or `KITEPORT_HOME`). A code from another home is not vali
 | `kiteport probe [--keep] [--json] [--prompt …] [--model …]`                                                  | Create one tiny cloud session, stream it, archive it, print request counts                                 |
 | `kiteport cleanup [--dry-run]`                                                                               | Archive Kiteport-created cloud sessions recorded on this machine                                           |
 | `kiteport uninstall`                                                                                         | Remove service, launchers and runtime versions (keeps `~/.kiteport/userdata` projects/threads/settings)    |
-| `kiteport connect …`                                                                                         | T3 Connect link commands (upstream)                                                                        |
+| `kiteport connect …`                                                                                         | T3 Connect link commands (upstream); see [T3 Connect](#t3-connect)                                         |
 
 ## Files and paths (`~/.kiteport` by default, override with `KITEPORT_HOME` / `--base-dir`)
 
@@ -108,8 +108,54 @@ wins. `0.1.17-kiteport.0` was released with them on; on that version set
 builds contain no trace endpoint or token, so none are sent.
 
 Inherited `T3CODE_*` variables are ignored for Kiteport's own documented defaults; some upstream
-feature flags still read `T3CODE_*` (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`). T3 Connect still reads
-the public relay identifiers baked in from `.env.example` (`T3CODE_CLERK_*`, `T3CODE_RELAY_URL`).
+feature flags still read `T3CODE_*` (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`). T3 Connect uses the
+public relay identifiers baked in from `.env.example` (`T3CODE_CLERK_*`, `T3CODE_RELAY_URL`); the
+same variables in the environment override them.
+
+## T3 Connect
+
+T3 Connect makes Kiteport reachable from your other devices without a pairing code or an open port.
+It uses T3's relay, your T3 account and a Cloudflare tunnel, and is off until you ask for it:
+
+```sh
+npx kiteport up --connect --no-browser   # prints a sign-in URL and code; approve on any device
+kiteport connect status                  # is it reachable from other devices?
+kiteport connect unlink                  # turn it off, keep the sign-in
+kiteport connect logout                  # turn it off and sign out
+```
+
+Devices signed in to the same T3 account then list an environment called `Kiteport` by themselves.
+
+Verified on 2026-12-27 on macOS arm64, next to a real T3 Code 0.1.18 service with its own T3 Connect
+link on the same machine:
+
+- A device-code sign-in linked a scratch home through the relay. The T3 Code desktop app (macOS) and
+  the iOS app each connected without a pairing code, and a message sent from the iPhone got its reply
+  from a new Claude cloud session.
+- The relay accepted Kiteport as another host on the account; nothing was refused.
+- The link survives `kiteport service restart` and running `kiteport up` again without `--connect`.
+  Only `--no-connect`, `connect unlink` and `connect logout` turn it off.
+- With T3 Connect off, pairing works on localhost and, with LAN on, over the LAN address.
+
+The app part ran on the published 1.1.2 with the values from `.env.example` in its environment. The
+service, restart, `up --connect` and pairing parts ran on an executable built with this fix, installed
+through the npm launcher.
+
+What to expect:
+
+- **Releases up to 1.1.2 have no T3 Connect.** They were built without the public relay values, so
+  `kiteport connect` says it is unavailable. Run `kiteport update` first.
+- After a first link the server waits up to 30 seconds before it contacts the relay. A service restart
+  was reachable again in about 2 seconds.
+- Unlinking and linking again creates a new tunnel behind the same address. `connect status` switched
+  between reachable and "Cloudflare has no live connection from this machine for the tunnel" for about
+  a minute, then stayed reachable. The same message can appear once in `boot-service.log` right after
+  a start. Wait a minute before you follow its advice to restart.
+- A free T3 account can link 3 host machines
+  ([upstream docs](./user/remote-access.md#more-machines-with-t3-chat)), and Kiteport counts as one
+  even when T3 Code on the same machine is linked too. If the relay refuses the link
+  (`environment_link_limit_exceeded`), deregister a host you no longer use, or pair over the LAN with
+  `kiteport up --lan` and `kiteport pair`. We did not reach the limit in this check.
 
 ## Running next to a real T3 Code server
 
@@ -201,11 +247,14 @@ To exercise the real app's Update button without publishing a release:
    last). The daily sentinel does this itself for its own patch releases.
    `.github/workflows/kiteport-release.yml` builds the web client/server bundle once, then on native runners for darwin-arm64, linux-x64,
    linux-arm64, win32-x64 and win32-arm64 builds the resource monitor, single executable and
-   archive, smoke-tests each archive (`--version` and a live `serve`), creates the GitHub Release
+   archive, smoke-tests each archive (`--version`, `connect` and a live `serve`), creates the GitHub Release
    with `SHA256SUMS`, and stages/publishes `kiteport@<version>` to npm via trusted publishing.
    If a build job ends as cancelled with "The job was not acquired by Runner", GitHub had no runner
    free and nothing was published: `gh run rerun <run-id> --failed -R kiteport/kiteport` finishes the
    same tag. npm can take a few minutes to list the version after the publish step succeeds.
+   Both build jobs copy `.env.example` to `.env`, which is how the public T3 Connect values get into
+   the web client and the executables. The release fails if either lacks them. To build with T3
+   Connect locally, make the same copy first; `.env` is gitignored.
 4. Verify the published paths:
    - On a clean home (`KITEPORT_HOME` in a scratch dir, unused port), `npx kiteport up` downloads
      the runtime, installs the service and prints a working pairing link.

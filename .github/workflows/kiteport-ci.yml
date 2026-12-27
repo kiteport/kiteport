@@ -76,6 +76,10 @@ jobs:
         shell: bash
         run: vp install
 
+      - name: Enable T3 Connect
+        shell: bash
+        run: cp .env.example .env
+
       - name: Build web client and server bundle
         shell: bash
         run: |
@@ -90,3 +94,11 @@ jobs:
           test -s index.html
           test -s .vite/manifest.json
           test -s third-party-licenses.json
+
+      - name: Check that T3 Connect is built in
+        shell: bash
+        run: |
+          key="$(sed -n 's/^T3CODE_CLERK_PUBLISHABLE_KEY=//p' .env.example)"
+          test -n "$key"
+          grep -rlF -- "$key" apps/server/dist/client/assets
+          node apps/server/dist/bin.mjs connect link --help | grep -F "kiteport connect link"
