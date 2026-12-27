@@ -4,9 +4,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -868,6 +870,47 @@ const collectMessages = (session: Pick<ClaudeAgentSdkQuerySession, "messages">, 
   );
 
 describe("CloudQueryRunner event stream", () => {
+  it.live("says which agent asks for permission, and names none for the main thread", () =>
+    Effect.gen(function* () {
+      const ask = (seq: number, toolUseId: string, agent: Record<string, string>) =>
+        streamEvent(seq, {
+          type: "control_request",
+          request_id: `request-${seq}`,
+          request: {
+            subtype: "can_use_tool",
+            tool_name: "Bash",
+            tool_use_id: toolUseId,
+            input: { command: "make" },
+            ...agent,
+          },
+        });
+      const harness = makeHarness((request, init) =>
+        request.path.endsWith("/events/stream")
+          ? sseResponse(
+              sseFrames([ask(1, "toolu_main", {}), ask(2, "toolu_agent", { agent_id: "task-1" })]),
+              init,
+              { holdOpen: true },
+            )
+          : jsonResponse({ data: [] }),
+      );
+      const askers = new Map<string, string | undefined>();
+      const input = streamOpenInput("native-1", "thread-1");
+      const bothAsked = yield* Deferred.make<void>();
+      const canUseTool: CanUseTool = async (_tool, _input, { toolUseID, agentID }) => {
+        askers.set(toolUseID, agentID);
+        if (askers.size === 2) Deferred.doneUnsafe(bothAsked, Effect.void);
+        return { behavior: "deny", message: "no" };
+      };
+      const session = yield* harness.runner.open({
+        ...input,
+        options: { ...input.options, canUseTool },
+      });
+      yield* Deferred.await(bothAsked);
+      yield* session.close;
+      expect(Object.fromEntries(askers)).toEqual({ toolu_main: undefined, toolu_agent: "task-1" });
+    }),
+  );
+
   it.live("reports the session id T3 opened, whatever id Claude Code uses in the VM", () =>
     Effect.gen(function* () {
       const stored = [

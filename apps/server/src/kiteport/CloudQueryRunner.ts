@@ -494,7 +494,12 @@ export function makeCloudQueryRunner(
             const result = await canUseTool(
               toolName as Parameters<CanUseTool>[0],
               toolInput as Parameters<CanUseTool>[1],
-              { signal: abort.signal, toolUseID } as Parameters<CanUseTool>[2],
+              {
+                signal: abort.signal,
+                toolUseID,
+                // A background agent can ask after its turn has ended; only its id says who asks.
+                ...(typeof request.agent_id === "string" ? { agentID: request.agent_id } : {}),
+              } as Parameters<CanUseTool>[2],
             );
             decision = result ?? { behavior: "deny", message: "No decision was made." };
           } catch (cause) {
