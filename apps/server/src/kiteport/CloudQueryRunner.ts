@@ -37,8 +37,9 @@ import { prepareCloudSdkUserMessage } from "./CloudAttachments.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import type { AskCloudSession } from "./CloudSessionTitles.ts";
 import { normalizeGitHubRemoteUrl, syncLocalMirror } from "./LocalMirrorSync.ts";
-import { HeldOutsidePrompts, markOutsidePrompt } from "./OutsideMessages.ts";
+import { HeldOutsidePrompts } from "./OutsideMessages.ts";
 import { OwnedSessionFollow } from "./OwnedSessionFollow.ts";
+import { ReplyTracker, toSdkMessage } from "./StoredReplies.ts";
 import { getThreadRefreshSignals } from "./ThreadRefreshSignals.ts";
 
 type StreamEntry =
@@ -536,17 +537,17 @@ export function makeCloudQueryRunner(
         try: () => ensureCloudSession(input),
         catch: (cause) => runnerError("open", cause),
       });
-      const existingEvents = store.getEvents(resolved.cloudSessionId);
-      const highestStored =
-        existingEvents.length > 0
-          ? Number(existingEvents[existingEvents.length - 1]!.sequenceNum)
-          : 0;
+      // Events stored behind a gap were never handed over, so they are still to come.
+      const storedCursor = store.getCursor(resolved.cloudSessionId);
+      const existingEvents = store
+        .getEvents(resolved.cloudSessionId)
+        .filter((event) => Number(event.sequenceNum) <= storedCursor);
       const state: OpenState = {
         closed: false,
         cloudSessionId: resolved.cloudSessionId,
         workerStatus: "idle",
         settled: true,
-        apiCursor: highestStored,
+        apiCursor: storedCursor,
         wake: undefined,
         fiber: undefined,
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- plain async fetchEvents takes an AbortSignal that outlives one Effect step
@@ -562,10 +563,12 @@ export function makeCloudQueryRunner(
       const outsidePrompts = new HeldOutsidePrompts((uuid) =>
         store.isPromptShown(state.cloudSessionId, uuid),
       );
-      // Pick up prompts that were still unanswered when the session was last closed.
+      const replies = new ReplyTracker(store, state.cloudSessionId);
+      // Pick up unanswered prompts and an unfinished reply from when the session was last closed.
       for (const event of existingEvents) {
         outsidePrompts.release(event);
         outsidePrompts.hold(event);
+        replies.track(event, []);
       }
       if (config.sessionScope === "owned") {
         const owned = new OwnedSessionFollow({
@@ -723,14 +726,6 @@ export function makeCloudQueryRunner(
         }).pipe(Effect.ignore);
       }
 
-      // Claude Code in the VM has its own session id, and `/clear` changes it. ClaudeAdapter moves
-      // the thread to any new id it sees, but the turn, its resume marker and the session link keep
-      // the id T3 opened, so after a restart T3 would hand off the context instead of resuming.
-      const toSdkMessage = (payload: CloudEventEnvelope["payload"]): SDKMessage =>
-        (typeof payload.session_id === "string"
-          ? { ...payload, session_id: resolved.nativeSessionId }
-          : payload) as unknown as SDKMessage;
-
       const handleEvent = async (event: CloudEventEnvelope): Promise<void> => {
         const payload = event.payload;
         const type = typeof payload.type === "string" ? payload.type : "";
@@ -797,13 +792,11 @@ export function makeCloudQueryRunner(
             runLog(Effect.logWarning("Could not sync the worktree", { cause }));
           });
         }
-        for (const [held, prompt] of outsidePrompts.release(event)) {
-          const message = toSdkMessage(held.payload);
-          markOutsidePrompt(message, prompt);
-          Queue.offerUnsafe(queue, { _tag: "message", message });
-        }
-        if (outsidePrompts.hold(event)) return;
-        Queue.offerUnsafe(queue, { _tag: "message", message: toSdkMessage(payload) });
+        const frames = outsidePrompts.framesOf(event, (raw) =>
+          toSdkMessage(raw, resolved.nativeSessionId),
+        );
+        replies.track(event, frames);
+        for (const message of frames) Queue.offerUnsafe(queue, { _tag: "message", message });
       };
 
       /** Deliver the gap-free stored prefix after `apiCursor` in sequence order. */
@@ -994,7 +987,7 @@ export function makeCloudQueryRunner(
               // Recorded first: the event stream can echo the message before the request returns.
               const uuid =
                 typeof sdkMessage.uuid === "string" ? sdkMessage.uuid : NodeCrypto.randomUUID();
-              store.markPromptShown(state.cloudSessionId, uuid);
+              store.markPromptSent(state.cloudSessionId, uuid);
               await client.sendSdkUserMessage(state.cloudSessionId, { ...sdkMessage, uuid });
               onQueued?.();
               state.workerStatus = "running";

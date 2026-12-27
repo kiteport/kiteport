@@ -239,13 +239,6 @@ export function promptFromEvent(event: CloudEventEnvelope): CloudPrompt | undefi
   };
 }
 
-/** Uuids of the prompts a worker event answers. A turn's first event names every prompt it read. */
-export function answeredPromptUuids(event: CloudEventEnvelope): ReadonlyArray<string> {
-  const { user_message_uuids: uuids, user_message_uuid: uuid } = event.payload;
-  const named = Array.isArray(uuids) ? uuids : [uuid];
-  return named.filter((value): value is string => typeof value === "string");
-}
-
 /**
  * Map a Claude Code cloud event log to the conversation shown in an imported T3 thread:
  * user/assistant text, thinking, and tool calls paired with their results. Tool-result user

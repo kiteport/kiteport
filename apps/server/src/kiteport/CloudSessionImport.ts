@@ -294,6 +294,9 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
         const prompt = promptFromEvent(event);
         if (prompt !== undefined) runtime.store.markPromptShown(cloudSessionId, prompt.uuid);
       }
+      for (const reply of runtime.store.listUnshownReplies()) {
+        if (reply.sessionId === cloudSessionId) runtime.store.markReplyShown(reply);
+      }
       linkSession(threadId, nativeSessionId);
       return written ? transcript.length : 0;
     });

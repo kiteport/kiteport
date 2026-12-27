@@ -460,7 +460,7 @@ describe("CloudQueryRunner", () => {
           message: { role: "user", content: [{ type: "text", text: `text of ${uuid}` }] },
         });
       store.linkSession("native-1", "session_test", "thread-1");
-      store.markPromptShown("session_test", "from-t3");
+      store.markPromptSent("session_test", "from-t3");
       store.ingestEvents("session_test", [prompt(1, "from-t3"), prompt(2, "outside")]);
       client.events.push(
         event(3, "worker", {
@@ -486,6 +486,25 @@ describe("CloudQueryRunner", () => {
         Effect.ensuring(Effect.sync(() => store.close())),
       );
     }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
+  );
+
+  it.effect("hands over events that were stored behind a gap when the session was closed", () =>
+    Effect.gen(function* () {
+      const { runner, client, store } = makeRunner();
+      const reply = (sequence: number) =>
+        event(sequence, "worker", { type: "assistant", uuid: `reply-${sequence}` });
+      store.linkSession("native-1", "session_test", "thread-1");
+      store.ingestEvents("session_test", [reply(1), reply(3)]);
+      client.events.push(reply(1), reply(2), reply(3));
+      const session = yield* runner.open(openInput());
+      yield* Effect.gen(function* () {
+        const messages = yield* session.messages.pipe(Stream.take(2), Stream.runCollect);
+        expect(messages.map((message) => message.uuid)).toEqual(["reply-2", "reply-3"]);
+      }).pipe(
+        Effect.ensuring(Effect.suspend(() => session.close).pipe(Effect.ignore)),
+        Effect.ensuring(Effect.sync(() => store.close())),
+      );
+    }),
   );
 
   it.effect("surfaces cloud direct-execution rejection from callMcpTool", () =>

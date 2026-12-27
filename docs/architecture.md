@@ -82,6 +82,15 @@ scripts.
   turn and it shows there. A prompt Claude has not read yet does not show, and only its text does,
   not its attachments. Unlike other wakes, the run that answers it does not take over the start time
   of the run before it: "Working for" counts from its own start.
+- **`StoredReplies.ts`** and **`StoredReplyRuns.ts`**: a reply that T3 did not ask for (to an outside
+  prompt, or a background wake) survives a restart while its run is queued. `ClaudeAdapter` keeps
+  such a reply only in memory, and T3's recovery cancels the run. The event store therefore lists each
+  one in `unshown_replies` from the moment its `init` is stored until a run shows one of its frames.
+  At startup, `StoredReplyRuns` queues a new wake run for what is left, and `ClaudeAdapter` takes the
+  frames from the store when that run starts, ahead of anything that arrived since. Cancelling the
+  queued run (Stop) drops the reply for good; the cancels of T3's recovery are told apart by their
+  command id, `command:runtime-reconcile:`. A run is queued mostly while the checkpoint of the run
+  before it is captured. A reply Claude gives while T3's own run is active shows in that run.
 - **`ClaudeCloudDriver.ts`**: `claudeAgent` driver registration (the only built-in driver). Its
   snapshot reports Claude Code ready/authenticated with the Claude model catalog, an honest message
   when not logged in, and cached Claude plan usage windows when observed.

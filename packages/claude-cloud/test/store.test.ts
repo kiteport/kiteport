@@ -126,6 +126,31 @@ describe("CloudStore", () => {
     store.close();
   });
 
+  it("counts a reply T3 did not ask for as unshown until it is marked", () => {
+    const store = new CloudStore({ path: ":memory:", now: () => 1 });
+    const init = (seq: number, ...uuids: ReadonlyArray<string>) =>
+      event(seq, { type: "system", subtype: "init", user_message_uuids: uuids });
+    store.markPromptSent("cse_a", "from-t3");
+    // An imported prompt is in the thread already, but its reply can still be to come.
+    store.markPromptShown("cse_a", "imported");
+    store.ingestEvents("cse_a", [
+      init(1, "from-t3"),
+      init(2, "outside"),
+      init(3, "outside-too", "from-t3"),
+      init(4),
+      event(5),
+      init(6, "imported"),
+    ]);
+    const starts = () => store.listUnshownReplies().map(({ startSeq }) => startSeq);
+    expect(starts()).toEqual([2, 4, 6]);
+
+    store.markReplyShown({ sessionId: "cse_a", startSeq: 2 });
+    // Reconciling a gap reads the whole log again.
+    store.ingestEvents("cse_a", [init(2, "outside"), init(4)]);
+    expect(starts()).toEqual([4, 6]);
+    store.close();
+  });
+
   it("persists events and session links to disk across opens", async () => {
     const fs = await import("node:fs");
     const dir = `${process.env.TMPDIR ?? "/tmp"}/kiteport-store-test-${Date.now()}-${Math.random()}`;
