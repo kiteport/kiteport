@@ -17,8 +17,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { sendingTelemetryTier } from "@t3tools/contracts/server";
-import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_TELEMETRY_TIER,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 
+import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -89,7 +93,8 @@ const sentBy = <E>(
               Layer.succeed(HostProcess.Architecture, "arm64"),
               Layer.succeed(HttpClient.HttpClient, client),
               ManagedPolicy.layerTest(policy),
-              ServerSettings.layerTest(settings),
+              // Kiteport: these tests start from upstream's default level, not from Off.
+              ServerSettings.layerTest({ telemetryTier: "minimal", ...settings }),
             ),
           ),
         ),
@@ -153,6 +158,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         clientType: "cli-web-client",
       });
       assert.notInclude(JSON.stringify(batches), "Acme-Client-Secret-Ubuntu");
+    }),
+  );
+
+  it.effect("sends nothing until the user turns it on", () =>
+    Effect.gen(function* () {
+      const sent = (env: NodeJS.ProcessEnv) =>
+        sentBy(
+          (analytics) =>
+            Effect.gen(function* () {
+              delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+              yield* analytics.record("provider.turn.completed", TURN);
+              yield* analytics.flush;
+            }),
+          { env, settings: { telemetryTier: DEFAULT_TELEMETRY_TIER } },
+        );
+      assert.deepEqual(yield* sent({}), []);
+      assert.deepEqual(yield* sent({ T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" }), []);
+      const optedIn = yield* sent({ T3CODE_TELEMETRY_ENABLED: "true" });
+      assert.deepEqual(optedIn.map(eventNames), [["provider.turn.completed"]]);
+      assert.equal(optedIn[0]?.context.appVersion, packageJson.t3codeBase);
     }),
   );
 

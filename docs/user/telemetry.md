@@ -1,7 +1,7 @@
 # Product usage data and diagnostics
 
-> **Kiteport:** this page describes stock T3 Code. Kiteport servers send no product usage events
-> unless you set `T3CODE_TELEMETRY_ENABLED=true`.
+> **Kiteport:** this page describes stock T3 Code. A Kiteport server starts at **Off**, not Minimal,
+> and sends no product usage events until you raise its level or set `T3CODE_TELEMETRY_ENABLED=true`.
 
 Choose **Off**, **Minimal** (the default), or **Full** for telemetry. Usage events do not include prompts, responses or file contents. You can include conversation text in an [agent feedback](#agent-feedback) report that you preview and approve.
 
