@@ -41,34 +41,37 @@ Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/
     `2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`, downloaded 2026-12-22)
     with its `strings-main.txt`, `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256`
     (the `extracted/Payload/Claude.app/` bundle is kept in the local gitignored copy only)
-- Android APK set: `android/1.261224.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
-  `1.261224.19`, versionCode `26122419`, downloaded 2026-12-26 from Google Play via `goopdl` 2.0.5
+- Android APK set: `android/1.261225.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
+  `1.261225.19`, versionCode `26122519`, downloaded 2026-12-27 from Google Play via `goopdl` 2.0.5
   and the anonymous Aurora dispenser):
-  - `Claude-1.261224.19-base.apk` — 74,232,066 bytes, SHA-256
-    `0536602532753f74cfbbc7f831edf413d9379bf93ca2749f4462f6bda47a6289`
-  - `Claude-1.261224.19-config.arm64_v8a.apk` — 10,003,376 bytes, SHA-256
-    `6e45cd883940b952206392bc66905267273e0fd785751de7729169348adddfbc`
-  - `Claude-1.261224.19-config.xxhdpi.apk` — 57,242 bytes, SHA-256
-    `e1cd3696972bdc7b6194e830323da71d3788b16bd2accfec189e65ea14af2bef`
+  - `Claude-1.261225.19-base.apk` — 74,580,226 bytes, SHA-256
+    `93dc21c5c5c0d602cb066989fc3d101b722c794286a9c0a7a090f50bde80202e`
+  - `Claude-1.261225.19-config.arm64_v8a.apk` — 10,118,064 bytes, SHA-256
+    `d7723c9619e833e82999933bb680b46ea36b2fb2d5b092325bc3f4e1ab120b27`
+  - `Claude-1.261225.19-config.xxhdpi.apk` — 57,242 bytes, SHA-256
+    `ebbcf6f4d6bb416f8deb585326b1952004a0b5e73b0921d1183fe164450a1bc9`
 - Android analysis artifacts kept beside the APKs: `extracted/` (base + both splits), `jadx/`
   (sources + decoded resources), `AndroidManifest.xml`, `strings-dex.txt`, `strings-libs.txt`,
   `analysis.json`, `SHA256`
-- previous Android APK sets for history: `android/1.261223.19/` (version `1.261223.19`,
-  versionCode `26122319`, base 73,531,650 bytes, splits 7,414,704 / 57,242 bytes),
-  `android/1.261222.19/` (version `1.261222.19`, versionCode `26122219`, base 73,998,652 bytes,
-  splits 7,381,936 / 57,242 bytes) and `android/1.261221.19/` (version `1.261221.19`, versionCode
-  `26122119`, base 74,825,452 bytes, splits 7,676,925 / 57,242 bytes), same analysis artifacts
+- previous Android APK sets for history: `android/1.261224.19/` (version `1.261224.19`,
+  versionCode `26122419`, base 74,232,066 bytes, splits 10,003,376 / 57,242 bytes),
+  `android/1.261223.19/` (version `1.261223.19`, versionCode `26122319`, base 73,531,650 bytes,
+  splits 7,414,704 / 57,242 bytes), `android/1.261222.19/` (version `1.261222.19`, versionCode
+  `26122219`, base 73,998,652 bytes, splits 7,381,936 / 57,242 bytes) and `android/1.261221.19/`
+  (version `1.261221.19`, versionCode `26122119`, base 74,825,452 bytes, splits 7,676,925 / 57,242
+  bytes), same analysis artifacts
 - other decompiler output / extracted bundles / string dumps / raw HARs (kept on the NAS, not in git)
 - probe-written metadata and any downloaded binaries
 
 NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261223.19/`,
 `.../ios/1.261221.51/`, `.../ios/1.261221.19/` and `.../ios/1.261218.19/` (previous), and
-`.../android/1.261224.19/` plus `.../android/1.261223.19/`, `.../android/1.261222.19/` and
-`.../android/1.261221.19/` (previous); local gitignored copies at
+`.../android/1.261225.19/` plus `.../android/1.261224.19/`, `.../android/1.261223.19/`,
+`.../android/1.261222.19/` and `.../android/1.261221.19/` (previous); local gitignored copies at
 `~/kiteport/tmp/mobile-apps/ios/1.261223.19/`, `~/kiteport/tmp/mobile-apps/ios/1.261221.51/`,
 `~/kiteport/tmp/mobile-apps/ios/1.261221.19/`, `~/kiteport/tmp/mobile-apps/ios/1.261218.19/`,
-`~/kiteport/tmp/mobile-apps/android/1.261224.19/`, `~/kiteport/tmp/mobile-apps/android/1.261223.19/`,
-`~/kiteport/tmp/mobile-apps/android/1.261222.19/` and `~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
+`~/kiteport/tmp/mobile-apps/android/1.261225.19/`, `~/kiteport/tmp/mobile-apps/android/1.261224.19/`,
+`~/kiteport/tmp/mobile-apps/android/1.261223.19/`, `~/kiteport/tmp/mobile-apps/android/1.261222.19/`
+and `~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
 
 The mobile probe (`scripts/kiteport/compat-probe.mjs --check-mobile`) writes refreshed artifacts to
 `KITEPORT_MOBILE_ARTIFACT_DIR` (default `~/.kiteport/mobile-apps/`; the T3 Code sentinel sets
