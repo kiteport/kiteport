@@ -1,5 +1,8 @@
 import type { CloudEventEnvelope, CloudStore } from "@kiteport/claude-cloud";
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   clampPercent,
   makeUnavailableUsageLimits,

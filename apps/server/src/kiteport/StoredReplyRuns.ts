@@ -1,10 +1,6 @@
-import {
-  CommandId,
-  MessageId,
-  ProviderDriverKind,
-  ThreadId,
-  type OrchestrationV2StoredEvent,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

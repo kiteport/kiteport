@@ -5,7 +5,8 @@ import {
   type CloudEventEnvelope,
   type CloudPrompt,
 } from "@kiteport/claude-cloud";
-import type { MessageId, ProviderDriverKind, ProviderTurnId } from "@t3tools/contracts";
+import type { MessageId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { IdAllocatorV2Derive } from "@t3tools/provider-core/server/IdAllocator";
 import type {
   ProviderAdapterEvent,

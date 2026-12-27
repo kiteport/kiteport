@@ -1,14 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import { CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   USAGE_CONTRACT_VERSION,
   UsageDay,
   UsageSummary,
-  type EnvironmentId,
-  type ServerSettings,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

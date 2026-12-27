@@ -146,7 +146,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   // The desktop app keeps its own: it cannot run the server's `check`, and may run without a server.
   const savedPath = path.join(
     yield* HostProcess.HomeDirectory,
-    ".t3",
+    ".kiteport",
     `${check === undefined ? "desktop-" : ""}managed-policy.jwt`,
   );
   const verify = Effect.fnUntraced(function* (token: string) {

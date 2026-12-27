@@ -66,11 +66,15 @@ const LogLevelFromString = Schema.String.pipe(
 );
 
 const EnvServerConfig = Config.all({
-  logLevel: Config.schema(LogLevelFromString, "KITEPORT_LOG_LEVEL").pipe(Config.withDefault("Info")),
+  logLevel: Config.schema(LogLevelFromString, "KITEPORT_LOG_LEVEL").pipe(
+    Config.withDefault("Info"),
+  ),
   traceMinLevel: Config.schema(LogLevelFromString, "KITEPORT_TRACE_MIN_LEVEL").pipe(
     Config.withDefault("Info"),
   ),
-  traceTimingEnabled: Config.Boolean("KITEPORT_TRACE_TIMING_ENABLED").pipe(Config.withDefault(true)),
+  traceTimingEnabled: Config.Boolean("KITEPORT_TRACE_TIMING_ENABLED").pipe(
+    Config.withDefault(true),
+  ),
   traceFile: traceFileConfig,
   traceMaxBytes: Config.Int("KITEPORT_TRACE_MAX_BYTES").pipe(Config.withDefault(10 * 1024 * 1024)),
   traceMaxFiles: traceMaxFilesConfig,

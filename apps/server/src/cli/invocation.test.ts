@@ -100,9 +100,9 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       ).toBe("sudo /opt/t3/t3 browser setup");
 
       // The POSIX install script execs the versioned runtime instead of symlinking it.
-      const runtime = path.join(home, "data/runtime/versions/1.0.0/t3");
-      const otherRuntime = path.join(home, "data/runtime/versions/0.9.0/t3");
-      const runtimeAlias = path.join(home, ".t3/runtime/versions/1.0.0/t3");
+      const runtime = path.join(home, "data/runtime/versions/1.0.0/kiteport");
+      const otherRuntime = path.join(home, "data/runtime/versions/0.9.0/kiteport");
+      const runtimeAlias = path.join(home, ".t3/runtime/versions/1.0.0/kiteport");
       const installBin = path.join(home, "install-bin");
       yield* fs.makeDirectory(path.dirname(runtime), { recursive: true });
       yield* fs.makeDirectory(path.dirname(otherRuntime), { recursive: true });
@@ -110,23 +110,25 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       yield* fs.writeFileString(runtime, "", { mode: 0o755 });
       yield* fs.writeFileString(otherRuntime, "", { mode: 0o755 });
       yield* fs.symlink(path.join(home, "data"), path.join(home, ".t3"));
-      const installLauncher = path.join(installBin, "t3");
+      const installLauncher = path.join(installBin, "kiteport");
       const installed = { node: runtime, entry: runtime, executable: true, path: installBin };
       yield* fs.writeFileString(installLauncher, posixLauncherScript(runtimeAlias), {
         mode: 0o755,
       });
-      expect(yield* rootCommand(installed)).toBe('sudo env "PATH=$PATH" t3 browser setup');
+      expect(yield* rootCommand(installed)).toBe('sudo env "PATH=$PATH" kiteport browser setup');
       const launcherAlias = path.join(home, "launcher-alias");
       yield* fs.makeDirectory(launcherAlias, { recursive: true });
-      yield* fs.symlink(installLauncher, path.join(launcherAlias, "t3"));
+      yield* fs.symlink(installLauncher, path.join(launcherAlias, "kiteport"));
       expect(yield* rootCommand({ ...installed, path: launcherAlias })).toBe(
-        'sudo env "PATH=$PATH" t3 browser setup',
+        'sudo env "PATH=$PATH" kiteport browser setup',
       );
       yield* fs.writeFileString(installLauncher, posixLauncherScript(otherRuntime), {
         mode: 0o755,
       });
       expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
-      yield* fs.writeFileString(installLauncher, posixLauncherScript("./t3"), { mode: 0o755 });
+      yield* fs.writeFileString(installLauncher, posixLauncherScript("./kiteport"), {
+        mode: 0o755,
+      });
       expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
 
       // A global npm launcher runs the downloaded executable; PATH's `t3` is that launcher.
@@ -282,8 +284,8 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const baseDir = path.join(root, ".t3");
-      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/t3");
-      const launcher = path.join(root, "real/bin/t3");
+      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/kiteport");
+      const launcher = path.join(root, "real/bin/kiteport");
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.makeDirectory(path.join(root, "alias"));
@@ -291,9 +293,9 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.writeFileString(executable, "", { mode: 0o755 });
       yield* fs.symlink(path.join(root, "data/t3"), baseDir);
       // `..` in a relative target counts from the link's real directory, not the one PATH named.
-      yield* fs.symlink("../../.t3/runtime/versions/1.0.0/t3", launcher);
+      yield* fs.symlink("../../.t3/runtime/versions/1.0.0/kiteport", launcher);
       yield* fs.symlink(path.dirname(launcher), path.join(root, "bin"));
-      yield* fs.symlink("../bin/t3", path.join(root, "alias/t3"));
+      yield* fs.symlink("../bin/kiteport", path.join(root, "alias/kiteport"));
       yield* fs.symlink("b", path.join(root, "loop/a"));
       yield* fs.symlink("a", path.join(root, "loop/b"));
       const resolve = (invokedAs: string) =>
@@ -307,7 +309,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
           Effect.provideService(HostProcess.Platform, "linux"),
         );
 
-      expect(yield* resolve("t3")).toEqual({ kind: "t3-launcher", launcher, baseDir });
+      expect(yield* resolve("kiteport")).toEqual({ kind: "t3-launcher", launcher, baseDir });
       expect(yield* resolve(path.join(root, "loop/a"))).toBeNull();
     }),
   );

@@ -7,7 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -26,6 +26,7 @@ const ALLOWED: Record<string, readonly [lines: number | null, why: string]> = {
   "apps/server/src/cli/pair.ts": [1, "label of a pairing link"],
   "apps/server/src/cli/thread.ts": [1, "label of a CLI session"],
   "apps/server/src/cli/up.ts": [8, "examples of `up` and `status`, which Kiteport replaces"],
+  "apps/server/src/cli/usage.ts": [1, "label of a CLI session"],
   "apps/server/src/cli/workflow.ts": [1, "label of a CLI session"],
   "apps/server/src/feedback/FeedbackReport.ts": [null, "command names a report may contain"],
   "apps/server/src/mcp/toolkits/feedback/tools.ts": [1, "tells agents what a report can be about"],
@@ -33,7 +34,7 @@ const ALLOWED: Record<string, readonly [lines: number | null, why: string]> = {
   "apps/server/src/triage/triagePrompt.ts": [6, "upstream's playbook, read by the triage agent"],
   "apps/web/src/components/HostedEmptyState.tsx": [2, "only on app.t3.codes"],
   "apps/web/src/components/InstallT3Commands.tsx": [2, "only on app.t3.codes"],
-  "apps/web/src/components/auth/ConnectAgentSurface.tsx": [1, "renamed by KiteportCommand"],
+  "apps/web/src/components/auth/ConnectAgentSurface.tsx": [2, "renamed by KiteportCommand"],
   "apps/web/src/components/cloud/ConnectCliAuthSurface.tsx": [1, "only on app.t3.codes"],
   "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx": [1, "renamed by commandsOn"],
   "apps/web/src/components/settings/AddEnvironmentDialog.tsx": [1, "another machine"],

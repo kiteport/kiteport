@@ -32,7 +32,7 @@ export class WrappedService extends Context.Service<
     /** This machine's year, from T3 Code's own history. Reads no provider files. */
     readonly read: () => Effect.Effect<WrappedHistory, WrappedReadError>;
   }
->()("t3/wrapped/WrappedService") {}
+>()("kiteport/wrapped/WrappedService") {}
 
 interface PromptRow {
   readonly messageId: string;

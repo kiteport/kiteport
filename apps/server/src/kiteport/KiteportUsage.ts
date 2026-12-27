@@ -9,7 +9,7 @@ import {
   type UsagePricing,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import {
   parseTimestampMs,
   tokenCount,
@@ -310,7 +310,11 @@ export const make = Effect.fn("KiteportUsage.make")(function* (
     } satisfies UsageSummary;
   });
 
-  return UsageService.of({ readSummary, refreshRates: Effect.succeed(pricing) });
+  return UsageService.of({
+    readSummary,
+    refreshRates: Effect.succeed(pricing),
+    readRates: Effect.succeed(null),
+  });
 });
 
 export const layer = Layer.effect(

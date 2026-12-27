@@ -607,7 +607,7 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
 // may get a fixed time.
 const HASHED_WEB_ASSET = /^client\/assets\/[^/]+-[\w-]{8}(\.[^/]+)?$/;
 const changesEveryRelease = (name: string) =>
-  name === "t3" ||
+  name === "kiteport" ||
   (/^client\/(?!assets$)/.test(name) &&
     (!HASHED_WEB_ASSET.test(name) || /\.(js|css|json)$/.test(name)));
 const changesOften = (name: string) => /^node_modules\/@cursor(\/|$)/.test(name);

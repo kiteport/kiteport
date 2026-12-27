@@ -204,9 +204,11 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* fs.symlink(path.join(root, "bin"), binJunction);
       const otherWinBin = path.join(root, "other-win-bin");
       yield* fs.makeDirectory(otherWinBin);
-      yield* fs.writeFileString(path.join(otherWinBin, "t3.exe"), "");
+      yield* fs.writeFileString(path.join(otherWinBin, "kiteport.exe"), "");
       const windowsOnPath = (PATH: string) =>
         provide(installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")), { PATH });
+      // macOS finds a file under the uppercase extensions of PATHEXT too.
+      const lowerExe = (file: string | null | undefined) => file?.replace(/\.EXE$/, ".exe");
       const viaJunction = yield* windowsOnPath(`${binJunction};${otherWinBin}`);
       assert.isTrue(viaJunction.onPath);
       assert.isUndefined(viaJunction.shadowedBy);
@@ -216,7 +218,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
             realPath: (target) =>
-              target === path.join(binJunction, "t3.cmd")
+              target === path.join(binJunction, "kiteport.cmd")
                 ? fs.realPath(target).pipe(Effect.map((real) => real.toUpperCase()))
                 : fs.realPath(target),
           }),
@@ -227,15 +229,15 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.isUndefined(viaJunctionCased.shadowedBy);
       const shadowedWin = yield* windowsOnPath(`${otherWinBin};${binJunction}`);
       assert.isFalse(shadowedWin.onPath);
-      assert.equal(shadowedWin.shadowedBy, path.join(otherWinBin, "t3.exe"));
+      assert.equal(lowerExe(shadowedWin.shadowedBy), path.join(otherWinBin, "kiteport.exe"));
       // A higher-precedence t3.exe in binDir (direct or junctioned) still shadows t3.cmd.
       const directBinDir = path.join(root, "bin");
-      const sameDirExe = path.join(directBinDir, "t3.exe");
+      const sameDirExe = path.join(directBinDir, "kiteport.exe");
       yield* fs.writeFileString(sameDirExe, "");
       for (const candidateDir of [binJunction, directBinDir]) {
         const shadowedSameDir = yield* windowsOnPath(`${candidateDir};${otherWinBin}`);
         assert.isFalse(shadowedSameDir.onPath);
-        assert.equal(shadowedSameDir.shadowedBy, path.join(candidateDir, "t3.exe"));
+        assert.equal(lowerExe(shadowedSameDir.shadowedBy), path.join(candidateDir, "kiteport.exe"));
         const cmdFirst = yield* provide(
           installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")),
           { PATH: `${candidateDir};${otherWinBin}`, PATHEXT: ".CMD;.EXE" },
@@ -268,18 +270,18 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         const { root, runtimeDir, executable, link, provide } = yield* setup;
         const alias = path.join(root, "alias");
         const binDir = path.dirname(link);
-        const pruned = path.join(alias, "runtime/versions/0.0.1/t3");
-        const desktop = path.join(alias, "bin/t3");
+        const pruned = path.join(alias, "runtime/versions/0.0.1/kiteport");
+        const desktop = path.join(alias, "bin/kiteport");
         const outside = path.join(root, "outside");
         yield* fs.symlink(path.join(root, ".t3"), alias);
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.makeDirectory(path.join(outside, "d0/d1/d2"), { recursive: true });
         yield* fs.makeDirectory(path.join(outside, "bin"));
-        yield* fs.writeFileString(path.join(outside, "t3"), "", { mode: 0o755 });
-        yield* fs.writeFileString(path.join(outside, "bin/t3"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "kiteport"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "bin/kiteport"), "", { mode: 0o755 });
         yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
         yield* fs.makeDirectory(path.join(runtimeDir, "versions/0.0.1\\tools"));
-        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/t3"), "", {
+        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/kiteport"), "", {
           mode: 0o755,
         });
 
@@ -297,44 +299,44 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         yield* replaced(
           fs.writeFileString(
             link,
-            posixLauncherScript(`${root}/./.t3/runtime/versions/${VERSION}/t3`),
+            posixLauncherScript(`${root}/./.t3/runtime/versions/${VERSION}/kiteport`),
           ),
         );
         yield* replaced(
           fs.writeFileString(
             link,
-            posixLauncherScript(`${root}/bin/../.t3/runtime/versions/${VERSION}/t3`),
+            posixLauncherScript(`${root}/bin/../.t3/runtime/versions/${VERSION}/kiteport`),
           ),
         );
-        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/t3`, link));
+        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/kiteport`, link));
 
         const rejected = [
           // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
-          `${alias}/runtime/versions/evil/../0.0.1/t3`,
-          `${alias}/runtime/versions/evil/../${VERSION}/t3`,
-          `${alias}/runtime/versions/evil/../../../bin/t3`,
-          `${alias}/runtime/versions/missing/../0.0.1/t3`,
+          `${alias}/runtime/versions/evil/../0.0.1/kiteport`,
+          `${alias}/runtime/versions/evil/../${VERSION}/kiteport`,
+          `${alias}/runtime/versions/evil/../../../bin/kiteport`,
+          `${alias}/runtime/versions/missing/../0.0.1/kiteport`,
           // On POSIX this is one literal filename in binDir, not a path up to the runtime.
-          "..\\.t3\\runtime\\versions\\0.0.1\\t3",
-          "../alias/runtime/versions/0.0.1\\t3",
+          "..\\.t3\\runtime\\versions\\0.0.1\\kiteport",
+          "../alias/runtime/versions/0.0.1\\kiteport",
           // A backslash inside the version directory, followed by a real separator.
-          "../alias/runtime/versions/0.0.1\\tools/t3",
-          path.join(outside, "t3"),
+          "../alias/runtime/versions/0.0.1\\tools/kiteport",
+          path.join(outside, "kiteport"),
         ];
         for (const bad of rejected) {
           yield* fs.remove(link, { force: true });
           yield* fs.symlink(bad, link);
           const error = yield* provide(installCli()).pipe(Effect.flip);
-          assert.include(error.message, "Another t3 is already at", bad);
+          assert.include(error.message, "Another kiteport is already at", bad);
         }
 
         // A desktop launcher that is itself a link to a foreign binary is not ours.
         yield* fs.makeDirectory(path.join(root, ".t3/bin"));
-        yield* fs.symlink(path.join(outside, "t3"), path.join(root, ".t3/bin/t3"));
+        yield* fs.symlink(path.join(outside, "kiteport"), path.join(root, ".t3/bin/kiteport"));
         yield* fs.remove(link);
         yield* fs.symlink(desktop, link);
         const hijacked = yield* provide(installCli()).pipe(Effect.flip);
-        assert.include(hijacked.message, "Another t3 is already at");
+        assert.include(hijacked.message, "Another kiteport is already at");
       }),
   );
 

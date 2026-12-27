@@ -556,11 +556,11 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         [" trace ", "Trace"],
       ] as const) {
         expect(
-          yield* resolveLevels({ T3CODE_LOG_LEVEL: value, T3CODE_TRACE_MIN_LEVEL: value }),
+          yield* resolveLevels({ KITEPORT_LOG_LEVEL: value, KITEPORT_TRACE_MIN_LEVEL: value }),
         ).toEqual([level, level]);
       }
 
-      const error = yield* resolveLevels({ T3CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
+      const error = yield* resolveLevels({ KITEPORT_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
       expect(String(error)).toContain("Invalid log level. Use one of:");
     }),
   );

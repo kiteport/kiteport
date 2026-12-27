@@ -1177,6 +1177,9 @@ export function makeCloudQueryRunner(
         }),
 
         exited: Effect.void,
+
+        // The agent's servers run in the cloud VM, which closing this session does not stop.
+        hasListeningServer: Effect.succeed(false),
       };
 
       return session;
