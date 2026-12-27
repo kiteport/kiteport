@@ -290,6 +290,7 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
       );
       // If Claude answers the prompt only after the import, the thread shows it already.
       expect(store.isPromptShown("session_abc", "imported-prompt")).toBe(true);
+      expect(store.listUnshownReplies()).toEqual([]);
       expect(requests.filter((request) => request.includes("/events")).length).toBe(1);
       expect(requests.every((request) => !request.startsWith("POST "))).toBe(true);
 

@@ -2,7 +2,12 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type { CloudEventEnvelope, CloudSession } from "./types.ts";
+import {
+  answeredPromptUuids,
+  startsTurn,
+  type CloudEventEnvelope,
+  type CloudSession,
+} from "./types.ts";
 
 export interface StoredSession {
   readonly sessionId: string;
@@ -39,6 +44,14 @@ export interface StoredEvent {
   readonly sessionId: string;
   readonly receivedAt: number;
   readonly event: CloudEventEnvelope;
+}
+
+/** A reply that is not in its T3 thread yet, named by the event that starts Claude's turn. */
+export interface UnshownReply {
+  readonly sessionId: string;
+  readonly startSeq: number;
+  /** The message of the run that is to show it, once there is one. */
+  readonly messageId: string | undefined;
 }
 
 export interface CloudStoreOptions {
@@ -89,6 +102,12 @@ CREATE TABLE IF NOT EXISTS shown_prompts (
   uuid TEXT NOT NULL,
   PRIMARY KEY (session_id, uuid)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS unshown_replies (
+  session_id TEXT NOT NULL,
+  start_seq INTEGER NOT NULL,
+  message_id TEXT,
+  PRIMARY KEY (session_id, start_seq)
+) WITHOUT ROWID;
 `;
 
 /**
@@ -102,6 +121,7 @@ export class CloudStore {
   private readonly now: () => number;
   private closed = false;
   private readonly seenEvents = new Map<string, Set<number>>();
+  private readonly sentPrompts = new Set<string>();
 
   constructor(options: CloudStoreOptions) {
     this.path = options.path;
@@ -304,12 +324,48 @@ export class CloudStore {
       .run(sessionId, uuid);
   }
 
+  /** Remember a prompt before T3 sends it. Its reply is not tracked, because its run shows that. */
+  markPromptSent(sessionId: string, uuid: string): void {
+    this.sentPrompts.add(uuid);
+    this.markPromptShown(sessionId, uuid);
+  }
+
   isPromptShown(sessionId: string, uuid: string): boolean {
     return (
       this.requireOpen()
         .prepare("SELECT 1 AS ok FROM shown_prompts WHERE session_id = ? AND uuid = ?")
         .get(sessionId, uuid) !== undefined
     );
+  }
+
+  /** Replies to anything but T3's own prompts that are still to be shown, oldest first per session. */
+  listUnshownReplies(): ReadonlyArray<UnshownReply> {
+    const rows = this.requireOpen()
+      .prepare(
+        "SELECT session_id, start_seq, message_id FROM unshown_replies ORDER BY session_id, start_seq",
+      )
+      .all() as Array<{ session_id: string; start_seq: number; message_id: string | null }>;
+    return rows.map((row) => ({
+      sessionId: row.session_id,
+      startSeq: Number(row.start_seq),
+      messageId: row.message_id ?? undefined,
+    }));
+  }
+
+  /** Remember which run is to show a reply. */
+  setReplyMessage(
+    { sessionId, startSeq }: Pick<UnshownReply, "sessionId" | "startSeq">,
+    messageId: string,
+  ): void {
+    this.requireOpen()
+      .prepare("UPDATE unshown_replies SET message_id = ? WHERE session_id = ? AND start_seq = ?")
+      .run(messageId, sessionId, startSeq);
+  }
+
+  markReplyShown({ sessionId, startSeq }: Pick<UnshownReply, "sessionId" | "startSeq">): void {
+    this.requireOpen()
+      .prepare("DELETE FROM unshown_replies WHERE session_id = ? AND start_seq = ?")
+      .run(sessionId, startSeq);
   }
 
   listSessions(): ReadonlyArray<StoredSession> {
@@ -347,7 +403,8 @@ export class CloudStore {
 
   /**
    * Append events and advance the cursor across the gap-free prefix. Everything happens in one
-   * transaction: a crash can neither lose events nor skip a sequence number.
+   * transaction: a crash can neither lose events nor skip a sequence number. A new reply that T3
+   * did not ask for counts as unshown from here on.
    */
   ingestEvents(sessionId: string, incoming: ReadonlyArray<CloudEventEnvelope>): IngestResult {
     const db = this.requireOpen();
@@ -373,6 +430,9 @@ export class CloudStore {
         `INSERT OR IGNORE INTO events(session_id, sequence_num, event_id, event_type, source, created_at, payload_json, received_at)
          VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
       );
+      const insertUnshown = db.prepare(
+        "INSERT OR IGNORE INTO unshown_replies(session_id, start_seq) VALUES(?, ?)",
+      );
       const added: CloudEventEnvelope[] = [];
       let gap = false;
       let expectedForGapCheck = previousCursor + 1;
@@ -384,7 +444,7 @@ export class CloudStore {
         }
         if (seq > expectedForGapCheck) gap = true;
         if (seq >= expectedForGapCheck) expectedForGapCheck = seq + 1;
-        insert.run(
+        const stored = insert.run(
           sessionId,
           seq,
           event.eventId,
@@ -394,6 +454,13 @@ export class CloudStore {
           JSON.stringify(event.payload),
           now,
         );
+        if (
+          stored.changes > 0 &&
+          startsTurn(event) &&
+          !answeredPromptUuids(event).some((uuid) => this.sentPrompts.has(uuid))
+        ) {
+          insertUnshown.run(sessionId, seq);
+        }
       }
       // Advance the cursor across contiguous stored rows only.
       let cursor = previousCursor;

@@ -199,6 +199,13 @@ import {
   outsideWakeRequest,
   showOutsidePrompt,
 } from "../../kiteport/OutsideMessages.ts";
+import {
+  awaitsStoredReplies,
+  endsWithUnfinishedTurn,
+  isStoredFrame,
+  nameWakeRun,
+  takeStoredReplies,
+} from "../../kiteport/StoredReplies.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   claudeProgramReader,
@@ -12007,6 +12014,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             return;
           }
+          // Kiteport: the queued run for replies from before a restart shows this wake too.
+          if (awaitsStoredReplies(route.threadId)) return;
           const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId);
           const token = Symbol(nativeThreadId);
           // Kiteport: a wake that answers a prompt sent outside T3 opens its run with that prompt.
@@ -12062,6 +12071,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
             ...outsideWake,
+            // Kiteport: a restart finds out from this run whether the reply was shown.
+            ...nameWakeRun(buffered?.messages ?? [], outsideWake?.messageId),
             clearIfCurrent: retire,
             onRunEndedWithoutStarting: retire,
           });
@@ -14500,6 +14511,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               return;
             }
+            // Kiteport: frames of that turn that came before this one attached are still buffered.
+            const buffered = (yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId)?.messages;
+            if (endsWithUnfinishedTurn(buffered ?? [])) {
+              yield* bufferWakeMessage({
+                nativeThreadId: liveQuery.nativeThreadId,
+                source: liveQuery.query,
+                message,
+              });
+              return;
+            }
             // Foreign output already streamed; exclude its result so only the prompt's own echoing result settles the turn.
             if (isClaudeTaskNotificationOriginResult(message)) {
               yield* clearWakeReports(liveQuery.nativeThreadId);
@@ -16256,6 +16277,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.gen(function* () {
                 yield* attachTurn;
                 const nativeThreadId = context.nativeThreadId;
+                // Kiteport: replies from before a restart come ahead of what arrived since.
+                const storedReplies = takeStoredReplies(context.input, nativeThreadId);
+                if (storedReplies.length > 0) {
+                  yield* Ref.update(wakeBuffers, (current) => {
+                    const { messages, detail } = current.get(nativeThreadId) ?? {
+                      messages: [],
+                      detail: null,
+                    };
+                    return new Map(current).set(nativeThreadId, {
+                      messages: [...storedReplies, ...messages],
+                      detail,
+                    });
+                  });
+                }
                 const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
                 const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
                 // This run carries the Monitor tag, which starts no delegated follow-up, so a wake
@@ -16263,12 +16298,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const ownEndIndex =
                   latch?.monitorEvent === true && latch.end !== undefined
                     ? buffered.indexOf(latch.end)
-                    : // Kiteport: a prompt sent outside T3 gets a run of its own behind another wake.
+                    : // Kiteport: a prompt sent outside T3 gets a run of its own next to another wake.
                       buffered.findIndex(
                         (entry, index) =>
                           entry.type === "result" &&
                           !isClaudeEmptyTaskNotificationSuccess(entry) &&
-                          opensWithOutsidePrompt(buffered.slice(index + 1)),
+                          (opensWithOutsidePrompt(buffered) ||
+                            opensWithOutsidePrompt(buffered.slice(index + 1))),
                       );
                 const leavesLaterWake =
                   ownEndIndex !== -1 &&
@@ -16359,6 +16395,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   return;
                 }
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
+                // Kiteport: Claude can have given up an unfinished stored reply, so its run waits no
+                // longer for the next frame than a wake waits for its first.
+                if (wakeStart !== undefined && isStoredFrame(wakeStart)) {
+                  context.nativeWakeStarted = false;
+                }
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
                 if (wakeAbsorbed || (hasOpaqueTaskNotification && !context.nativeWakeStarted)) {
