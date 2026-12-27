@@ -6,8 +6,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   CloudStore,
+  normalizeSession,
   type ClaudeCloudClient,
   type CloudEventEnvelope,
+  type CreateCloudSessionInput,
 } from "@kiteport/claude-cloud";
 import { ClaudeSettings } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -52,9 +54,9 @@ export function makeFakeCloudSession(onPrompt: (prompt: FakeCloudPrompt) => void
     for (const wake of notify.splice(0)) wake();
   };
   const client = {
-    createSession: async () => {
+    createSession: async ({ sources = [], outcomes = [] }: CreateCloudSessionInput) => {
       created += 1;
-      return { id: "session_fake", raw: {} };
+      return normalizeSession({ id: "session_fake", session_context: { sources, outcomes } });
     },
     sendSdkUserMessage: async (_sessionId: string, message: Record<string, unknown>) => {
       const { content } = message.message as { content: ReadonlyArray<{ text?: string }> };
@@ -108,7 +110,15 @@ export const layerCloudRegistry = (
       const runtime = {
         config: { homeDir, defaultModel: CLAUDE_MODEL_SELECTION.model, sessionScope },
         store,
-        client,
+        client: {
+          ...client,
+          // The real client stores every session Claude returns.
+          createSession: async (input: CreateCloudSessionInput) => {
+            const session = await client.createSession(input);
+            store.upsertSession(session);
+            return session;
+          },
+        },
         coordinator: { paused: false, subscribe: () => () => undefined },
         archiver: { ensureActive: async () => undefined },
         titles: {

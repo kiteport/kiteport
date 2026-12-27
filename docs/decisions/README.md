@@ -9,7 +9,7 @@ Short architecture decision records. Newest decisions are appended as `YYYY-MM-D
 | [0002 — Mobile-first transport; CLI OAuth bearer for API calls](./0002-claude-cloud-transport-and-auth.md)                                              | accepted (browser-login auth pending) |
 | [0003 — Headless session creation via `POST /v1/sessions`; reuse ClaudeAdapter through a cloud query runner](./0003-create-session-and-adapter.md)      | accepted                              |
 | [0004 — Ascending cursor polling + SQLite append-only log; polite budgets; shared scope only](./0004-polling-event-store-and-budgets.md)                | accepted                              |
-| [0005 — GitHub branch as cloud source; push thread branch; local worktree mirror](./0005-repo-source-and-mirror.md)                                     | accepted, mirror sync partial         |
+| [0005 — GitHub branch as cloud source; push thread branch; local worktree mirror](./0005-repo-source-and-mirror.md)                                     | accepted (amended 2026-12-27)         |
 | [0006 — npm `kiteport` launcher + GitHub Releases; own update surface; version scheme](./0006-packaging-updates-and-identity.md)                        | accepted                              |
 | [2026-12-22 — iOS client header profile from the 1.261218.19 IPA; refined by the 2026-12-23 runtime capture](./2026-12-22-ios-client-header-profile.md) | accepted (amended 2026-12-24)         |
 | [2026-12-22 — Mobile app study artifacts outside git; only derived facts committed](./2026-12-22-clean-room-artifacts-outside-git.md)                   | accepted (user constraint)            |

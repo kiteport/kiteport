@@ -46,8 +46,8 @@ Kiteport is an independent **T3 Code environment**: it speaks the native T3 envi
 (HTTP + WebSocket RPC, pairing, orchestration v2), so the T3 Code desktop, web and mobile apps treat
 it like any other environment. Inside, the built-in Claude Code provider is replaced by a **Claude
 Cloud driver**: each thread maps to a Claude Code cloud session on a fresh Anthropic VM, and keeps a
-local T3 worktree for diffs, checkpoints and PRs (fast-forwarding it from the cloud branch after a
-turn is planned, not wired yet).
+local T3 worktree for diffs, checkpoints and PRs, which is fast-forwarded to the commits the VM
+pushed when a turn ends.
 
 ```text
 ┌───────────────┐   T3 environment protocol    ┌──────────────────────────┐   Claude Cloud API   ┌─────────────────────┐
@@ -106,9 +106,9 @@ Honest status for each T3 Code capability. This table is updated as features lan
 | Steer / queued messages                    | works         | Messages sent while running queue into the turn                                                                                                                                               |
 | Models                                     | works         | Bundled Claude model list; model chosen at session start                                                                                                                                      |
 | Effort / permission modes                  | partial       | Sent to the cloud session as control requests; effect depends on the cloud worker                                                                                                             |
-| Diffs / changed files                      | partial       | Cloud commits only reach GitHub when the Claude GitHub App can push; local mirror fast-forward after a turn is not wired yet                                                                  |
+| Diffs / changed files                      | works         | Commits the VM pushes appear in the local worktree and in the turn's diff; needs the Claude GitHub App on the repository, and a worktree with local changes is left alone                     |
 | Checkpoints / restore                      | partial       | Local git checkpoints work; conversation rollback is declared off                                                                                                                             |
-| Pull request from T3                       | partial       | Works once the local worktree has the cloud commits (same dependency as diffs)                                                                                                                |
+| Pull request from T3                       | works         | From the thread's branch; title and body come from its commits                                                                                                                                |
 | Subagents                                  | partial       | Cloud subagents appear as T3 child threads with prompt, tool calls and result; launch/model lookups read stored cloud events (no local transcript effort/workflow fields)                     |
 | Terminal                                   | partial       | Runs on the host machine, not inside the cloud VM                                                                                                                                             |
 | Preview                                    | partial       | Host-local preview; cloud VM dev servers are not reachable                                                                                                                                    |
@@ -191,8 +191,11 @@ account/seat on <https://claude.ai/code>, then rerun `kiteport up`.
 connect a GitHub token with `/web-setup` on claude.ai/code.
 
 **The VM was reclaimed.** Cloud VMs pause when idle and can be reclaimed; unpushed files are lost.
-Only commits the Claude GitHub App can push reach GitHub; fast-forwarding the local worktree from the
-cloud branch is planned, not wired yet.
+Only commits the Claude GitHub App can push reach GitHub and your local worktree.
+
+**A turn's commits are missing from the diff.** Kiteport only updates a worktree that has no local
+changes and no commits of its own. Commit, stash or remove yours; the next turn brings the cloud
+commits in. The server log says why a sync was skipped.
 
 **429 / rate limited.** Kiteport backs off and honours `Retry-After`. Check `kiteport doctor` and
 `kiteport status --api-stats`; switch `KITEPORT_POLL_PROFILE=polite` if you changed it.

@@ -9,6 +9,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1064,6 +1065,76 @@ describe("CloudQueryRunner event stream", () => {
       yield* Effect.promise(() => pollStateSeen);
       expect(pollState).toEqual({ workerStatus: "idle", idleSettled: true });
       yield* session.close;
+    }),
+  );
+});
+
+describe("CloudQueryRunner worktree sync", () => {
+  const openInWorktree = (
+    nativeSessionId: string,
+    threadId: string,
+  ): ClaudeAgentSdkQueryOpenInput => {
+    const input = streamOpenInput(nativeSessionId, threadId);
+    return { ...input, options: { ...input.options, cwd: makeHome() } };
+  };
+
+  it.live("syncs once for all the turns it replays, and again for a new one", () => {
+    const syncs: Array<unknown> = [];
+    const layerLogs = Logger.layer([
+      Logger.make(({ message }) => {
+        if (String(message).startsWith("No cloud branch to sync")) syncs.push(message);
+      }),
+    ]);
+    return Effect.gen(function* () {
+      const resultAt = (sequence: number, createdAt: string) => ({
+        ...streamEvent(sequence, { type: "result", subtype: "success" }),
+        created_at: createdAt,
+      });
+      const harness = makeHarness((request, init) =>
+        request.path.endsWith("/events/stream")
+          ? sseResponse(
+              [
+                resultAt(1, "2026-01-01T00:00:00Z"),
+                resultAt(2, "2026-01-01T01:00:00Z"),
+                resultAt(3, "2999-01-01T00:00:00Z"),
+              ]
+                .map((item) => `event: client_event\ndata: ${JSON.stringify(item)}\n\n`)
+                .join(""),
+              init,
+              { holdOpen: true },
+            )
+          : jsonResponse({}),
+      );
+      const session = yield* harness.runner.open(openInWorktree("native-1", "thread-1"));
+      const messages = yield* collectMessages(session, 3);
+      yield* session.close;
+      expect(messages).toHaveLength(3);
+      expect(syncs).toHaveLength(2);
+    }).pipe(Effect.provide(layerLogs));
+  });
+
+  it.live("reads the branch of a session stored without one, once", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness((request, init) =>
+        request.path.endsWith("/events/stream")
+          ? sseResponse("", init, { holdOpen: true })
+          : jsonResponse({ response_shape: { id: "session_2", config: { sources: [] } } }),
+      );
+      harness.store.linkSession("native-2", "session_2", "thread-2");
+      for (const _open of [1, 2]) {
+        const session = yield* harness.runner.open(openInWorktree("native-2", "thread-2"));
+        yield* Effect.promise(() =>
+          vi.waitFor(() =>
+            expect(harness.store.getSession("session_2")?.metadataJson ?? "").toContain(
+              '"sources":[]',
+            ),
+          ),
+        );
+        yield* session.close;
+      }
+      expect(
+        harness.requests.filter((request) => request.path === "/v1/code/sessions/session_2"),
+      ).toHaveLength(1);
     }),
   );
 });
