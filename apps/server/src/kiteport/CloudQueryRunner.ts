@@ -19,7 +19,11 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import type { CloudEventEnvelope, CloudSessionSource } from "@kiteport/claude-cloud";
+import type {
+  CloudEventEnvelope,
+  CloudSessionConfig,
+  CloudSessionSource,
+} from "@kiteport/claude-cloud";
 
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -32,6 +36,7 @@ import {
 import { prepareCloudSdkUserMessage } from "./CloudAttachments.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
 import type { AskCloudSession } from "./CloudSessionTitles.ts";
+import { normalizeGitHubRemoteUrl, syncLocalMirror } from "./LocalMirrorSync.ts";
 import { HeldOutsidePrompts, markOutsidePrompt } from "./OutsideMessages.ts";
 import { OwnedSessionFollow } from "./OwnedSessionFollow.ts";
 import { getThreadRefreshSignals } from "./ThreadRefreshSignals.ts";
@@ -74,6 +79,8 @@ export interface CloudQueryRunnerOptions {
   readonly streamRetryMaxMs?: number;
   /** `owned` scope only: how long a finished session is still followed. Default 10 s. */
   readonly ownedSettleMs?: number;
+  /** When a turn's worktree sync starts no further step, so the turn can end. Default 40 s. */
+  readonly mirrorSyncMs?: number;
   /** T3's attachments directory, used to inline text/file attachments in cloud messages. */
   readonly attachmentsDir?: string | undefined;
 }
@@ -91,6 +98,10 @@ const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000;
 const CONTROL_REPLY_POLL_MS = 1_000;
 // Every new thread asks for a title, so its reply must fit the normal polling budget.
 const TITLE_REPLY_POLL_MS = 5_000;
+// How long a turn waits for a checkout that was running when its sync was stopped.
+const MIRROR_SYNC_GRACE_MS = 5_000;
+// Allows for a clock difference between this machine and Claude.
+const MIRROR_SYNC_COVERS_MS = 60_000;
 const CLOUD_MCP_STATUSES = new Set(["connected", "failed", "needs-auth", "pending", "disabled"]);
 
 const runnerError = (method: string, cause: unknown) =>
@@ -293,6 +304,12 @@ function decodeCloudMcpAuthenticate(response: unknown): string | null {
     : null;
 }
 
+/** The session's sources and outcomes, from the metadata the store keeps of Claude's last answer. */
+function storedSessionConfig(metadataJson: string | undefined): CloudSessionConfig | undefined {
+  if (metadataJson === undefined) return undefined;
+  return (JSON.parse(metadataJson) as { readonly config?: CloudSessionConfig }).config;
+}
+
 /** Wake the event loop, which in `owned` scope also refreshes a session that went idle. */
 function wakePoller(state: OpenState): void {
   state.owned?.touch();
@@ -317,22 +334,6 @@ function execGit(cwd: string, args: ReadonlyArray<string>, timeout = 15_000): st
   } catch {
     return undefined;
   }
-}
-
-/** Normalize a git remote URL into the https://github.com/owner/name form cloud sessions expect. */
-function normalizeGitHubRemoteUrl(remote: string): string | undefined {
-  const trimmed = remote
-    .trim()
-    .replace(/\.git$/, "")
-    .replace(/\/+$/, "");
-  const ssh = /^git@github\.com:(.+)$/i.exec(trimmed);
-  if (ssh !== null) return `https://github.com/${ssh[1]}`;
-  const scpLike = /^ssh:\/\/git@github\.com\/(.+)$/i.exec(trimmed);
-  if (scpLike !== null) return `https://github.com/${scpLike[1]}`;
-  if (/^https?:\/\/github\.com\//i.test(trimmed)) {
-    return trimmed.replace(/^http:/i, "https:");
-  }
-  return undefined;
 }
 
 /**
@@ -372,6 +373,7 @@ export function makeCloudQueryRunner(
   const streamRetryBaseMs = Math.max(1, options.streamRetryBaseMs ?? 5_000);
   const streamRetryMaxMs = Math.max(streamRetryBaseMs, options.streamRetryMaxMs ?? 60_000);
   const ownedSettleMs = Math.max(1, options.ownedSettleMs ?? 10_000);
+  const mirrorSyncMs = Math.max(1, options.mirrorSyncMs ?? 40_000);
   // Older links (or a removed transcript cache) need their resume marker before the first turn
   // after a server restart, because resume preflight runs before any cloud query opens.
   for (const session of store.listSessions()) {
@@ -400,7 +402,13 @@ export function makeCloudQueryRunner(
 
   const ensureCloudSession = async (
     input: ClaudeAgentSdkQueryOpenInput,
-  ): Promise<{ cloudSessionId: string; nativeSessionId: string; created: boolean }> => {
+  ): Promise<{
+    cloudSessionId: string;
+    nativeSessionId: string;
+    created: boolean;
+    /** Settles once the store knows the session's branch, or cannot learn it. */
+    configLoaded: Promise<unknown>;
+  }> => {
     const options = input.options;
     const nativeSessionId = options.resume ?? options.sessionId ?? NodeCrypto.randomUUID();
     const existing = findCloudSessionId(nativeSessionId, input.threadId);
@@ -408,7 +416,14 @@ export function makeCloudQueryRunner(
       ensureCloudTranscript(config.homeDir, nativeSessionId);
       // Claude rejects messages to an archived session, so a settled thread reopens first.
       await runtime.archiver.ensureActive(existing);
-      return { cloudSessionId: existing, nativeSessionId, created: false };
+      // Older versions did not keep a new session's branch. The answer is stored, so it costs one
+      // request per session, and only the worktree sync at the end of a turn waits for it.
+      const configLoaded =
+        options.cwd !== undefined &&
+        storedSessionConfig(store.getSession(existing)?.metadataJson) === undefined
+          ? client.getSession(existing).catch(() => undefined)
+          : Promise.resolve();
+      return { cloudSessionId: existing, nativeSessionId, created: false, configLoaded };
     }
     const environmentId = await runtime.resolveEnvironmentId();
     const sources = await resolveCloudSources(options.cwd ?? null);
@@ -421,7 +436,12 @@ export function makeCloudQueryRunner(
     });
     store.linkSession(nativeSessionId, session.id, input.threadId);
     ensureCloudTranscript(config.homeDir, nativeSessionId);
-    return { cloudSessionId: session.id, nativeSessionId, created: true };
+    return {
+      cloudSessionId: session.id,
+      nativeSessionId,
+      created: true,
+      configLoaded: Promise.resolve(),
+    };
   };
 
   const handleWorkerControlRequest = async (
@@ -614,6 +634,60 @@ export function makeCloudQueryRunner(
           state.owned?.touch();
         }
       };
+
+      const runLog = Effect.runForkWith(yield* Effect.context<never>());
+      let worktreeSyncedAt = 0;
+      /**
+       * Bring the turn's pushed commits into the thread's worktree. T3 takes the turn's checkpoint
+       * as soon as it sees the `result`, so this has to finish first for its diff to show them.
+       */
+      const syncWorktree = async (result: CloudEventEnvelope): Promise<void> => {
+        const { cwd } = options;
+        if (cwd === undefined || cwd.length === 0) return;
+        // Reopening a thread replays every turn that ran outside T3. The first sync has them all.
+        const finishedAt = Date.parse(result.createdAt ?? "");
+        if (finishedAt < worktreeSyncedAt - MIRROR_SYNC_COVERS_MS) return;
+        // oxlint-disable-next-line effecttsgo/global-date -- compared with Claude's timestamps in plain async code
+        worktreeSyncedAt = Date.now();
+        const stop = new AbortController();
+        const sync = (async () => {
+          await resolved.configLoaded;
+          const result = await syncLocalMirror({
+            cwd,
+            config: storedSessionConfig(store.getSession(state.cloudSessionId)?.metadataJson),
+            signal: AbortSignal.any([state.pollAbort.signal, stop.signal]),
+          });
+          const details = { threadId: input.threadId, cwd, ...result };
+          if (result.status === "updated") {
+            runLog(Effect.logInfo("Fast-forwarded the worktree to the cloud branch", details));
+          } else if (result.status === "skipped") {
+            runLog(Effect.logWarning("Left the worktree behind the cloud branch", details));
+          } else if (result.status === "unavailable") {
+            runLog(Effect.logInfo("No cloud branch to sync into the worktree", details));
+          }
+        })();
+        const timers: Array<ReturnType<typeof setTimeout>> = [];
+        const waited = new Promise<void>((resolve) => {
+          timers.push(
+            // oxlint-disable-next-line effecttsgo/global-timers -- bounds how long a turn waits for git
+            setTimeout(() => stop.abort(), mirrorSyncMs),
+            // A checkout that is still running then cannot be stopped without leaving half its files.
+            // oxlint-disable-next-line effecttsgo/global-timers -- bounds how long a turn waits for git
+            setTimeout(() => {
+              runLog(
+                Effect.logWarning("Ended the turn while git was still updating its worktree", {
+                  threadId: input.threadId,
+                  cwd,
+                }),
+              );
+              resolve();
+            }, mirrorSyncMs + MIRROR_SYNC_GRACE_MS),
+          );
+        });
+        await Promise.race([sync, waited]).finally(() => {
+          for (const timer of timers) clearTimeout(timer);
+        });
+      };
       const askForTitle: AskCloudSession = (request, signal) =>
         requestCloudControl(request, { pollMs: TITLE_REPLY_POLL_MS, signal });
       const coordinator = runtime.coordinator;
@@ -718,6 +792,10 @@ export function makeCloudQueryRunner(
         if (type === "result") {
           state.workerStatus = "idle";
           state.settled = true;
+          // The turn has to end in T3 whatever happens to the sync.
+          await syncWorktree(event).catch((cause: unknown) => {
+            runLog(Effect.logWarning("Could not sync the worktree", { cause }));
+          });
         }
         for (const [held, prompt] of outsidePrompts.release(event)) {
           const message = toSdkMessage(held.payload);

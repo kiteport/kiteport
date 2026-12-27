@@ -269,9 +269,11 @@ export function normalizeSession(raw: Record<string, unknown>): CloudSession {
     responseShape !== null && typeof responseShape === "object"
       ? (responseShape as Record<string, unknown>)
       : raw;
+  // The create response names it `session_context`; every later answer names it `config`.
+  const rawConfig = source.config ?? source.session_context;
   const config =
-    source.config !== null && typeof source.config === "object"
-      ? (source.config as CloudSessionConfig)
+    rawConfig !== null && typeof rawConfig === "object"
+      ? (rawConfig as CloudSessionConfig)
       : undefined;
   const ext =
     source.external_metadata !== null && typeof source.external_metadata === "object"

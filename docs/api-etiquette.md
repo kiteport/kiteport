@@ -88,6 +88,8 @@ event stream open, rejected and left without an answer.
 - **Settle and archive**: settling a thread costs 2 requests (a status read, then the archive) and
   reopening it costs 1. Failed or postponed requests retry after 1 min, doubling to 1 h. Nothing is
   sent while no T3 client is connected or when nothing is pending.
+- **Worktree sync**: the fetch at the end of a turn goes to GitHub, not to Claude. A session that an
+  older version stored without its branch costs 1 status read, once.
 - **Thread titles**: a new thread costs 1 request (`generate_session_title`), sent once its session's
   worker is up; the answer arrives on the open event stream. Regenerating costs the same while T3 has
   the session open (plus one stream connection in `owned` scope when it is idle), and 3 (a status

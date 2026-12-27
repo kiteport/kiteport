@@ -138,6 +138,27 @@ describe("ClaudeCloudClient", () => {
     });
   });
 
+  it("keeps the sources of a new session, which the create response calls session_context", async () => {
+    const sources = [
+      {
+        type: "git_repository",
+        url: "https://github.com/acme/widget",
+        revision: "refs/heads/feature",
+      },
+    ];
+    const store = new CloudStore({ path: ":memory:" });
+    const { client } = makeClient(
+      () => json({ id: "session_abc", session_context: { sources, outcomes: [] } }),
+      { store },
+    );
+    const session = await client.createSession({ environmentId: "env_1", sources });
+    expect(session.config?.sources).toEqual(sources);
+    expect(JSON.parse(store.getSession("session_abc")!.metadataJson!).config.sources).toEqual(
+      sources,
+    );
+    store.close();
+  });
+
   it("lists environments with the beta header and caches them", async () => {
     let calls = 0;
     const { client } = makeClient(() => {

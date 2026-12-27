@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- test writes and reads a temporary Kiteport home
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,12 +10,18 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ProviderDriverKind, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
+import {
+  ClaudeCloudClient,
+  CloudStore,
+  normalizeSession,
+  type CloudEventEnvelope,
+} from "@kiteport/claude-cloud";
 
 import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
 import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
@@ -1064,6 +1071,128 @@ describe("CloudQueryRunner event stream", () => {
       yield* Effect.promise(() => pollStateSeen);
       expect(pollState).toEqual({ workerStatus: "idle", idleSettled: true });
       yield* session.close;
+    }),
+  );
+});
+
+describe("CloudQueryRunner worktree sync", () => {
+  const openInWorktree = (
+    nativeSessionId: string,
+    threadId: string,
+  ): ClaudeAgentSdkQueryOpenInput => {
+    const input = streamOpenInput(nativeSessionId, threadId);
+    return { ...input, options: { ...input.options, cwd: makeHome() } };
+  };
+
+  it.live("syncs once for all the turns it replays, and again for a new one", () => {
+    const syncs: Array<unknown> = [];
+    const layerLogs = Logger.layer([
+      Logger.make(({ message }) => {
+        if (String(message).startsWith("No cloud branch to sync")) syncs.push(message);
+      }),
+    ]);
+    return Effect.gen(function* () {
+      const resultAt = (sequence: number, createdAt: string) => ({
+        ...streamEvent(sequence, { type: "result", subtype: "success" }),
+        created_at: createdAt,
+      });
+      const harness = makeHarness((request, init) =>
+        request.path.endsWith("/events/stream")
+          ? sseResponse(
+              [
+                resultAt(1, "2026-01-01T00:00:00Z"),
+                resultAt(2, "2026-01-01T01:00:00Z"),
+                resultAt(3, "2999-01-01T00:00:00Z"),
+              ]
+                .map((item) => `event: client_event\ndata: ${JSON.stringify(item)}\n\n`)
+                .join(""),
+              init,
+              { holdOpen: true },
+            )
+          : jsonResponse({}),
+      );
+      const session = yield* harness.runner.open(openInWorktree("native-1", "thread-1"));
+      const messages = yield* collectMessages(session, 3);
+      yield* session.close;
+      expect(messages).toHaveLength(3);
+      expect(syncs).toHaveLength(2);
+    }).pipe(Effect.provide(layerLogs));
+  });
+
+  it.live("ends the turn when its sync takes too long", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness(
+        (request, init) =>
+          request.path.endsWith("/events/stream")
+            ? sseResponse(
+                sseFrames([streamEvent(1, { type: "result", subtype: "success" })]),
+                init,
+                { holdOpen: true },
+              )
+            : jsonResponse({}),
+        { runner: { mirrorSyncMs: 100 } },
+      );
+      const input = openInWorktree("native-1", "thread-1");
+      const cwd = input.options.cwd!;
+      const git = (...args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
+      git("init", "-q", "-b", "feature");
+      git("remote", "add", "origin", "git@github.com:acme/widget.git");
+      git("config", "core.sshCommand", "sleep 5; false");
+      harness.store.upsertSession(
+        normalizeSession({
+          id: "cse_1",
+          config: {
+            sources: [
+              {
+                type: "git_repository",
+                url: "https://github.com/acme/widget",
+                revision: "refs/heads/feature",
+              },
+            ],
+          },
+        }),
+      );
+      const session = yield* harness.runner.open(input);
+      const messages = yield* collectMessages(session, 1);
+      yield* session.close;
+      expect(messages.map((message) => (message as { type: string }).type)).toEqual(["result"]);
+    }),
+  );
+
+  it.live("reads the branch of a session stored without one before the first sync, once", () =>
+    Effect.gen(function* () {
+      let answer = (): void => undefined;
+      const asked = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const harness = makeHarness(async (request, init) => {
+        if (request.path.endsWith("/events/stream")) {
+          return sseResponse(
+            sseFrames([
+              streamEvent(1, streamAssistant("done")),
+              streamEvent(2, { type: "result", subtype: "success" }),
+            ]),
+            init,
+            { holdOpen: true },
+          );
+        }
+        await asked;
+        return jsonResponse({ response_shape: { id: "session_2", config: { sources: [] } } });
+      });
+      harness.store.linkSession("native-2", "session_2", "thread-2");
+      const session = yield* harness.runner.open(openInWorktree("native-2", "thread-2"));
+      yield* collectMessages(session, 1);
+      // The result waits for the sync, and the sync for the branch.
+      answer();
+      yield* collectMessages(session, 1);
+      expect(harness.store.getSession("session_2")?.metadataJson).toContain('"sources":[]');
+      yield* session.close;
+      const reopened = yield* harness.runner.open(openInWorktree("native-2", "thread-2"));
+      yield* reopened.close;
+      expect(
+        harness.requests.filter((request) => request.path === "/v1/code/sessions/session_2"),
+      ).toHaveLength(1);
     }),
   );
 });
