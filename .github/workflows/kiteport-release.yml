@@ -44,11 +44,28 @@ jobs:
         shell: bash
         run: vp install
 
+      # The build reads the public T3 Connect values from .env; without them the release has no
+      # `kiteport connect`.
+      - name: Enable T3 Connect
+        shell: bash
+        run: cp .env.example .env
+
       - name: Build web client and server bundle
         shell: bash
         run: |
           vp run --filter @t3tools/web build
           node apps/server/scripts/cli.ts build
+
+      # The archive smoke test checks the executables; every archive ships this web client.
+      - name: Check that T3 Connect is built in
+        shell: bash
+        run: |
+          for name in CLERK_PUBLISHABLE_KEY CLERK_JWT_TEMPLATE CLERK_CLI_OAUTH_CLIENT_ID RELAY_URL; do
+            echo "$name"
+            value="$(sed -n "s/^T3CODE_${name}=//p" .env.example)"
+            test -n "$value"
+            grep -rlF --include="*.js" -- "$value" apps/server/dist/client/assets
+          done
 
       # The client's .vite/manifest.json is hidden; include it for the archive smoke test.
       - name: Upload web client
@@ -139,6 +156,12 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y patchelf libatomic1
+
+      # The build reads the public T3 Connect values from .env; without them the release has no
+      # `kiteport connect`.
+      - name: Enable T3 Connect
+        shell: bash
+        run: cp .env.example .env
 
       - name: Build server executable
         shell: bash
