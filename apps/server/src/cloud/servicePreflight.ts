@@ -66,7 +66,7 @@ export type ServicePreflightResult =
     };
 
 /** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
-    `t3 update` and under a launcher that says it waits for migrations. */
+    `kiteport update` and under a launcher that says it waits for migrations. */
 export interface ServicePreflightTrial {
   /** Updates the same T3 home from a shell on the host. */
   readonly updateCommand: string;
@@ -138,7 +138,7 @@ export function runServicePreflight(input: {
       reason: [
         running === null
           ? "Could not verify that the running service launcher can update safely."
-          : `The running t3@${running} service launcher cannot update safely.`,
+          : `The running kiteport@${running} service launcher cannot update safely.`,
         "Update manually on the server; nothing was changed.",
         moreInfo,
       ].join(" "),
@@ -150,7 +150,7 @@ export function runServicePreflight(input: {
     return {
       status: "blocked",
       version,
-      reason: `Could not read this database to confirm t3@${version} supports it.`,
+      reason: `Could not read this database to confirm kiteport@${version} supports it.`,
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
@@ -177,8 +177,8 @@ export function runServicePreflight(input: {
       status: "blocked",
       version,
       reason: [
-        `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
-        `t3@${version} has database migrations to run, and they can take longer than that.`,
+        `The background service still runs the service launcher from kiteport@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
+        `kiteport@${version} has database migrations to run, and they can take longer than that.`,
         ...runLocally,
       ].join(" "),
     };
@@ -189,7 +189,7 @@ export function runServicePreflight(input: {
       version,
       reason: [
         "The last update from the app was rolled back because the server was not ready in time.",
-        `The background service's launcher does not confirm that it waits for a long database upgrade, so t3@${version} could be rolled back the same way.`,
+        `The background service's launcher does not confirm that it waits for a long database upgrade, so kiteport@${version} could be rolled back the same way.`,
         ...runLocally,
       ].join(" "),
     };
@@ -204,7 +204,7 @@ export function runServicePreflight(input: {
       status: "blocked",
       version,
       reason: [
-        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take more than 30 minutes.`,
+        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to kiteport@${version} is likely to take more than 30 minutes.`,
         "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
         ...runLocally,
       ].join(" "),
@@ -215,14 +215,15 @@ export function runServicePreflight(input: {
 }
 
 /** The version of the launcher process whose server runs this command: undefined when the caller is
-    not a server, as for a local `t3 update`, and null when it is one whose launcher cannot be told.
+    not a server, as for a local `kiteport update`, and null when it is one whose launcher cannot be told.
     A committed update repoints the unit while the old launcher keeps running. */
 export const runningLauncherVersion = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const fs = yield* FileSystem.FileSystem;
   const versionOf = (program: string | undefined) =>
-    program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?(?: \(deleted\))?$/i)?.[1] ?? null;
+    program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]kiteport(?:\.exe)?(?: \(deleted\))?$/i)?.[1] ??
+    null;
   const parentPid = process.ppid;
   if (platform === "linux") {
     // Linux servers can spawn preflight through their long-lived process launcher.
@@ -279,9 +280,9 @@ export const runningLauncherVersion = Effect.gen(function* () {
   const image = images.stdout
     .split(/^f/m)
     .map((file) => ({ ino: /^i(\d+)$/m.exec(file)?.[1], name: /^n(.*)$/m.exec(file)?.[1] }))
-    .find(({ name }) => name && /\/runtime\/(?:versions\/[^/]+|launcher)\/t3$/.test(name));
+    .find(({ name }) => name && /\/runtime\/(?:versions\/[^/]+|launcher)\/kiteport$/.test(name));
   const program = image?.name ?? launchedAs;
-  if (!program.endsWith("/runtime/launcher/t3")) return versionOf(program);
+  if (!program.endsWith("/runtime/launcher/kiteport")) return versionOf(program);
 
   const probe = yield* runner.run({
     command: program,
@@ -291,7 +292,7 @@ export const runningLauncherVersion = Effect.gen(function* () {
   });
   const { ino } = yield* fs.stat(program);
   if (probe.code === 0 && Option.isSome(ino) && image?.ino === String(ino.value)) {
-    return probe.stdout.trim().replace(/^t3 v/, "");
+    return /^kiteport v(\S+)/.exec(probe.stdout.trim())?.[1] ?? null;
   }
   // An update replaced the file under the running launcher, as every remote update does. Its own
   // PATH normally names the runtime it was installed from, and remote updates only move forward.
@@ -299,7 +300,7 @@ export const runningLauncherVersion = Effect.gen(function* () {
   // but refusing here would also refuse the next remote update of a normal service.
   const launched = yield* ps("-E", "-ww", "-o", "command=", "-p", pid);
   const path = / PATH=(.*?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)/.exec(launched)?.[1]?.split(":") ?? [];
-  const versions = yield* fs.realPath(program.replace(/launcher\/t3$/, "versions"));
+  const versions = yield* fs.realPath(program.replace(/launcher\/kiteport$/, "versions"));
   const installed = new Set<string>();
   for (const directory of path) {
     const [, parent, version] = /^(.*\/versions)\/([^/]+)\/?$/.exec(directory) ?? [];

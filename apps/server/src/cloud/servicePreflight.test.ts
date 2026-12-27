@@ -122,7 +122,7 @@ it.each([
       nextLauncherVersion: "0.1.17-nightly.20261217.6347",
       restartCommand: "t3 service restart --base-dir /home/me/.t3",
     },
-    "The running t3@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
+    "The running kiteport@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
   ],
   [
     "an unverified running launcher",
@@ -243,7 +243,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
       const word = hostShellWord(yield* HostProcess.Platform, baseDir);
       expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
-      expect(reason).toContain(`\`t3 update ${version} --yes --base-dir ${word}\``);
+      expect(reason).toContain(`\`kiteport update ${version} --yes --base-dir ${word}\``);
     }),
   );
 
