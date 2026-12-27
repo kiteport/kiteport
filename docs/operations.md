@@ -134,7 +134,8 @@ link on the same machine:
   from a new Claude cloud session.
 - The relay accepted Kiteport as another host on the account; nothing was refused.
 - The link survives `kiteport service restart` and running `kiteport up` again without `--connect`.
-  Only `--no-connect`, `connect unlink` and `connect logout` turn it off.
+  Only `--no-connect`, `connect unlink` and `connect logout` turn it off. The desktop app came back
+  by itself about 3 minutes after a restart; apps wait up to 5 minutes between attempts.
 - With T3 Connect off, pairing works on localhost and, with LAN on, over the LAN address.
 
 The app part ran on the published 1.1.2 with the values from `.env.example` in its environment. The
@@ -151,6 +152,8 @@ What to expect:
   between reachable and "Cloudflare has no live connection from this machine for the tunnel" for about
   a minute, then stayed reachable. The same message can appear once in `boot-service.log` right after
   a start. Wait a minute before you follow its advice to restart.
+- `connect logout` can say that the running server could not stop its tunnel while an app is still
+  connected. It waits 5 seconds; in our check the tunnel had stopped right after that.
 - A free T3 account can link 3 host machines
   ([upstream docs](./user/remote-access.md#more-machines-with-t3-chat)), and Kiteport counts as one
   even when T3 Code on the same machine is linked too. If the relay refuses the link

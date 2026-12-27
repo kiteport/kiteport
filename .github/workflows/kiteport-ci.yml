@@ -98,7 +98,10 @@ jobs:
       - name: Check that T3 Connect is built in
         shell: bash
         run: |
-          key="$(sed -n 's/^T3CODE_CLERK_PUBLISHABLE_KEY=//p' .env.example)"
-          test -n "$key"
-          grep -rlF -- "$key" apps/server/dist/client/assets
+          for name in CLERK_PUBLISHABLE_KEY CLERK_JWT_TEMPLATE CLERK_CLI_OAUTH_CLIENT_ID RELAY_URL; do
+            echo "$name"
+            value="$(sed -n "s/^T3CODE_${name}=//p" .env.example)"
+            test -n "$value"
+            grep -rlF -- "$value" apps/server/dist/client/assets
+          done
           node apps/server/dist/bin.mjs connect link --help | grep -F "kiteport connect link"
