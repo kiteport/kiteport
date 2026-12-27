@@ -13,10 +13,13 @@
 - Failures are non-fatal: a missing remote yields a repo-less cloud session.
 - After every `result`, `LocalMirrorSync.ts` fetches the session's branch and fast-forwards the local
   worktree, **before** the `result` reaches T3: T3 takes the turn's checkpoint as soon as it sees one,
-  so a later sync would be missing from that turn's diff. The turn waits at most 45 s for it.
+  so a later sync would be missing from that turn's diff. After 40 s the sync starts no further step,
+  and after 45 s the turn ends without it; only a checkout that is already running still finishes.
 - **Local work always wins.** Only a clean worktree (no edits, no untracked files) on the session's
   branch that can fast-forward is updated. Anything else is left as it is and logged, and the next
-  turn tries again: dirty, diverged, detached, another branch, no GitHub remote, failed fetch. An
+  turn tries again: dirty, diverged, detached, another branch, no GitHub remote, failed fetch. The
+  branch and commit are read again before every step, because the user can switch branches during the
+  fetch and a merge moves whatever is checked out. An
   ignored file that a cloud commit now tracks stops it before that commit (`--no-overwrite-ignore`).
 - Git hooks are off during the sync. With a versioned hooks folder (`.husky`), a cloud commit could
   otherwise run its code on this machine.
@@ -32,7 +35,8 @@
 T3 leaves files that a pull brought in out of a turn's changes (`listAuthoredPaths` in
 `GitVcsDriver.ts`), and to Git a sync is a pull. T3 counts a commit as the turn's own when a reflog
 entry that is not a fetch, pull or fast-forward merge points at it. So the sync applies the branch's
-newest 50 commits one by one with its own `GIT_REFLOG_ACTION`. Only the branch's first-parent line is
+newest 200 commits one by one with its own `GIT_REFLOG_ACTION`. If a turn makes more, the older ones
+reach the worktree in one jump and are missing from that turn's diff. Only the branch's first-parent line is
 walked, so T3 still leaves out a `main` that Claude merged in. `LocalMirrorSync.test.ts` runs a whole
 turn through T3's checkpoint code and fails if a rebase changes that rule.
 

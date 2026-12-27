@@ -7,8 +7,8 @@ const LOCAL_GIT_TIMEOUT_MS = 15_000;
 const FETCH_TIMEOUT_MS = 20_000;
 const FETCH_LOCK_RETRY_MS = 500;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
-/** The newest commits that are applied one by one; anything older is one jump. */
-const MAX_COMMIT_STEPS = 50;
+/** The newest commits that are applied one by one; T3 leaves anything older out of the turn's diff. */
+const MAX_COMMIT_STEPS = 200;
 /**
  * T3 leaves files that a pull brought in out of a turn's changes. It takes a commit for the turn's
  * own when a reflog entry other than a fetch, pull or fast-forward merge points at it.
@@ -40,7 +40,7 @@ export interface LocalMirrorSyncInput {
   readonly cwd: string;
   /** The cloud session's sources and outcomes, as Claude reports them. */
   readonly config: Pick<CloudSessionConfig, "sources" | "outcomes"> | undefined;
-  /** Aborted when the thread's session closes; a started checkout is still finished. */
+  /** Stops the sync, for example when the session closes; a checkout that has started still ends. */
   readonly signal?: AbortSignal;
 }
 
@@ -163,7 +163,7 @@ async function fetchBranch(
  */
 export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<LocalMirrorSyncResult> {
   const { cwd, signal } = input;
-  const closed = () => signal?.aborted === true;
+  const aborted = () => signal?.aborted === true;
   const unavailable = (reason: string): LocalMirrorSyncResult => ({
     status: "unavailable",
     reason,
@@ -194,8 +194,9 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
     reason,
     ...(result === undefined ? {} : { detail: gitDetail(result) }),
   });
+  const stopped = () => skipped("the sync was stopped before it finished");
   const fetched = await fetchBranch(cwd, branch, signal);
-  if (closed()) return skipped("the session closed during the sync");
+  if (aborted()) return stopped();
   if (!fetched.ok) return skipped("the cloud branch could not be fetched", fetched);
 
   const commits = await runGit(cwd, ["rev-parse", "HEAD", `refs/remotes/origin/${branch}`]);
@@ -212,7 +213,6 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
   const changes = await runGit(cwd, ["status", "--porcelain", "--untracked-files=normal"]);
   if (!changes.ok) return skipped("the worktree status could not be read", changes);
   if (changes.stdout.length > 0) return skipped("the worktree has uncommitted changes");
-  if (closed()) return skipped("the session closed during the sync");
 
   // One step per commit gives each its own reflog entry. Only the branch's own line is walked, so
   // T3 still leaves out the files of a main branch that Claude merged in.
@@ -224,16 +224,35 @@ export async function syncLocalMirror(input: LocalMirrorSyncInput): Promise<Loca
     `${from}..${to}`,
   ]);
   if (!steps.ok) return skipped("the cloud commits could not be listed", steps);
+  /** The user can switch branches or commit at any time, and a merge moves whatever is checked out. */
+  const isAt = async (commit: string) =>
+    (await runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout === head.stdout &&
+    (await runGit(cwd, ["rev-parse", "HEAD"])).stdout === commit;
+  let at = from;
   for (const commit of steps.stdout.split("\n").toReversed()) {
-    // Git checks the worktree again, so an edit made since the status still stops the merge. It
-    // would replace an ignored file without the flag. No timeout: a killed checkout leaves half
-    // the files.
+    if (aborted()) return stopped();
+    if (!(await isAt(at))) return skipped("the worktree's branch changed during the sync");
+    // Git checks the worktree again, so an edit made since the status still stops the merge. The
+    // flags override the user's merge settings; without the first one it would replace an ignored
+    // file. No timeout: a killed checkout leaves half the files.
     const merged = await runGit(
       cwd,
-      ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", "--no-stat", commit],
+      [
+        "merge",
+        "--ff-only",
+        "--no-overwrite-ignore",
+        "--no-squash",
+        "--no-autostash",
+        "--quiet",
+        "--no-stat",
+        commit,
+      ],
       { timeoutMs: 0 },
     );
     if (!merged.ok) return skipped("git refused the fast-forward", merged);
+    at = commit;
   }
-  return { status: "updated", branch, from, to };
+  return (await isAt(to))
+    ? { status: "updated", branch, from, to }
+    : skipped("the worktree's branch changed during the sync");
 }

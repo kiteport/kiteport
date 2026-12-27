@@ -103,9 +103,10 @@ function makeRepositories() {
       git(vm, "push", "-q", "origin", BRANCH);
       return git(vm, "rev-parse", "HEAD");
     },
-    sync: () =>
+    sync: (signal?: AbortSignal) =>
       syncLocalMirror({
         cwd: worktree,
+        ...(signal === undefined ? {} : { signal }),
         config: {
           sources: [{ type: "git_repository", url: REPOSITORY, revision: `refs/heads/${BRANCH}` }],
           outcomes: [],
@@ -211,6 +212,60 @@ describe("syncLocalMirror", () => {
       reason: "the local and cloud branches have diverged",
     });
     expect(repositories.head()).toBe(local);
+  });
+
+  it("does not move a branch that was checked out during the fetch", async () => {
+    const repositories = makeRepositories();
+    const { worktree } = repositories;
+    const before = repositories.head();
+    git(worktree, "branch", "other");
+    repositories.cloudCommit("cloud.txt", "from the VM\n");
+    const ssh = git(worktree, "config", "core.sshCommand");
+    git(
+      worktree,
+      "config",
+      "core.sshCommand",
+      `git -C '${worktree}' symbolic-ref HEAD refs/heads/other; '${ssh}'`,
+    );
+
+    expect(await repositories.sync()).toMatchObject({
+      status: "skipped",
+      reason: "the worktree's branch changed during the sync",
+    });
+    expect(git(worktree, "rev-parse", "other", BRANCH)).toBe(`${before}\n${before}`);
+    expect(repositories.read("cloud.txt")).toBeUndefined();
+  });
+
+  it("finishes the running checkout but starts no other step once it is stopped", async () => {
+    const repositories = makeRepositories();
+    const { worktree } = repositories;
+    const marker = NodePath.join(worktree, "..", "checkout-started");
+    git(worktree, "config", "filter.slow.smudge", `touch '${marker}'; sleep 0.3; cat`);
+    repositories.cloudCommit(".gitattributes", "*.slow filter=slow\n");
+    const first = repositories.cloudCommit("one.slow", "one\n");
+    repositories.cloudCommit("two.slow", "two\n");
+    const stop = new AbortController();
+
+    const syncing = repositories.sync(stop.signal);
+    await vi.waitFor(() => expect(NodeFS.existsSync(marker)).toBe(true), { timeout: 10_000 });
+    stop.abort();
+
+    expect(await syncing).toMatchObject({
+      status: "skipped",
+      reason: "the sync was stopped before it finished",
+    });
+    expect(repositories.head()).toBe(first);
+    expect(git(worktree, "status", "--porcelain")).toBe("");
+    expect(await repositories.sync()).toMatchObject({ status: "updated", from: first });
+  });
+
+  it("fast-forwards whatever merge options the user set for the branch", async () => {
+    const repositories = makeRepositories();
+    git(repositories.worktree, "config", `branch.${BRANCH}.mergeOptions`, "--squash --no-ff");
+    const to = repositories.cloudCommit("cloud.txt", "from the VM\n");
+
+    expect(await repositories.sync()).toMatchObject({ status: "updated", to });
+    expect(repositories.head()).toBe(to);
   });
 
   it("does not run hooks that a cloud commit brought along", async () => {

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- test writes and reads a temporary Kiteport home
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -15,7 +16,12 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ProviderDriverKind, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ClaudeCloudClient, CloudStore, type CloudEventEnvelope } from "@kiteport/claude-cloud";
+import {
+  ClaudeCloudClient,
+  CloudStore,
+  normalizeSession,
+  type CloudEventEnvelope,
+} from "@kiteport/claude-cloud";
 
 import { ClientConnectionCoordinator } from "./ClientConnectionCoordinator.ts";
 import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
@@ -1113,25 +1119,77 @@ describe("CloudQueryRunner worktree sync", () => {
     }).pipe(Effect.provide(layerLogs));
   });
 
-  it.live("reads the branch of a session stored without one, once", () =>
+  it.live("ends the turn when its sync takes too long", () =>
     Effect.gen(function* () {
-      const harness = makeHarness((request, init) =>
-        request.path.endsWith("/events/stream")
-          ? sseResponse("", init, { holdOpen: true })
-          : jsonResponse({ response_shape: { id: "session_2", config: { sources: [] } } }),
+      const harness = makeHarness(
+        (request, init) =>
+          request.path.endsWith("/events/stream")
+            ? sseResponse(
+                sseFrames([streamEvent(1, { type: "result", subtype: "success" })]),
+                init,
+                { holdOpen: true },
+              )
+            : jsonResponse({}),
+        { runner: { mirrorSyncMs: 100 } },
       );
+      const input = openInWorktree("native-1", "thread-1");
+      const cwd = input.options.cwd!;
+      const git = (...args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
+      git("init", "-q", "-b", "feature");
+      git("remote", "add", "origin", "git@github.com:acme/widget.git");
+      git("config", "core.sshCommand", "sleep 5; false");
+      harness.store.upsertSession(
+        normalizeSession({
+          id: "cse_1",
+          config: {
+            sources: [
+              {
+                type: "git_repository",
+                url: "https://github.com/acme/widget",
+                revision: "refs/heads/feature",
+              },
+            ],
+          },
+        }),
+      );
+      const session = yield* harness.runner.open(input);
+      const messages = yield* collectMessages(session, 1);
+      yield* session.close;
+      expect(messages.map((message) => (message as { type: string }).type)).toEqual(["result"]);
+    }),
+  );
+
+  it.live("reads the branch of a session stored without one before the first sync, once", () =>
+    Effect.gen(function* () {
+      let answer = (): void => undefined;
+      const asked = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const harness = makeHarness(async (request, init) => {
+        if (request.path.endsWith("/events/stream")) {
+          return sseResponse(
+            sseFrames([
+              streamEvent(1, streamAssistant("done")),
+              streamEvent(2, { type: "result", subtype: "success" }),
+            ]),
+            init,
+            { holdOpen: true },
+          );
+        }
+        await asked;
+        return jsonResponse({ response_shape: { id: "session_2", config: { sources: [] } } });
+      });
       harness.store.linkSession("native-2", "session_2", "thread-2");
-      for (const _open of [1, 2]) {
-        const session = yield* harness.runner.open(openInWorktree("native-2", "thread-2"));
-        yield* Effect.promise(() =>
-          vi.waitFor(() =>
-            expect(harness.store.getSession("session_2")?.metadataJson ?? "").toContain(
-              '"sources":[]',
-            ),
-          ),
-        );
-        yield* session.close;
-      }
+      const session = yield* harness.runner.open(openInWorktree("native-2", "thread-2"));
+      yield* collectMessages(session, 1);
+      // The result waits for the sync, and the sync for the branch.
+      answer();
+      yield* collectMessages(session, 1);
+      expect(harness.store.getSession("session_2")?.metadataJson).toContain('"sources":[]');
+      yield* session.close;
+      const reopened = yield* harness.runner.open(openInWorktree("native-2", "thread-2"));
+      yield* reopened.close;
       expect(
         harness.requests.filter((request) => request.path === "/v1/code/sessions/session_2"),
       ).toHaveLength(1);
