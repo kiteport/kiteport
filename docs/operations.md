@@ -206,6 +206,21 @@ one of its own and leaves the shared ones to T3 Code.
   have the old name.
 - Device tools that Kiteport installed in `~/.t3/device/tools` stay, since T3 Code uses that folder.
 
+### Checking the Linux service in a temporary VM
+
+Done on 2026-12-28 for #98, on an Apple Silicon Mac with [Lima](https://lima-vm.io) and the real
+`t3` 0.1.18 beside Kiteport.
+
+- Run Lima from its release tarball with `LIMA_HOME` set to a short path (socket paths have a length
+  limit). Then nothing gets installed, and cleaning up is `limactl delete`, `limactl prune` and two
+  folders.
+- Set `mounts: []` and ignore every port in `portForwards`. By default Lima shares your home folder
+  and forwards 3773 and 3774 to the Mac, where a real T3 Code may run.
+- `build-exe` for Linux arm64 works only on Linux arm64, so build in a second VM from the pushed branch
+  and copy only the archive to the test VM. Serve it there as `v<version>/` with `SHA256SUMS` and set
+  `KITEPORT_RELEASE_BASE_URL`.
+- Keep a stopped VM with `t3` and the last released Kiteport, and `limactl clone` it for each run.
+
 ## Updating
 
 - `kiteport update` uses the upstream pinned-runtime flow: resolves the newest stable release via
