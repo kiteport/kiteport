@@ -5,6 +5,7 @@ import {
   ThreadId,
   type ProjectId,
   type RunId,
+  type SecretRef,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
@@ -2425,7 +2426,9 @@ export const layer = Layer.effect(
       if (input.schedule.type === "webhook") {
         const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
         const token = existing?.token ?? (yield* newWebhookToken);
-        const signature = input.schedule.signature;
+        // Kiteport: the schema has no `secretRef`, because no agent can get one.
+        type Signature = NonNullable<typeof input.schedule.signature> & { secretRef?: SecretRef };
+        const signature: Signature | null | undefined = input.schedule.signature;
         // A secretRef is a value the user entered for an agent; this
         // save consumes it, so it cannot be used again. A replay of a
         // save that already used it keeps the secret that save stored.

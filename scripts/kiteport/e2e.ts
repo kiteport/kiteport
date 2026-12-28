@@ -508,6 +508,15 @@ async function runFlow(input: {
       remaining(STEP_TIMEOUT_MS),
       "server config snapshot",
     );
+    const secretFields = Object.entries({
+      ...configSnapshot,
+      ...(configSnapshot.featureFlags as Record<string, unknown> | undefined),
+    }).filter(([field, value]) => /secret/iu.test(field) && value !== undefined && value !== false);
+    if (secretFields.length > 0) {
+      throw new StepError(
+        `the server offers T3 Code's secret feature: ${secretFields.map(([field]) => field).join(", ")}`,
+      );
+    }
     const environment = configSnapshot.environment as Record<string, unknown> | undefined;
     const environmentLabel = typeof environment?.label === "string" ? environment.label : "unknown";
     const serverVersion =

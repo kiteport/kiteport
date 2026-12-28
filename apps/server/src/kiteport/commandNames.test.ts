@@ -18,7 +18,7 @@ const root = NodePath.resolve(import.meta.dirname, "../../../..");
 
 /**
  * Source text that still names a `t3` command, with the number of lines (null: any), and why a
- * Kiteport user is not sent to the T3 Code install by it. After a rebase, name `kiteport` in new
+ * Kiteport user is not sent to the T3 Code install by it. After a T3 Code bump, name `kiteport` in new
  * upstream text a user can see, and list anything else here.
  */
 const ALLOWED: Record<string, readonly [lines: number | null, why: string]> = {

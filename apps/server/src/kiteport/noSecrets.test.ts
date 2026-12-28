@@ -12,10 +12,10 @@ import { expect, it } from "@effect/vitest";
  */
 const root = NodePath.resolve(import.meta.dirname, "../../../..");
 
-it("knows every secret capability a server can have", () => {
-  // The apps show `/secret` and handle pasted keys only for a server that has `pastedSecretFiles`.
-  // For a new one, find out what it turns on. The first two only matter with the feature flag
-  // `secret_providers`, which is off.
+it("knows every secret field a server can send to the apps", () => {
+  // The apps offer a part of the feature only to a server that has its field: `pastedSecretFiles` is
+  // `/secret` and pasted keys, `featureFlags.secretProviders` is Settings > Secrets. Kiteport's
+  // `ws.ts` sets none of them, and `scripts/kiteport/e2e.ts` checks a running server.
   expect(
     Object.keys(ServerConfig.fields)
       .filter((field) => /secret/iu.test(field))
@@ -55,7 +55,12 @@ it("offers no secrets to agents or apps", () => {
       for (const line of NodeFS.readFileSync(NodePath.join(root, file), "utf8").split("\n")) {
         const text = line.trim();
         if (/^(?:\/\/|\/?\*)/u.test(text)) continue;
-        if (!/request_secret|(?:pastedSecret|secretRequest)\w*: true/u.test(text)) continue;
+        if (
+          !/request_secret|\b(?:pastedSecret|secretRe(?:quest|ference)|secretProvider)\w*: (?:true|featureFlags)/u.test(
+            text,
+          )
+        )
+          continue;
         (found[file] ??= []).push(text);
       }
     }

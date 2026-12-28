@@ -18,7 +18,7 @@ import {
   withCloudCapabilities,
 } from "./ClaudeCloudDriver.ts";
 
-// A T3 rebase can raise the floor; bump the constant to a newer cloud version when this fails.
+// A T3 Code bump can raise the floor; bump the constant to a newer cloud version when this fails.
 it("reports a Claude Code version T3 recommends", () => {
   const advisory = ModelManifest.providerCompatibility(
     ModelManifest.BUNDLED_MODEL_MANIFEST,

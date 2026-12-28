@@ -8,7 +8,6 @@ import {
   ProjectId,
   RunId,
   ScheduledTaskId,
-  SecretRef,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -1688,7 +1687,7 @@ it.effect("checks a task's destination thread only when the destination changes"
           header: "x-signature",
           encoding: "hex",
           prefix: "",
-          secretRef: SecretRef.make("secret-ref:00000000000000000000000000000001"),
+          secret: "signing-secret",
         },
       }).pipe(Effect.flip);
       assert.equal(yield* Ref.get(consumed), 0);

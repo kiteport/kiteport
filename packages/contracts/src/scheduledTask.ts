@@ -7,7 +7,6 @@ import {
   IsoDateTime,
   ProjectId,
   ScheduledTaskId,
-  SecretRef,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -203,7 +202,6 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
         secret: Schema.optional(TrimmedNonEmptyString).annotate({
           description: "Default: stored secret.",
         }),
-        secretRef: Schema.optional(SecretRef),
       }),
     ),
   ).annotate({

@@ -354,6 +354,16 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
     }),
   );
 
+  // Kiteport: a cloud session cannot use what the host keeps secret (kiteport/noSecrets.test.ts).
+  it.effect("no tool offers a secret or takes a reference to one", () =>
+    Effect.gen(function* () {
+      const { tools } = yield* McpServer.McpServer;
+      const served = JSON.stringify(tools.map(({ tool }) => tool));
+      expect(served).toContain("schedule_task");
+      expect(served.match(/request_secret|secret_?ref\w*/giu) ?? []).toEqual([]);
+    }),
+  );
+
   // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
   // needs the agent-context-increase label. Lower the values when the text shrinks.
   it.effect("agent context matches the committed budget", () =>

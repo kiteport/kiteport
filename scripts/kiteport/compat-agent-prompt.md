@@ -44,8 +44,9 @@ waits for a human.
      open one GitHub issue `Upstream $NEWER merge conflict` with the conflicting files and next
      steps (merge the tag and resolve the conflicts as in the bump checklist of
      `docs/upstream-sync.md`, real-client smoke, landing, release). Do not push a broken branch.
-   - Clean: a merge without conflicts can still break Kiteport, so go through step 3 of the bump
-     checklist in `docs/upstream-sync.md`. Update `baseTag` in
+   - Clean: a merge without conflicts can still break Kiteport, so go through steps 3 and 8 of the
+     bump checklist in `docs/upstream-sync.md`. Step 8 has to be done before the first push: a new
+     upstream workflow with its own triggers would run on this repo. Update `baseTag` in
      `scripts/kiteport/upstream-policy.json`, the base tag everywhere step 4 of that checklist lists it
      and `t3codeBase` in `apps/server/package.json`, and bump the Kiteport `version` there by a minor
      (it is independent of the T3 version); update the touched-upstream list in both files if you
