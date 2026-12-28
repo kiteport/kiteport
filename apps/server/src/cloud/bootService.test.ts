@@ -33,6 +33,8 @@ import {
 } from "./serviceProtocol.ts";
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
+/** T3 Code's task, and Kiteport's up to 1.1.2. */
+const SHARED_TASK = "t3code-PC-theo";
 const TASKKILL = "D:\\WinNT\\System32\\taskkill.exe";
 const POWERSHELL = "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 
@@ -111,6 +113,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    /** The task registered under the name T3 Code uses: its own, or an old Kiteport's. */
+    sharedTask?: { xml: string; enabled: boolean };
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -126,7 +130,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       input: ProcessRunner.ProcessRunInput,
     ) {
       const command = `${input.command} ${input.args.join(" ")}`;
-      commands.push(command);
+      const taskKey = input.args.includes(SHARED_TASK) ? "sharedTask" : "task";
+      // Every install looks for an old task; only what it does with one is worth recording.
+      if (taskKey === "task" || input.args[0] !== "/Query") commands.push(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       if (
         command === "systemctl --user stop kiteport.service" ||
@@ -159,16 +165,17 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         control.enabled = true;
       }
       const taskMissing =
-        input.command === SCHTASKS && input.args[0] !== "/Create" && control.task === undefined;
+        input.command === SCHTASKS && input.args[0] !== "/Create" && control[taskKey] === undefined;
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
           const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
-          control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
+          control[taskKey] = { xml, enabled: !serviceTaskIsDisabled(xml) };
         }
-        if (control.task !== undefined && input.args[0] === "/Change") {
-          control.task.enabled = input.args.includes("/ENABLE");
+        const changed = control[taskKey];
+        if (changed !== undefined && input.args[0] === "/Change") {
+          changed.enabled = input.args.includes("/ENABLE");
         }
-        if (input.args[0] === "/Delete") delete control.task;
+        if (input.args[0] === "/Delete") delete control[taskKey];
         // Ending a task that is not registered does not reach a launcher it started.
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
@@ -222,9 +229,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                     }),
                   )
                 : input.command === SCHTASKS && input.args.includes("/XML")
-                  ? control.task?.enabled === false
-                    ? disabledServiceTask(control.task.xml)
-                    : (control.task?.xml ?? "")
+                  ? control[taskKey]?.enabled === false
+                    ? disabledServiceTask(control[taskKey].xml)
+                    : (control[taskKey]?.xml ?? "")
                   : input.command === "loginctl" && input.args[0] === "show-user"
                     ? `${control.linger ?? ""}\n`
                     : input.command === "launchctl" && input.args[0] === "print-disabled"
@@ -1108,8 +1115,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         activeVersion: "1.2.3",
       });
       expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual([
-        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`,
-        `${SCHTASKS} /Run /TN t3code-PC-theo`,
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN kiteport-PC-theo /F`,
+        `${SCHTASKS} /Run /TN kiteport-PC-theo`,
       ]);
       // No launcher holds the lock here.
       expect(yield* service.status).toMatchObject({
@@ -1119,7 +1126,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       });
 
       // A task that Task Scheduler refuses to delete stays installed, so a retry finds it.
-      control.failCommand = `${SCHTASKS} /Delete /TN t3code-PC-theo /F`;
+      control.failCommand = `${SCHTASKS} /Delete /TN kiteport-PC-theo /F`;
       expect((yield* service.uninstall.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
       expect((yield* service.status).installed).toBe(true);
       control.failCommand = undefined;
@@ -1127,9 +1134,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       commands.length = 0;
       expect(yield* service.uninstall).toBe(true);
       expect(commands).toEqual([
-        `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE`,
-        `${SCHTASKS} /End /TN t3code-PC-theo`,
-        `${SCHTASKS} /Delete /TN t3code-PC-theo /F`,
+        `${SCHTASKS} /Change /TN kiteport-PC-theo /DISABLE`,
+        `${SCHTASKS} /End /TN kiteport-PC-theo`,
+        `${SCHTASKS} /Delete /TN kiteport-PC-theo /F`,
       ]);
       expect(control.task).toBeUndefined();
       expect((yield* service.status).installed).toBe(false);
@@ -1169,11 +1176,11 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       commands.length = 0;
       yield* service.withStopped(Effect.sync(() => commands.push("repair")));
       expect(commands.filter((command) => !command.includes("/Query"))).toEqual([
-        `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE`,
-        `${SCHTASKS} /End /TN t3code-PC-theo`,
+        `${SCHTASKS} /Change /TN kiteport-PC-theo /DISABLE`,
+        `${SCHTASKS} /End /TN kiteport-PC-theo`,
         "repair",
-        `${SCHTASKS} /Change /TN t3code-PC-theo /ENABLE`,
-        `${SCHTASKS} /Run /TN t3code-PC-theo`,
+        `${SCHTASKS} /Change /TN kiteport-PC-theo /ENABLE`,
+        `${SCHTASKS} /Run /TN kiteport-PC-theo`,
       ]);
     }),
   );
@@ -1254,7 +1261,172 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
       expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
       expect(control.task).toMatchObject({ enabled: true });
-      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN kiteport-PC-theo`);
+    }),
+  );
+
+  const changesToSharedTask = (commands: ReadonlyArray<string>) =>
+    commands
+      .filter((command) => command.includes(SHARED_TASK))
+      .map((command) => command.split(" ")[1]);
+  const holdLauncherLock = (baseDir: string) => {
+    const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(baseDir));
+    launcher.exec("BEGIN EXCLUSIVE");
+    return { running: () => launcher.isOpen, close: () => launcher.isOpen && launcher.close() };
+  };
+
+  // regression: #98 Kiteport registered its task over T3 Code's, then stopped and deleted it.
+  it.effect("never changes T3 Code's scheduled task", () =>
+    Effect.gen(function* () {
+      const { service, commands, control, makeService } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const xml = (control.task?.xml ?? "")
+        .replaceAll("kiteport.exe", "t3.exe")
+        .replaceAll("kiteport-task.xml", "t3code-task.xml");
+      expect(xml).toContain('t3.exe" "__service-launcher"');
+      control.sharedTask = { xml, enabled: true };
+
+      const newer = yield* makeService(undefined, "1.2.4");
+      yield* newer.install({ start: false });
+      yield* newer.install();
+      yield* newer.restart;
+      yield* newer.withStopped(Effect.void);
+      yield* (yield* makeService(undefined, "1.2.4", undefined, true)).restart;
+      expect((yield* newer.status).problems).not.toContain("legacy-task-name");
+      expect(yield* newer.uninstall).toBe(true);
+
+      expect(changesToSharedTask(commands)).toEqual([]);
+      expect(control).toMatchObject({ sharedTask: { xml, enabled: true } });
+      expect(control.task).toBeUndefined();
+      expect(plan.unitPath).toContain("kiteport");
+    }),
+  );
+
+  it.effect.each(["install", "restart", "repair", "handoff"] as const)(
+    "moves the task of Kiteport 1.1.2 to its own name on %s",
+    (operation) =>
+      Effect.gen(function* () {
+        const { service, commands, control, makeService } = yield* makeHarness("win32");
+        const plan = yield* service.install();
+        control.sharedTask = control.task!;
+        delete control.task;
+        const launcher = holdLauncherLock(plan.baseDir);
+        control.launcher = launcher;
+        const newer = yield* makeService(undefined, "1.2.4", undefined, operation === "handoff");
+        commands.length = 0;
+
+        if (operation === "restart") yield* newer.restart;
+        else if (operation === "repair") yield* newer.withStopped(Effect.void);
+        else yield* newer.install();
+
+        // Its launcher stopped with its own task, so no process had to be searched for.
+        expect(launcher.running()).toBe(false);
+        expect(commands.some((command) => command.startsWith(POWERSHELL))).toBe(false);
+        expect(control.sharedTask).toBeUndefined();
+        expect(control.task).toMatchObject({ enabled: true });
+        expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN kiteport-PC-theo`);
+        // Disabled before it ends: its trigger starts it again within a minute.
+        expect(changesToSharedTask(commands).slice(0, 2)).toEqual(["/Change", "/End"]);
+        // The new task is there before the old one goes.
+        const registered = commands.findIndex((command) => command.includes("/Create"));
+        const deleted = commands.findIndex((command) => command.includes("/Delete"));
+        expect(registered).toBeGreaterThan(-1);
+        expect(deleted).toBeGreaterThan(registered);
+      }),
+  );
+
+  it.effect("keeps the old task name while an update waits for its restart", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+      control.launcher = holdLauncherLock(plan.baseDir);
+      const newer = yield* makeService(undefined, "1.2.4");
+
+      yield* newer.install({ start: false });
+      expect(control).not.toHaveProperty("task");
+      expect(BootService.bootServiceProgramOf(control.sharedTask?.xml ?? "")).toContain("1.2.4");
+      expect((yield* newer.status).problems).toEqual(["legacy-task-name", "restart-pending"]);
+
+      commands.length = 0;
+      yield* newer.restart;
+      expect(control.sharedTask).toBeUndefined();
+      const moved: { task?: { xml: string } } = control;
+      expect(BootService.bootServiceProgramOf(moved.task?.xml ?? "")).toContain("1.2.4");
+      expect((yield* newer.status).problems).toEqual(["service-stopped"]);
+    }),
+  );
+
+  it.effect("does not start a second task when the old one cannot be disabled", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService, commands } = yield* makeHarness("win32");
+      yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+      control.failCommand = `${SCHTASKS} /Change /TN ${SHARED_TASK} /DISABLE`;
+      for (const inside of [false, true]) {
+        const newer = yield* makeService(undefined, "1.2.4", undefined, inside);
+        commands.length = 0;
+        expect((yield* newer.install().pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+        expect(commands.filter((command) => /\/(Run|End)/.test(command))).toEqual([]);
+        expect(control).not.toHaveProperty("task");
+        expect(control.sharedTask).toMatchObject({ enabled: true });
+      }
+    }),
+  );
+
+  it.effect("leaves the old task to start the service when the new one is refused", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+      control.failCommand = `${SCHTASKS} /Create /XML ${plan.unitPath} /TN kiteport-PC-theo /F`;
+      for (const inside of [false, true]) {
+        const newer = yield* makeService(undefined, "1.2.4", undefined, inside);
+        expect((yield* newer.install().pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+        expect(control).not.toHaveProperty("task");
+        expect(control.sharedTask).toMatchObject({ enabled: true });
+      }
+    }),
+  );
+
+  it.effect("reports an old task only while it can still start the service", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService } = yield* makeHarness("win32");
+      yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+
+      // One that cannot be deleted stays disabled, and the install goes on.
+      control.failCommand = `${SCHTASKS} /Delete /TN ${SHARED_TASK} /F`;
+      const newer = yield* makeService(undefined, "1.2.4");
+      yield* newer.install();
+      expect(control).toMatchObject({ task: { enabled: true }, sharedTask: { enabled: false } });
+      expect((yield* newer.status).problems).toEqual(["service-stopped"]);
+
+      control.sharedTask.enabled = true;
+      expect((yield* newer.status).problems).toContain("legacy-task-name");
+      control.failCommand = undefined;
+      yield* newer.install();
+      expect(control.sharedTask).toBeUndefined();
+    }),
+  );
+
+  it.effect("uninstall removes the task of Kiteport 1.1.2, and retries when it cannot", () =>
+    Effect.gen(function* () {
+      const { service, control } = yield* makeHarness("win32");
+      yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+
+      control.failCommand = `${SCHTASKS} /Delete /TN ${SHARED_TASK} /F`;
+      expect((yield* service.uninstall.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+      expect((yield* service.status).installed).toBe(true);
+      control.failCommand = undefined;
+      expect(yield* service.uninstall).toBe(true);
+      expect(control.sharedTask).toBeUndefined();
     }),
   );
 
@@ -1274,9 +1446,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const inside = yield* makeService(undefined, "1.2.4", undefined, true);
       const relayMarker = `${plan.baseDir}/runtime/${DESKTOP_UPDATE_RESTART_MARKER_FILE}`;
       const handoff = [
-        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`,
-        `${SCHTASKS} /End /TN t3code-PC-theo`,
-        `${SCHTASKS} /Run /TN t3code-PC-theo`,
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN kiteport-PC-theo /F`,
+        `${SCHTASKS} /End /TN kiteport-PC-theo`,
+        `${SCHTASKS} /Run /TN kiteport-PC-theo`,
       ];
       commands.length = 0;
 

@@ -4,7 +4,7 @@ const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
 const { spawn, spawnSync } = require("node:child_process");
-const root = path.join(os.homedir(), ".t3", "device");
+const root = path.join(os.homedir(), ".kiteport", "device");
 const state = path.join(root, "hosts", owner);
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { encoding: "utf8", timeout: 30000, ...options });
@@ -102,6 +102,42 @@ const stopHub = async (hub) => {
   throw Error("Device hub " + hub.pid + " is still running after SIGKILL.");
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Kiteport up to 1.1.2 kept its state under T3 Code's folder. `owner` is a hash that only this
+// environment has, so this folder and what runs from it are Kiteport's. The tools beside it are shared.
+const retireLegacyState = async () => {
+  const legacy = path.join(os.homedir(), ".t3", "device", "hosts", owner);
+  if (!fs.existsSync(legacy)) return;
+  // Unlike read(), a record that is there but unreadable is an error.
+  const record = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(legacy, file), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  let user;
+  try {
+    user = Number(fs.readlinkSync(path.join(legacy, "runtime.lock")).split(":")[0]);
+  } catch {}
+  if (user > 0 && maintenanceAlive(user)) throw Error("process " + user + " still uses it");
+  const hub = record("hub.json");
+  await stopHub(hub);
+  const entry = record("agent.json")?.entryPath;
+  if (entry && fs.existsSync(entry))
+    run(process.execPath, [entry, "daemon", "stop", "--state-dir", legacy]);
+  const daemon = record("daemon.json");
+  for (const { pid, program } of [
+    { pid: hub?.pid, program: hub?.entryPath },
+    { pid: daemon?.pid, program: "agent-device" },
+  ]) {
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !maintenanceAlive(pid)) continue;
+    // The pid can belong to another program by now. If ps cannot tell, it counts as running.
+    const command = run("ps", ["-p", String(pid), "-o", "command="]).stdout;
+    if (!command || command.includes(program)) throw Error("process " + pid + " still runs");
+  }
+  fs.rmSync(legacy, { recursive: true, force: true });
+};
 const healthy = async (port, route) => {
   try {
     return (await fetch("http://127.0.0.1:" + port + route, { signal: AbortSignal.timeout(2000) }))
@@ -255,6 +291,10 @@ async function install(name, version, entry) {
   const hostLock = path.join(state, "runtime.lock");
   const releaseHost = await acquireLock(hostLock);
   try {
+    // While anything may still run from it the folder stays, and the next start or stop tries again.
+    await retireLegacyState().catch((error) =>
+      console.error("Kept Kiteport's old device folder under ~/.t3: " + error.message),
+    );
     const hubFile = path.join(state, "hub.json");
     const daemonFile = path.join(state, "daemon.json");
     const agentFile = path.join(state, "agent.json");

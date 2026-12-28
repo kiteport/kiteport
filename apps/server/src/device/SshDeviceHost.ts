@@ -126,6 +126,10 @@ const bootstrap = (
     stdin: remoteDeviceScript(owner, mode),
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
+    Effect.tap(({ stderr }) => {
+      const kept = /^Kept Kiteport's old device folder.*$/m.exec(stderr)?.[0];
+      return kept === undefined ? Effect.void : Effect.logWarning(kept, { hostId: config.id });
+    }),
     Effect.mapError(
       (cause) => new DeviceHost.DeviceHostError({ hostId: config.id, step: mode, cause }),
     ),
@@ -318,7 +322,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         preHostArgs: identityArgs(config),
         // Match the hub cwd so relative executables and PATH entries resolve identically.
         remoteCommandArgs: commandArgs(
-          `cd "$HOME/.t3/device/hosts/${owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
+          `cd "$HOME/.kiteport/device/hosts/${owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
         ),
         keepErrorOutputTail: true,
         ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),

@@ -181,6 +181,50 @@ home, service unit, runtime cache, environment id and label. Verified on 2026-12
 t3 0.1.17 server on 3773 still answering `GET /.well-known/t3/environment` while Kiteport ran on 3774. `kiteport doctor` reports whether a real T3 server is running on 3773. Both can be added to
 the T3 Code app as separate environments.
 
+### Names that 1.1.2 and older shared with T3 Code
+
+Newer versions use only their own names. What they do with the old ones:
+
+| Old name                                  | Now                        | Moves when                                                                            | Kiteport's own if                                                   |
+| ----------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Windows task `t3code-<domain>-<user>`     | `kiteport-<domain>-<user>` | the new version's launcher starts, or its `service install` or `service restart` runs | it starts `kiteport.exe`                                            |
+| systemd drop-ins `90-t3code-protect.conf` | `90-kiteport-protect.conf` | `kiteport service protect` (needs sudo, so no update does it)                         | there is one in `kiteport.service.d` and none in `t3code.service.d` |
+| `~/.t3/device` on SSH device hosts        | `~/.kiteport/device`       | devices on the host start or stop                                                     | `hosts/<owner>`, a hash of this environment and host                |
+
+Anything else with an old name is left alone. `protect` and `protect --undo` list drop-ins they
+cannot attribute. If both products have a drop-in beside their own service, Kiteport removes only that
+one of its own and leaves the shared ones to T3 Code.
+
+- **From 1.1.2 or older, the app's Update button does not move the Windows task.** The server is
+  updated, but the old launcher keeps running and cannot move its own task. Run
+  `kiteport service install` once; `kiteport service status` asks for it. `kiteport update` starts the
+  new launcher, which moves the task. If you postpone the restart, the task moves with the restart.
+- **1.1.2 or older replaces T3 Code's Windows task whenever it installs or updates**, also when its
+  `kiteport update` installs a newer version, since the old code does that. If T3 Code's service was
+  installed after Kiteport, update with the new version's code instead:
+  `npx kiteport@latest service install`. Kiteport cannot restore a task that was replaced: run
+  `t3 service install`.
+- `kiteport service protect --undo` of 1.1.2 or older may have removed T3 Code's drop-ins. Run
+  `t3 service protect` again. The same helps if T3 Code's `protect` was interrupted right after its `sudo`
+  step: its files then look like those of an old Kiteport, and Kiteport can remove them. In reverse, `t3 service protect --undo` removes drop-ins that still
+  have the old name.
+- Device tools that Kiteport installed in `~/.t3/device/tools` stay, since T3 Code uses that folder.
+
+### Checking the Linux service in a temporary VM
+
+Done on 2026-12-28 for #98, on an Apple Silicon Mac with [Lima](https://lima-vm.io) and the real
+`t3` 0.1.18 beside Kiteport.
+
+- Run Lima from its release tarball with `LIMA_HOME` set to a short path (socket paths have a length
+  limit). Then nothing gets installed, and cleaning up is `limactl delete`, `limactl prune` and two
+  folders.
+- Set `mounts: []` and ignore every port in `portForwards`. By default Lima shares your home folder
+  and forwards 3773 and 3774 to the Mac, where a real T3 Code may run.
+- `build-exe` for Linux arm64 works only on Linux arm64, so build in a second VM from the pushed branch
+  and copy only the archive to the test VM. Serve it there as `v<version>/` with `SHA256SUMS` and set
+  `KITEPORT_RELEASE_BASE_URL`.
+- Keep a stopped VM with `t3` and the last released Kiteport, and `limactl clone` it for each run.
+
 ## Updating
 
 - `kiteport update` uses the upstream pinned-runtime flow: resolves the newest stable release via

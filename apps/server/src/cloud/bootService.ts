@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
+import { isKiteportServiceTask, legacyServiceTaskName } from "../kiteport/legacyServiceTask.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
@@ -518,6 +519,13 @@ interface WindowsTaskSteps {
   readonly enable: Effect.Effect<void, BootServiceCommandError>;
   /** Ends the task and waits for its launcher to exit; Task Scheduler does not wait. */
   readonly stopLauncher: Effect.Effect<void, BootServiceCommandError>;
+  /**
+   * Disables the task Kiteport 1.1.2 registered under T3 Code's name, once the new one is there.
+   * If that fails, the new one goes again: two would compete.
+   */
+  readonly disableLegacy: Effect.Effect<void, BootServiceCommandError>;
+  /** Ends and deletes that task. */
+  readonly retireLegacy: Effect.Effect<void, BootServiceCommandError>;
   readonly remove: Effect.Effect<void, BootServiceCommandError>;
 }
 
@@ -538,6 +546,16 @@ function schtasksManager(input: {
     args: ["/Create", "/XML", unitPath, ...task, "/F"],
   };
   const run = { step: "starting the service", command: schtasks, args: ["/Run", ...task] };
+  const disableLegacy = {
+    step: "disabling the scheduled task under its old name",
+    run: input.steps.disableLegacy,
+  };
+  // Optional: the task is disabled by now, and the next install tries to delete it again.
+  const retireLegacy = {
+    step: "removing the scheduled task under its old name",
+    run: input.steps.retireLegacy,
+    optional: true,
+  };
   const stop: ReadonlyArray<BootServiceStep> = [
     { step: "disabling the scheduled task", run: input.steps.disable },
     {
@@ -557,15 +575,17 @@ function schtasksManager(input: {
       }),
     stop,
     // Registration also enables the task.
-    activate: [register, run],
+    activate: [register, disableLegacy, retireLegacy, run],
     restart: [
       { step: "enabling the scheduled task", run: input.steps.enable },
+      disableLegacy,
+      retireLegacy,
       { ...run, step: "restarting the service after a failed update" },
     ],
     // Ending the task kills only its console host; the launcher sees the console close and
     // stops gracefully while the replacement waits for its lock.
     handoff: {
-      prepare: [register],
+      prepare: [register, disableLegacy],
       restart: [
         {
           step: "ending the scheduled task",
@@ -573,6 +593,7 @@ function schtasksManager(input: {
           args: ["/End", ...task],
           optional: true,
         },
+        retireLegacy,
         { ...run, step: "restarting the service" },
       ],
     },
@@ -744,6 +765,7 @@ const BootServiceProblem = Schema.Literals([
   "service-disabled",
   "service-stopped",
   "restart-pending",
+  "legacy-task-name",
 ]);
 type BootServiceProblem = typeof BootServiceProblem.Type;
 
@@ -767,6 +789,8 @@ export function formatBootServiceProblem(
       return `The service is not running. Check the service log (on Linux, also \`systemctl --user status kiteport.service\`), then run \`${commands.install}\`.`;
     case "restart-pending":
       return `A newer version is installed but the service is still running the previous one. Run \`${commands.restart}\` to switch.`;
+    case "legacy-task-name":
+      return `The scheduled task still has the name T3 Code uses. Run \`${commands.install}\` to give it its own.`;
   }
 }
 
@@ -1030,32 +1054,54 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const launcherLockPath = (unit: Option.Option<string>) =>
     serviceLauncherLockPath(installedBaseDirOf(unit));
   const windowsTask = ["/TN", windowsSession.taskName];
+  const legacyWindowsTask = [
+    "/TN",
+    legacyServiceTaskName(yield* windowsVariable("USERDOMAIN"), yield* windowsVariable("USERNAME")),
+  ];
   const schtasks = schtasksPath(windowsSession.systemRoot);
   const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
   const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  const registerWindowsTask = (xmlPath: string) =>
+  const registerWindowsTask = (xmlPath: string, task: ReadonlyArray<string> = windowsTask) =>
     runStep("registering the scheduled task", schtasks, [
       "/Create",
       "/XML",
       xmlPath,
-      ...windowsTask,
+      ...task,
       "/F",
     ]);
+  const queryWindowsTask = (task: ReadonlyArray<string>) =>
+    Effect.suspend(() => probe(schtasks, ["/Query", ...task, "/XML"])).pipe(
+      Effect.map((queried) =>
+        Option.isSome(queried) && queried.value.code === 0 ? queried.value.stdout : undefined,
+      ),
+    );
+  // A task with the old name that does not start Kiteport is T3 Code's and is never touched.
+  const readLegacyWindowsTask = queryWindowsTask(legacyWindowsTask).pipe(
+    Effect.map((xml) => (xml !== undefined && isKiteportServiceTask(xml) ? xml : undefined)),
+  );
+  /** This service's registered task, under the old name while nothing has moved it yet. */
+  const readRegisteredWindowsTask = Effect.gen(function* () {
+    const xml = yield* queryWindowsTask(windowsTask);
+    if (xml !== undefined) return { task: windowsTask, xml };
+    const legacy = yield* readLegacyWindowsTask;
+    return legacy === undefined ? undefined : { task: legacyWindowsTask, xml: legacy };
+  });
   /** Runs a command that changes the task; false when the task is not registered. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
     verb: string,
     flag: string,
+    task: ReadonlyArray<string> = windowsTask,
   ) {
     const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
     const changed = yield* runner
-      .run({ command: schtasks, args: [verb, ...windowsTask, flag] })
+      .run({ command: schtasks, args: [verb, ...task, flag] })
       .pipe(Effect.mapError(toError));
     if (changed.code === 0) return true;
     const queried = yield* runner
       .run({
         command: schtasks,
-        args: ["/Query", ...windowsTask, "/HRESULT"],
+        args: ["/Query", ...task, "/HRESULT"],
         timeout: Duration.seconds(5),
       })
       .pipe(Effect.mapError(toError));
@@ -1067,6 +1113,27 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       stderrLength: changed.stderr.length,
     });
   });
+  const changeLegacyWindowsTask = (step: string, verb: string, flag: string) =>
+    Effect.flatMap(readLegacyWindowsTask, (legacy) =>
+      legacy === undefined
+        ? Effect.void
+        : changeWindowsTask(step, verb, flag, legacyWindowsTask).pipe(Effect.asVoid),
+    );
+  const endLegacyWindowsTask = Effect.flatMap(readLegacyWindowsTask, (legacy) =>
+    legacy === undefined
+      ? Effect.succeed(false)
+      : probe(schtasks, ["/End", ...legacyWindowsTask]).pipe(Effect.map(succeeded)),
+  );
+  const disableLegacyWindowsTask = changeLegacyWindowsTask(
+    "disabling the scheduled task under its old name",
+    "/Change",
+    "/DISABLE",
+  );
+  const retireLegacyWindowsTask = endLegacyWindowsTask.pipe(
+    Effect.andThen(
+      changeLegacyWindowsTask("removing the scheduled task under its old name", "/Delete", "/F"),
+    ),
+  );
   // A repair can stop a launcher whose task was deleted; starting it again needs the task.
   const enableWindowsTask = changeWindowsTask(
     "enabling the scheduled task",
@@ -1074,6 +1141,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     "/ENABLE",
   ).pipe(
     Effect.flatMap((registered) => (registered ? Effect.void : registerWindowsTask(unitPath))),
+    // The old task then has to start the service again, as it did before.
+    Effect.tapError(() =>
+      changeLegacyWindowsTask(
+        "enabling the scheduled task under its old name",
+        "/Change",
+        "/ENABLE",
+      ).pipe(Effect.ignore),
+    ),
   );
   // Under the unit lease: a launcher registering its task again reads whether it is disabled
   // first, and must not do that around this.
@@ -1086,7 +1161,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }),
       () =>
         changeWindowsTask("disabling the scheduled task", "/Change", "/DISABLE").pipe(
-          Effect.asVoid,
+          Effect.andThen(disableLegacyWindowsTask),
         ),
       (release) => Effect.sync(release),
     ),
@@ -1094,18 +1169,15 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const readUnit = () => fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit));
   /**
    * Task Scheduler runs its own copy of the task, so an install that starts nothing still
-   * registers the new one. A task that was disabled or absent stays stopped.
+   * registers the new one. A task that was disabled or absent stays stopped. One that runs the
+   * service under its old name keeps that name until the restart.
    */
   const refreshWindowsTask = Effect.fn("cloud.boot_service.refresh_windows_task")(function* (
     unit: string,
   ) {
-    const registered = yield* probe(schtasks, ["/Query", ...windowsTask, "/XML"]);
-    if (
-      Option.isSome(registered) &&
-      registered.value.code === 0 &&
-      !serviceTaskIsDisabled(registered.value.stdout)
-    ) {
-      return yield* registerWindowsTask(unitPath);
+    const registered = yield* readRegisteredWindowsTask;
+    if (registered !== undefined && !serviceTaskIsDisabled(registered.xml)) {
+      return yield* registerWindowsTask(unitPath, registered.task);
     }
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -1114,7 +1186,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           prefix: ".service-task-",
         });
         yield* fs.writeFile(disabledPath, encodeServiceTask(disabledServiceTask(unit)));
-        yield* registerWindowsTask(disabledPath);
+        yield* registerWindowsTask(disabledPath, registered?.task);
       }),
     );
   });
@@ -1128,7 +1200,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       .pipe(Effect.option);
     // A launcher whose task was deleted while it ran is out of /End's reach; closing its console
     // host stops it the same way.
-    if (Option.isNone(ended) || ended.value.code !== 0) {
+    const legacyEnded = yield* endLegacyWindowsTask;
+    if (!legacyEnded && !succeeded(ended)) {
       const processes = yield* runner
         .run({
           command: powershell,
@@ -1171,8 +1244,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 disable: disableWindowsTask,
                 enable: enableWindowsTask,
                 stopLauncher: stopWindowsLauncher,
+                disableLegacy: disableLegacyWindowsTask.pipe(
+                  Effect.tapError(() =>
+                    changeWindowsTask("removing the scheduled task", "/Delete", "/F").pipe(
+                      Effect.ignore,
+                    ),
+                  ),
+                ),
+                retireLegacy: retireLegacyWindowsTask,
                 remove: changeWindowsTask("removing the scheduled task", "/Delete", "/F").pipe(
-                  Effect.asVoid,
+                  Effect.andThen(retireLegacyWindowsTask),
                 ),
               },
             },
@@ -1423,16 +1504,21 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const readSchtasksProblems = Effect.fn("cloud.boot_service.read_schtasks_problems")(function* (
     unit: Option.Option<string>,
   ) {
-    const [task, running] = yield* Effect.all(
+    const [task, legacy, running] = yield* Effect.all(
       [
-        probe(schtasks, ["/Query", "/TN", windowsSession.taskName, "/XML"]),
+        readRegisteredWindowsTask,
+        readLegacyWindowsTask,
         Effect.promise(() => serviceLauncherIsRunning(launcherLockPath(unit))),
       ],
       { concurrency: "unbounded" },
     );
     const problems: BootServiceProblem[] = [];
-    if (Option.isNone(task) || task.value.code !== 0 || serviceTaskIsDisabled(task.value.stdout)) {
-      problems.push("service-disabled");
+    if (task === undefined || serviceTaskIsDisabled(task.xml)) problems.push("service-disabled");
+    if (
+      task?.task === legacyWindowsTask ||
+      (legacy !== undefined && !serviceTaskIsDisabled(legacy))
+    ) {
+      problems.push("legacy-task-name");
     }
     if (!running) problems.push("service-stopped");
     return problems;

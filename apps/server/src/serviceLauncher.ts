@@ -10,6 +10,12 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
+import {
+  isKiteportServiceTask,
+  legacyServiceTaskName,
+  moveLegacyServiceTask,
+  registeredServiceTaskName,
+} from "./kiteport/legacyServiceTask.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
@@ -163,6 +169,9 @@ export async function registerServiceTask(
 ): Promise<void> {
   const register = (xmlPath: string) => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
   const registered = await schtasks("/Query", "/TN", taskName, "/XML");
+  if (!isKiteportServiceTask(registered.stdout)) {
+    throw new Error(`The scheduled task ${taskName} does not start Kiteport.`);
+  }
   if (!serviceTaskIsDisabled(registered.stdout)) {
     await register(unitPath);
     return;
@@ -202,7 +211,35 @@ async function readSystemdUnitDirectory(): Promise<string | undefined> {
   }
 }
 
-async function serviceUnitFromEnvironment(
+const serviceTaskNames = (env: NodeJS.ProcessEnv) => {
+  const user = [env.USERDOMAIN ?? "", env.USERNAME ?? ""] as const;
+  return { current: serviceTaskName(...user), legacy: legacyServiceTaskName(...user) };
+};
+
+const ownServiceTaskName = (env: NodeJS.ProcessEnv): Promise<string> =>
+  registeredServiceTaskName(serviceTaskNames(env), runSchtasks);
+
+/** Moves the task to its own name under the lease the CLI holds to change it. */
+async function moveOwnServiceTask(
+  unit: ServiceUnit,
+  log: (line: string) => void,
+): Promise<boolean> {
+  try {
+    const release = await acquireServiceSelectionLock(unit.path);
+    try {
+      return await moveLegacyServiceTask(serviceTaskNames(process.env), unit.path, runSchtasks);
+    } finally {
+      release();
+    }
+  } catch (error) {
+    log(
+      `[service-launcher] Could not give the scheduled task its own name: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    return false;
+  }
+}
+
+export async function serviceUnitFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ServiceUnit | undefined> {
   const unitName = env[SERVICE_UNIT_ENV]?.trim();
@@ -210,9 +247,8 @@ async function serviceUnitFromEnvironment(
   if (unitName.endsWith(".xml")) {
     const localAppData = env.LOCALAPPDATA?.trim();
     if (!localAppData) return undefined;
-    const path = NodePath.win32.join(localAppData, "t3code", unitName);
-    const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
-    return { path, reload: () => registerServiceTask(path, taskName) };
+    const path = NodePath.win32.join(localAppData, "kiteport", unitName);
+    return { path, reload: async () => registerServiceTask(path, await ownServiceTaskName(env)) };
   }
   const home = env.HOME?.trim();
   if (!home) return undefined;
@@ -1390,7 +1426,8 @@ async function terminateChild(
 }
 
 /** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) => `t3code-${domain}-${userName}`;
+export const serviceTaskName = (domain: string, userName: string) =>
+  `kiteport-${domain}-${userName}`;
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
@@ -2353,6 +2390,10 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     const environment = await readServiceEnvironment(baseDir, managerEnvironment);
     const statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
     const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
+    if (windows && serviceUnit !== undefined) {
+      const log = (line: string) => void NodeFS.writeSync(output ?? process.stderr.fd, line);
+      if (await moveOwnServiceTask(serviceUnit, log)) return;
+    }
     const contents =
       (await readStateContents(statePath)) ??
       (await recoverServiceState(baseDir, statePath, serviceUnit));
@@ -2404,7 +2445,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     // Agents the server left behind keep the console host, and so the task, running; ending it
     // lets the next repeating trigger start the service again.
     if (windows && options.serviceUnit !== undefined) {
-      const taskName = serviceTaskName(process.env.USERDOMAIN ?? "", process.env.USERNAME ?? "");
+      const taskName = await ownServiceTaskName(process.env);
       NodeChildProcess.spawnSync(SCHTASKS(), ["/End", "/TN", taskName], {
         stdio: "ignore",
         windowsHide: true,
