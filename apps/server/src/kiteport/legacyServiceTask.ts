@@ -42,26 +42,36 @@ export async function registeredServiceTaskName(
  * `kiteport update` of 1.1.2 registers the new version with its own code, so under the old name.
  * The launcher that task starts calls this first. True means that a task with the new name has
  * taken over and this launcher has to leave.
+ *
+ * An enabled task exists at every moment. While both do, the launcher lock lets only one serve.
  */
 export async function moveLegacyServiceTask(
   names: TaskNames,
   unitPath: string,
   schtasks: Schtasks,
 ): Promise<boolean> {
-  if ((await queryTask(schtasks, names.current)) !== undefined) return false;
+  // Read again right before the deletion: T3 Code can register its own task at any time.
+  const deleteLegacy = async () => {
+    if ((await queryLegacyTask(schtasks, names.legacy)) === undefined) return;
+    await schtasks("/Delete", "/TN", names.legacy, "/F");
+  };
   const legacy = await queryLegacyTask(schtasks, names.legacy);
   // The CLI disables the task while it installs or repairs, and then moves it itself.
   if (legacy === undefined || serviceTaskIsDisabled(legacy)) return false;
-  await schtasks("/Change", "/TN", names.legacy, "/DISABLE");
+  if ((await queryTask(schtasks, names.current)) !== undefined) {
+    // Left by a move that was cut short, or registered again by 1.1.2.
+    await deleteLegacy();
+    return false;
+  }
+  await schtasks("/Create", "/XML", unitPath, "/TN", names.current, "/F");
   try {
-    await schtasks("/Create", "/XML", unitPath, "/TN", names.current, "/F");
+    await deleteLegacy();
   } catch (error) {
-    await schtasks("/Change", "/TN", names.legacy, "/ENABLE");
+    // Two tasks would start a launcher each, and the old one cannot go.
+    await schtasks("/Delete", "/TN", names.current, "/F");
     throw error;
   }
   // Without this its own trigger starts it within a minute.
   await schtasks("/Run", "/TN", names.current).catch(() => undefined);
-  // A disabled task that stays does nothing, and the next install deletes it.
-  await schtasks("/Delete", "/TN", names.legacy, "/F").catch(() => undefined);
   return true;
 }

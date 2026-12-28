@@ -141,6 +141,31 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("the SSH device
     }
   });
 
+  it("keeps the folder when a record is unreadable or an old script still uses it", () => {
+    const host = makeHost();
+    try {
+      const mine = host.startOldHub("kiteport-owner");
+      const record = NodeFS.readFileSync(mine.hubFile, "utf8");
+      NodeFS.writeFileSync(mine.hubFile, record.slice(0, -5));
+      expect(host.run("start").stderr).toContain("Kept Kiteport's old device folder");
+      expect(NodeFS.existsSync(mine.hubFile)).toBe(true);
+
+      NodeFS.writeFileSync(mine.hubFile, record);
+      const lock = NodePath.join(mine.state, "runtime.lock");
+      NodeFS.symlinkSync(`${process.pid}:token`, lock);
+      expect(host.run("stop").stderr).toContain("still uses it");
+      expect(alive(mine.pid)).toBe(true);
+
+      // A lock whose process is gone does not count.
+      NodeFS.rmSync(lock);
+      NodeFS.symlinkSync("999999999:token", lock);
+      expect(host.run("stop").stderr).toBe("");
+      expect(NodeFS.existsSync(mine.state)).toBe(false);
+    } finally {
+      host.cleanUp();
+    }
+  });
+
   it("does not stop a hub that another environment recorded", () => {
     const host = makeHost();
     try {

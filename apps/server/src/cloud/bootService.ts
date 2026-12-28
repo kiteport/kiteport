@@ -519,7 +519,10 @@ interface WindowsTaskSteps {
   readonly enable: Effect.Effect<void, BootServiceCommandError>;
   /** Ends the task and waits for its launcher to exit; Task Scheduler does not wait. */
   readonly stopLauncher: Effect.Effect<void, BootServiceCommandError>;
-  /** Disables the task Kiteport 1.1.2 registered under T3 Code's name; two would compete. */
+  /**
+   * Disables the task Kiteport 1.1.2 registered under T3 Code's name, once the new one is there.
+   * If that fails, the new one goes again: two would compete.
+   */
   readonly disableLegacy: Effect.Effect<void, BootServiceCommandError>;
   /** Ends and deletes that task. */
   readonly retireLegacy: Effect.Effect<void, BootServiceCommandError>;
@@ -572,17 +575,17 @@ function schtasksManager(input: {
       }),
     stop,
     // Registration also enables the task.
-    activate: [disableLegacy, register, retireLegacy, run],
+    activate: [register, disableLegacy, retireLegacy, run],
     restart: [
-      disableLegacy,
       { step: "enabling the scheduled task", run: input.steps.enable },
+      disableLegacy,
       retireLegacy,
       { ...run, step: "restarting the service after a failed update" },
     ],
     // Ending the task kills only its console host; the launcher sees the console close and
     // stops gracefully while the replacement waits for its lock.
     handoff: {
-      prepare: [disableLegacy, register],
+      prepare: [register, disableLegacy],
       restart: [
         {
           step: "ending the scheduled task",
@@ -1138,6 +1141,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     "/ENABLE",
   ).pipe(
     Effect.flatMap((registered) => (registered ? Effect.void : registerWindowsTask(unitPath))),
+    // The old task then has to start the service again, as it did before.
+    Effect.tapError(() =>
+      changeLegacyWindowsTask(
+        "enabling the scheduled task under its old name",
+        "/Change",
+        "/ENABLE",
+      ).pipe(Effect.ignore),
+    ),
   );
   // Under the unit lease: a launcher registering its task again reads whether it is disabled
   // first, and must not do that around this.
@@ -1233,7 +1244,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 disable: disableWindowsTask,
                 enable: enableWindowsTask,
                 stopLauncher: stopWindowsLauncher,
-                disableLegacy: disableLegacyWindowsTask,
+                disableLegacy: disableLegacyWindowsTask.pipe(
+                  Effect.tapError(() =>
+                    changeWindowsTask("removing the scheduled task", "/Delete", "/F").pipe(
+                      Effect.ignore,
+                    ),
+                  ),
+                ),
                 retireLegacy: retireLegacyWindowsTask,
                 remove: changeWindowsTask("removing the scheduled task", "/Delete", "/F").pipe(
                   Effect.andThen(retireLegacyWindowsTask),

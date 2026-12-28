@@ -107,12 +107,26 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const retireLegacyState = async () => {
   const legacy = path.join(os.homedir(), ".t3", "device", "hosts", owner);
   if (!fs.existsSync(legacy)) return;
-  const hub = read(path.join(legacy, "hub.json"));
+  // Unlike read(), a record that is there but unreadable is an error.
+  const record = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(legacy, file), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  let user;
+  try {
+    user = Number(fs.readlinkSync(path.join(legacy, "runtime.lock")).split(":")[0]);
+  } catch {}
+  if (user > 0 && maintenanceAlive(user)) throw Error("process " + user + " still uses it");
+  const hub = record("hub.json");
   await stopHub(hub);
-  const entry = read(path.join(legacy, "agent.json"))?.entryPath;
+  const entry = record("agent.json")?.entryPath;
   if (entry && fs.existsSync(entry))
     run(process.execPath, [entry, "daemon", "stop", "--state-dir", legacy]);
-  const daemon = read(path.join(legacy, "daemon.json"));
+  const daemon = record("daemon.json");
   for (const { pid, program } of [
     { pid: hub?.pid, program: hub?.entryPath },
     { pid: daemon?.pid, program: "agent-device" },

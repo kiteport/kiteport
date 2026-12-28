@@ -126,6 +126,10 @@ const bootstrap = (
     stdin: remoteDeviceScript(owner, mode),
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
+    Effect.tap(({ stderr }) => {
+      const kept = /^Kept Kiteport's old device folder.*$/m.exec(stderr)?.[0];
+      return kept === undefined ? Effect.void : Effect.logWarning(kept, { hostId: config.id });
+    }),
     Effect.mapError(
       (cause) => new DeviceHost.DeviceHostError({ hostId: config.id, step: mode, cause }),
     ),

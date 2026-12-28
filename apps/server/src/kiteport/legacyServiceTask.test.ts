@@ -78,36 +78,46 @@ describe("the Windows task name", () => {
   });
 
   const unitPath = "C:\\Users\\theo\\AppData\\Local\\kiteport\\kiteport-task.xml";
-  /** Task Scheduler with these tasks, whose `failing` command is refused. */
-  const scheduler = (tasks: Record<string, string>, failing?: string) => {
+  /** Task Scheduler with these tasks. `before` runs ahead of each command and can refuse it. */
+  const scheduler = (tasks: Record<string, string>, before = (_command: string) => {}) => {
     const calls: Array<string> = [];
+    const enabledTasks: Array<number> = [];
     const schtasks = async (...args: ReadonlyArray<string>) => {
       const [verb = ""] = args;
       const name = args[args.indexOf("/TN") + 1] ?? "";
       if (verb !== "/Query") calls.push(`${verb} ${name}`);
-      if (`${verb} ${name}` === failing) throw new Error("Access is denied.");
+      before(`${verb} ${name}`);
       if (verb === "/Create") tasks[name] = kiteportTask;
       const task = tasks[name];
       if (task === undefined) throw new Error("The system cannot find the file specified.");
-      if (args.includes("/DISABLE")) tasks[name] = disabledServiceTask(task);
-      if (args.includes("/ENABLE")) tasks[name] = kiteportTask;
       if (verb === "/Delete") delete tasks[name];
+      enabledTasks.push(Object.values(tasks).filter((xml) => xml === kiteportTask).length);
       return { stdout: task };
     };
-    return { tasks, calls, move: () => moveLegacyServiceTask(names, unitPath, schtasks), schtasks };
+    return {
+      tasks,
+      calls,
+      enabledTasks,
+      schtasks,
+      move: () => moveLegacyServiceTask(names, unitPath, schtasks),
+    };
+  };
+  const refuse = (refused: string) => (command: string) => {
+    if (command === refused) throw new Error("Access is denied.");
   };
 
   // `kiteport update` of 1.1.2 installs the new version with its own code, under the old name.
   it("moves when the launcher starts under the old name", async () => {
-    const { tasks, calls, move } = scheduler({ [names.legacy]: kiteportTask });
+    const { tasks, calls, enabledTasks, move } = scheduler({ [names.legacy]: kiteportTask });
     expect(await move()).toBe(true);
     expect(tasks).toEqual({ [names.current]: kiteportTask });
     expect(calls).toEqual([
-      `/Change ${names.legacy}`,
       `/Create ${names.current}`,
-      `/Run ${names.current}`,
       `/Delete ${names.legacy}`,
+      `/Run ${names.current}`,
     ]);
+    // A power cut at any point leaves a task that starts the service.
+    expect(Math.min(...enabledTasks)).toBe(1);
     // The launcher that the new task starts has nothing left to move.
     expect(await move()).toBe(false);
   });
@@ -118,18 +128,46 @@ describe("the Windows task name", () => {
       what: "a task the CLI is moving",
       tasks: { [names.legacy]: disabledServiceTask(kiteportTask) },
     },
-    { what: "nothing", tasks: { [names.current]: kiteportTask, [names.legacy]: t3CodeTask } },
+    {
+      what: "T3 Code's task beside its own",
+      tasks: { [names.current]: kiteportTask, [names.legacy]: t3CodeTask },
+    },
   ])("leaves $what alone when the launcher starts", async ({ tasks }) => {
     const { calls, move } = scheduler({ ...tasks });
     expect(await move()).toBe(false);
     expect(calls).toEqual([]);
   });
 
-  it("keeps the old task working when the new one is refused", async () => {
-    const { tasks, move } = scheduler({ [names.legacy]: kiteportTask }, `/Create ${names.current}`);
-    await expect(move()).rejects.toThrow("Access is denied.");
-    expect(tasks).toEqual({ [names.legacy]: kiteportTask });
+  it("does not delete a task that T3 Code registers during the move", async () => {
+    const tasks: Record<string, string> = { [names.legacy]: kiteportTask };
+    const { move } = scheduler(tasks, (command) => {
+      if (command === `/Create ${names.current}`) tasks[names.legacy] = t3CodeTask;
+    });
+    expect(await move()).toBe(true);
+    expect(tasks).toEqual({ [names.current]: kiteportTask, [names.legacy]: t3CodeTask });
   });
+
+  it("removes an old task that is back beside the new one, and keeps serving", async () => {
+    const { tasks, move } = scheduler({
+      [names.current]: kiteportTask,
+      [names.legacy]: kiteportTask,
+    });
+    expect(await move()).toBe(false);
+    expect(tasks).toEqual({ [names.current]: kiteportTask });
+  });
+
+  it.each([`/Create ${names.current}`, `/Delete ${names.legacy}`])(
+    "keeps the old task when %s is refused",
+    async (command) => {
+      const { tasks, enabledTasks, move } = scheduler(
+        { [names.legacy]: kiteportTask },
+        refuse(command),
+      );
+      await expect(move()).rejects.toThrow("Access is denied.");
+      expect(tasks).toEqual({ [names.legacy]: kiteportTask });
+      expect(Math.min(...enabledTasks)).toBe(1);
+    },
+  );
 
   it("does not register over a task that became T3 Code's", async () => {
     const { calls, schtasks } = scheduler({ [names.legacy]: t3CodeTask });

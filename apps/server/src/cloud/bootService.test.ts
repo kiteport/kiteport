@@ -1369,7 +1369,23 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         const newer = yield* makeService(undefined, "1.2.4", undefined, inside);
         commands.length = 0;
         expect((yield* newer.install().pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
-        expect(commands.filter((command) => /\/(Create|Run|End)/.test(command))).toEqual([]);
+        expect(commands.filter((command) => /\/(Run|End)/.test(command))).toEqual([]);
+        expect(control).not.toHaveProperty("task");
+        expect(control.sharedTask).toMatchObject({ enabled: true });
+      }
+    }),
+  );
+
+  it.effect("leaves the old task to start the service when the new one is refused", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+      control.failCommand = `${SCHTASKS} /Create /XML ${plan.unitPath} /TN kiteport-PC-theo /F`;
+      for (const inside of [false, true]) {
+        const newer = yield* makeService(undefined, "1.2.4", undefined, inside);
+        expect((yield* newer.install().pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
         expect(control).not.toHaveProperty("task");
         expect(control.sharedTask).toMatchObject({ enabled: true });
       }
