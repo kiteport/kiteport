@@ -58,7 +58,8 @@ export async function moveLegacyServiceTask(
   const legacy = await queryLegacyTask(schtasks, names.legacy);
   // The CLI disables the task while it installs or repairs, and then moves it itself.
   if (legacy === undefined || serviceTaskIsDisabled(legacy)) return false;
-  if ((await queryTask(schtasks, names.current)) !== undefined) {
+  const current = await queryTask(schtasks, names.current);
+  if (current !== undefined && !serviceTaskIsDisabled(current)) {
     // Left by a move that was cut short, or registered again by 1.1.2.
     await deleteLegacy();
     return false;

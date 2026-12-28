@@ -90,6 +90,8 @@ describe("the Windows task name", () => {
       if (verb === "/Create") tasks[name] = kiteportTask;
       const task = tasks[name];
       if (task === undefined) throw new Error("The system cannot find the file specified.");
+      if (args.includes("/DISABLE")) tasks[name] = disabledServiceTask(task);
+      if (args.includes("/ENABLE")) tasks[name] = kiteportTask;
       if (verb === "/Delete") delete tasks[name];
       enabledTasks.push(Object.values(tasks).filter((xml) => xml === kiteportTask).length);
       return { stdout: task };
@@ -154,6 +156,16 @@ describe("the Windows task name", () => {
     });
     expect(await move()).toBe(false);
     expect(tasks).toEqual({ [names.current]: kiteportTask });
+  });
+
+  it("does not count its own disabled task as the replacement", async () => {
+    const { tasks, enabledTasks, move } = scheduler({
+      [names.current]: disabledServiceTask(kiteportTask),
+      [names.legacy]: kiteportTask,
+    });
+    expect(await move()).toBe(true);
+    expect(tasks).toEqual({ [names.current]: kiteportTask });
+    expect(Math.min(...enabledTasks)).toBe(1);
   });
 
   it.each([`/Create ${names.current}`, `/Delete ${names.legacy}`])(
