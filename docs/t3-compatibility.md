@@ -190,8 +190,8 @@ environment descriptor is at `http://127.0.0.1:3774/.well-known/t3/environment`.
   `KITEPORT_*` (some upstream feature flags, e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`, keep their
   `T3CODE_*` names).
 - Provider config uses the upstream `ClaudeSettings` schema (existing settings stay valid).
-- Service unit names: `dev.kiteport.server` (launchd), `kiteport.service` (systemd), `Kiteport`
-  task family (Windows), with `KITEPORT_HOME` and `KITEPORT_*` in `service.env`.
+- Service unit names: `dev.kiteport.server` (launchd), `kiteport.service` (systemd), `kiteport-<domain>-<user>`
+  (Windows task), with `KITEPORT_HOME` and `KITEPORT_*` in `service.env`.
 
 ## Not supported / declared off
 

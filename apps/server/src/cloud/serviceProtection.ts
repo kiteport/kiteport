@@ -6,11 +6,12 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { LEGACY_PROTECT_DROP_IN, type LegacyProtection } from "../kiteport/legacyProtection.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { BOOT_SERVICE_UNIT_FILE } from "./bootService.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
-const PROTECT_DROP_IN = "90-t3code-protect.conf";
+const PROTECT_DROP_IN = "90-kiteport-protect.conf";
 const SYSTEM_UNIT_DIR = "/etc/systemd/system";
 export const REMOTE_ACCESS_UNITS = ["tailscaled.service", "ssh.service", "sshd.service"];
 
@@ -39,6 +40,8 @@ export interface ProtectionPlan {
   readonly user: ReadonlyArray<DropIn>;
   /** System units whose running main process takes its configured OOM score at once. */
   readonly oomUnits: ReadonlyArray<string>;
+  /** Kiteport's drop-ins under their old name, which applying and undoing both remove. */
+  readonly legacy?: LegacyProtection;
 }
 
 const dropIn = (
@@ -109,6 +112,16 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
       );
     }
   };
+  const removeSystem = (dropIns: ReadonlyArray<DropIn>, file: string) => {
+    remove(dropIns.filter((dropIn) => dropIn.shared !== true));
+    const shared = dropIns.filter((dropIn) => dropIn.shared === true);
+    if (shared.length > 0) {
+      const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${file}`;
+      lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
+      remove(shared, "  ");
+      lines.push("fi");
+    }
+  };
   if (mode === "apply") {
     for (const { path, contents } of plan.system) {
       lines.push(
@@ -119,15 +132,9 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
       );
     }
   } else {
-    remove(plan.system.filter((dropIn) => dropIn.shared !== true));
-    const shared = plan.system.filter((dropIn) => dropIn.shared === true);
-    if (shared.length > 0) {
-      const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
-      lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
-      remove(shared, "  ");
-      lines.push("fi");
-    }
+    removeSystem(plan.system, PROTECT_DROP_IN);
   }
+  removeSystem(plan.legacy?.system ?? [], LEGACY_PROTECT_DROP_IN);
   lines.push(
     "systemctl daemon-reload",
     // OOMScoreAdjust applies at exec; this gives running main processes the configured score.
@@ -275,6 +282,7 @@ export const applyProtection = Effect.fn("ServiceProtection.apply")(function* (
   }).pipe(Effect.ignore);
   yield* runPrivileged(renderPrivilegedScript(plan, "apply")).pipe(Effect.tapError(() => rollBack));
   yield* writeDropIns(plan.user);
+  yield* removeDropIns(plan.legacy?.user ?? []);
   yield* reloadUserManager;
 });
 
@@ -283,8 +291,10 @@ export const removeProtection = Effect.fn("ServiceProtection.remove")(function* 
 ) {
   yield* removeDropIns(plan.user);
   yield* reloadUserManager;
-  if (plan.system.length > 0) yield* runPrivileged(renderPrivilegedScript(plan, "undo"));
-  yield* removeDropIns([plan.managerDefaults]);
+  if (plan.system.length + (plan.legacy?.system.length ?? 0) > 0) {
+    yield* runPrivileged(renderPrivilegedScript(plan, "undo"));
+  }
+  yield* removeDropIns([plan.managerDefaults, ...(plan.legacy?.user ?? [])]);
   yield* reloadUserManager;
 });
 
@@ -298,6 +308,8 @@ export const installedProtection = Effect.fn("ServiceProtection.installed")(func
   const system = yield* Effect.filter(plan.system, exists);
   const user = yield* Effect.filter(plan.user, exists);
   const managerDefaults = yield* exists(plan.managerDefaults);
+  const narrowed = { ...plan, system, user };
+  if ((plan.legacy?.user.length ?? 0) > 0) return narrowed;
   if (system.length + user.length === 0 && !managerDefaults) return undefined;
   if (user.length === 0 && !managerDefaults && system.every((dropIn) => dropIn.shared === true)) {
     const entries = yield* fs
@@ -308,7 +320,7 @@ export const installedProtection = Effect.fn("ServiceProtection.installed")(func
       if (yield* pathExists(`${plan.systemUnitDir}/${entry}/${PROTECT_DROP_IN}`)) return undefined;
     }
   }
-  return { ...plan, system, user };
+  return narrowed;
 });
 
 /**
@@ -332,6 +344,8 @@ export interface ServiceProtectionState {
   readonly unprotected: string | undefined;
   readonly oomScoreAdj: number | undefined;
   readonly setByProtect: boolean;
+  /** Set by Kiteport 1.1.2 or older, in files that T3 Code's undo takes for its own. */
+  readonly setUnderOldName: boolean;
 }
 
 /** Reads what the kernel applies to the running service, whoever configured it. */
@@ -363,14 +377,18 @@ export const readProtection = Effect.fn("ServiceProtection.read")(function* (use
     const min = yield* read(path.join(directory, "memory.min"));
     if (!grants(low) && !grants(min)) unprotected = controlGroup[depth - 1];
   }
+  const hasDropIn = (file: string) =>
+    fs
+      .exists(path.join(userUnitDir, `${BOOT_SERVICE_UNIT_FILE}.d`, file))
+      .pipe(Effect.orElseSucceed(() => false));
+  const setUnderOldName = yield* hasDropIn(LEGACY_PROTECT_DROP_IN);
   const pid = Number(values.get("MainPID") ?? 0);
   const score = pid > 0 ? yield* read(`/proc/${pid}/oom_score_adj`) : "";
   return {
     memoryControllerAvailable: memoryController,
     unprotected,
     oomScoreAdj: score === "" ? undefined : Number(score),
-    setByProtect: yield* fs
-      .exists(path.join(userUnitDir, `${BOOT_SERVICE_UNIT_FILE}.d`, PROTECT_DROP_IN))
-      .pipe(Effect.orElseSucceed(() => false)),
+    setByProtect: setUnderOldName || (yield* hasDropIn(PROTECT_DROP_IN)),
+    setUnderOldName,
   } satisfies ServiceProtectionState;
 });

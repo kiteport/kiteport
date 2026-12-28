@@ -16,6 +16,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import type { PinnedRuntimeProgress } from "../cloud/pinnedRuntime.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
+import { formatKeptProtection, readLegacyProtection } from "../kiteport/legacyProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -188,6 +189,11 @@ function formatProtection(
       : protection.unprotected === undefined
         ? `  Memory protection: on${protection.setByProtect ? " (kiteport service protect)" : ""}`
         : `  Memory protection: off, ${protection.unprotected} grants none. Run \`kiteport service protect\`.`,
+    ...(protection.setUnderOldName
+      ? [
+          "  Its files still have the names T3 Code uses. Run `kiteport service protect` to give them their own.",
+        ]
+      : []),
     ...(protection.oomScoreAdj === undefined ? [] : [`  OOM score: ${protection.oomScoreAdj}`]),
   ];
 }
@@ -438,25 +444,38 @@ const serviceProtectCommand = Command.make("protect", {
           }
           const userUnitDir = (yield* Path.Path).dirname(unitPath);
           const restart = yield* resolveHostCliHint("service restart", flags.baseDir);
+          const everyUnit = ServiceProtection.protectionPlan({
+            uid,
+            userUnitDir,
+            remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
+          });
+          const legacy = yield* readLegacyProtection(everyUnit);
+          const kept = formatKeptProtection(legacy);
 
           if (flags.undo) {
-            const installed = yield* ServiceProtection.installedProtection(
-              ServiceProtection.protectionPlan({
-                uid,
-                userUnitDir,
-                remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
-              }),
-            );
+            const installed = yield* ServiceProtection.installedProtection({
+              ...everyUnit,
+              legacy,
+            });
             if (installed === undefined) {
-              return yield* Console.log("T3 Code service protection is not set up.");
+              return yield* Console.log(
+                ["Kiteport service protection is not set up.", ...kept].join("\n"),
+              );
             }
             yield* Console.log(
               [
                 "Removes:",
-                ...[...installed.system, ...installed.user, installed.managerDefaults].map(
+                ...[
+                  ...installed.system,
+                  ...installed.user,
+                  installed.managerDefaults,
+                  ...legacy.system,
+                  ...legacy.user,
+                ].map(
                   ({ path, shared }) =>
                     `  ${path}${shared === true ? " (kept while another user is protected)" : ""}`,
                 ),
+                ...kept,
               ].join("\n"),
             );
             if (!(yield* confirm(flags.yes, "Remove T3 Code service protection?"))) return;
@@ -481,17 +500,27 @@ const serviceProtectCommand = Command.make("protect", {
               flags.yes,
               `Also protect ${names} so you can still reach this machine under memory pressure?`,
             ));
-          const plan = ServiceProtection.protectionPlan({
-            uid,
-            userUnitDir,
-            remoteAccessUnits: protectRemote ? remote : [],
-          });
+          const plan = {
+            ...ServiceProtection.protectionPlan({
+              uid,
+              userUnitDir,
+              remoteAccessUnits: protectRemote ? remote : [],
+            }),
+            legacy,
+          };
           yield* Console.log(
             [
               "Drop-ins it writes, as root through sudo:",
               ...formatDropIns(plan.system),
               "As you:",
               ...formatDropIns([plan.managerDefaults, ...plan.user]),
+              ...(legacy.user.length === 0
+                ? []
+                : [
+                    "Kiteport's files under T3 Code's names, which it removes:",
+                    ...[...legacy.system, ...legacy.user].map(({ path }) => `  ${path}`),
+                  ]),
+              ...kept,
             ].join("\n"),
           );
           const memoryController = yield* ServiceProtection.memoryControllerAvailable;

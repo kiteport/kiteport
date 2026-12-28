@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
+import { legacyServiceTaskName, registeredServiceTaskName } from "./kiteport/legacyServiceTask.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
@@ -202,7 +203,16 @@ async function readSystemdUnitDirectory(): Promise<string | undefined> {
   }
 }
 
-async function serviceUnitFromEnvironment(
+/** The task's name, or the one it had up to Kiteport 1.1.2 while that is still registered. */
+const ownServiceTaskName = (env: NodeJS.ProcessEnv): Promise<string> => {
+  const user = [env.USERDOMAIN ?? "", env.USERNAME ?? ""] as const;
+  return registeredServiceTaskName(
+    { current: serviceTaskName(...user), legacy: legacyServiceTaskName(...user) },
+    runSchtasks,
+  );
+};
+
+export async function serviceUnitFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ServiceUnit | undefined> {
   const unitName = env[SERVICE_UNIT_ENV]?.trim();
@@ -210,9 +220,8 @@ async function serviceUnitFromEnvironment(
   if (unitName.endsWith(".xml")) {
     const localAppData = env.LOCALAPPDATA?.trim();
     if (!localAppData) return undefined;
-    const path = NodePath.win32.join(localAppData, "t3code", unitName);
-    const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
-    return { path, reload: () => registerServiceTask(path, taskName) };
+    const path = NodePath.win32.join(localAppData, "kiteport", unitName);
+    return { path, reload: async () => registerServiceTask(path, await ownServiceTaskName(env)) };
   }
   const home = env.HOME?.trim();
   if (!home) return undefined;
@@ -1390,7 +1399,8 @@ async function terminateChild(
 }
 
 /** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) => `t3code-${domain}-${userName}`;
+export const serviceTaskName = (domain: string, userName: string) =>
+  `kiteport-${domain}-${userName}`;
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
@@ -2404,7 +2414,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     // Agents the server left behind keep the console host, and so the task, running; ending it
     // lets the next repeating trigger start the service again.
     if (windows && options.serviceUnit !== undefined) {
-      const taskName = serviceTaskName(process.env.USERDOMAIN ?? "", process.env.USERNAME ?? "");
+      const taskName = await ownServiceTaskName(process.env);
       NodeChildProcess.spawnSync(SCHTASKS(), ["/End", "/TN", taskName], {
         stdio: "ignore",
         windowsHide: true,

@@ -4,7 +4,7 @@ const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
 const { spawn, spawnSync } = require("node:child_process");
-const root = path.join(os.homedir(), ".t3", "device");
+const root = path.join(os.homedir(), ".kiteport", "device");
 const state = path.join(root, "hosts", owner);
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { encoding: "utf8", timeout: 30000, ...options });
@@ -102,6 +102,19 @@ const stopHub = async (hub) => {
   throw Error("Device hub " + hub.pid + " is still running after SIGKILL.");
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Kiteport up to 1.1.2 kept its state under T3 Code's folder. `owner` is a hash that only this
+// environment has, so this folder and what runs from it are Kiteport's. The tools beside it are shared.
+const retireLegacyState = async () => {
+  const legacy = path.join(os.homedir(), ".t3", "device", "hosts", owner);
+  if (!fs.existsSync(legacy)) return;
+  await stopHub(read(path.join(legacy, "hub.json")));
+  const entry = read(path.join(legacy, "agent.json"))?.entryPath;
+  if (entry && fs.existsSync(entry))
+    run(process.execPath, [entry, "daemon", "stop", "--state-dir", legacy]);
+  const pid = read(path.join(legacy, "daemon.json"))?.pid;
+  if (Number.isSafeInteger(pid) && pid > 0 && maintenanceAlive(pid)) return;
+  fs.rmSync(legacy, { recursive: true, force: true });
+};
 const healthy = async (port, route) => {
   try {
     return (await fetch("http://127.0.0.1:" + port + route, { signal: AbortSignal.timeout(2000) }))
@@ -255,6 +268,8 @@ async function install(name, version, entry) {
   const hostLock = path.join(state, "runtime.lock");
   const releaseHost = await acquireLock(hostLock);
   try {
+    // Whatever cannot be stopped keeps its folder, and the next start or stop tries again.
+    await retireLegacyState().catch(() => {});
     const hubFile = path.join(state, "hub.json");
     const daemonFile = path.join(state, "daemon.json");
     const agentFile = path.join(state, "agent.json");

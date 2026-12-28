@@ -64,7 +64,7 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       const desktop = {
         node: "/tmp/.mount_T3abc/t3code",
         entry: "/tmp/.mount_T3abc/resources/app.asar/apps/server/dist/bin.mjs",
-        env: { T3CODE_CLI_PATH: shim },
+        env: { KITEPORT_CLI_PATH: shim },
       };
 
       expect(yield* rootCommand(desktop)).toBe(`sudo '${shim}' browser setup`);
@@ -73,6 +73,15 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       expect(yield* rootCommand({ ...desktop, path: yield* pathWithKiteport })).toBe(
         `sudo '${shim}' browser setup`,
       );
+
+      // regression: #98 A terminal in the T3 Code app names T3 Code's launcher, not Kiteport's.
+      expect(
+        yield* rootCommand({
+          ...desktop,
+          env: { T3CODE_CLI_PATH: shim },
+          path: yield* pathWithKiteport,
+        }),
+      ).toBe('sudo env "PATH=$PATH" kiteport browser setup');
 
       // The link the app installs onto PATH leads to its own launcher, so plain `t3` is right.
       const linked = yield* fs.makeTempDirectoryScoped();
@@ -153,7 +162,7 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       ).toBe('sudo env "PATH=$PATH" kiteport browser setup');
 
       expect(
-        yield* rootCommand({ ...desktop, env: { T3CODE_CLI_PATH: path.join(home, "gone") } }),
+        yield* rootCommand({ ...desktop, env: { KITEPORT_CLI_PATH: path.join(home, "gone") } }),
       ).toBe('sudo env "PATH=$PATH" kiteport browser setup');
     }),
   );
