@@ -421,7 +421,7 @@ const serviceProtectCommand = Command.make("protect", {
   ),
 }).pipe(
   Command.withDescription(
-    "Protect the T3 Code server from agents under memory pressure (Linux with systemd). Asks for sudo.",
+    "Protect the Kiteport server from agents under memory pressure (Linux with systemd). Asks for sudo.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -430,7 +430,7 @@ const serviceProtectCommand = Command.make("protect", {
       // Before resolving config, which creates T3 directories that root would then own.
       if ((yield* HostProcess.UserId) === 0) {
         return yield* Console.log(
-          "Run `kiteport service protect` as the user that runs T3 Code, without sudo. It asks for sudo when it needs root.",
+          "Run `kiteport service protect` as the user that runs Kiteport, without sudo. It asks for sudo when it needs root.",
         );
       }
       return yield* runServiceCommand(
@@ -468,7 +468,10 @@ const serviceProtectCommand = Command.make("protect", {
                 ...[
                   ...installed.system,
                   ...installed.user,
-                  installed.managerDefaults,
+                  // Not there when all that is left has the old name.
+                  ...(legacy.user.length > 0 && installed.user.length === 0
+                    ? []
+                    : [installed.managerDefaults]),
                   ...legacy.system,
                   ...legacy.user,
                 ].map(
@@ -478,17 +481,17 @@ const serviceProtectCommand = Command.make("protect", {
                 ...kept,
               ].join("\n"),
             );
-            if (!(yield* confirm(flags.yes, "Remove T3 Code service protection?"))) return;
+            if (!(yield* confirm(flags.yes, "Remove Kiteport service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              `Removed T3 Code service protection. The server's OOM score returns to normal after \`${restart}\`.`,
+              `Removed Kiteport service protection. The server's OOM score returns to normal after \`${restart}\`.`,
             );
           }
 
           yield* Console.log(
             [
-              "Keeps T3 Code running when agents fill this machine's memory:",
-              "  - reserves memory for the T3 Code server, so the kernel takes memory from agents first",
+              "Keeps Kiteport running when agents fill this machine's memory:",
+              "  - reserves memory for the Kiteport server, so the kernel takes memory from agents first",
               "  - makes the out-of-memory killer pick agents before the server",
               "It adds systemd drop-in files and changes nothing else. Undo with `kiteport service protect --undo`.",
             ].join("\n"),
@@ -531,8 +534,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? `Protected T3 Code. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`kiteport service protect --undo\`.`
-              : `Protected T3 Code's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`kiteport service protect --undo\`.`,
+              ? `Protected Kiteport. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`kiteport service protect --undo\`.`
+              : `Protected Kiteport's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`kiteport service protect --undo\`.`,
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );

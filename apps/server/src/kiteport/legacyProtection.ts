@@ -67,7 +67,7 @@ export function formatKeptProtection(legacy: LegacyProtection): ReadonlyArray<st
   return [
     "Kept, because nothing shows whether T3 Code or an old Kiteport wrote them:",
     ...legacy.kept.map(formatPath),
-    "If T3 Code does not run on this machine, you can delete them.",
+    "If you never ran `t3 service protect`, you can delete them.",
   ];
 }
 
