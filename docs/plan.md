@@ -53,5 +53,5 @@ and [decisions/](./decisions/).
 
 ### Phase 5 — Compatibility sentinel + docs
 
-- [x] Daily T3 Code scheduled task: upstream stable-tag watcher (+ rebase PR / conflict issue / compat agent step) and Claude probe (+ mobile app RE).
+- [x] Daily T3 Code scheduled task: upstream stable-tag watcher (+ merge PR / conflict issue / compat agent step) and Claude probe (+ mobile app RE).
 - [x] Docs: architecture, claude-cloud-protocol, t3-compatibility, api-etiquette, mobile-transport, upstream-sync, operations, decisions, DATA.

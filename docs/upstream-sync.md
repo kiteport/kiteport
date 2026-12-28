@@ -1,10 +1,11 @@
 # Upstream sync & owned files
 
 Kiteport is built on [T3 Code](https://github.com/pingdotgg/t3code) (MIT). The public repo is a
-**standalone** repository whose `main` history starts from an upstream **stable release tag**
-(currently `v0.1.18`) and adds Kiteport commits on top. `upstream` points at `pingdotgg/t3code`.
-Nightlies are never merged automatically; each sync is a rebase onto the next stable tag, promoted
-only after real-client integration tests.
+**standalone** repository whose `main` contains an upstream **stable release tag** (currently
+`v0.1.18`) and Kiteport's own commits. `upstream` points at `pingdotgg/t3code`. Each bump **merges**
+the next stable tag and lands with an ordinary push, never a force-push
+([decision](./decisions/2026-12-27-landing-upstream-syncs.md)). Nightlies are never merged, and a bump
+lands only after real-client tests.
 
 `scripts/kiteport/check-upstream-diff.mjs` enforces this page via
 `scripts/kiteport/upstream-policy.json` on every CI run: an upstream file that is not owned or listed
@@ -12,14 +13,14 @@ as touched fails the check.
 
 ## Rules
 
-1. **Owned files** are ours: rebases always keep our version.
+1. **Owned files** are ours: a merge always keeps our version.
 2. **Touched upstream files** are kept to a documented list. Each has a small, marked patch.
 3. **New code lives in new files/packages** so upstream edits stay minimal.
 4. When the server package name (`apps/server/package.json`: `t3` → `kiteport`) changes, Effect
    `Context.Service` deterministic keys must follow (`"t3/..."` → `"kiteport/..."`). That one-line
    rename is allowed across `apps/server/src/**` and `apps/server/testkit/**` by the policy
    (`contextKeyRenameRoots`); every other change to those files still needs the file in the touched
-   list below. After a rebase, new upstream `"t3/..."` service tags are renamed the same way (`vp
+   list below. After a bump, new upstream `"t3/..."` service tags are renamed the same way (`vp
    check` prints the expected `"kiteport/..."` key). Only `Context.Service` tags and the
    `apps/server/src/cli/config.ts` default env names were renamed; `Context.Reference` tags, some
    service middleware tags (e.g. `RpcMiddleware.Service`, `GraphQLMiddleware.Service`) and other
@@ -36,12 +37,12 @@ as touched fails the check.
    is shallow (`.git/shallow`), pushing fails with `remote: fatal: did not receive expected object
    …`; run `git fetch upstream --unshallow --no-tags` first.
 8. Text a Kiteport user can see names `kiteport` commands, because `t3` can be a T3 Code install on
-   the same machine. `apps/server/src/kiteport/commandNames.test.ts` fails when a rebase brings new
+   the same machine. `apps/server/src/kiteport/commandNames.test.ts` fails when a bump brings new
    text that names a `t3` command. In the server, edit the string. In the web client, wrap the
    translated text with `commandsOn` or `KiteportCommand` (`apps/web/src/kiteport/cliCommands.tsx`):
    editing the message changes its hash and an entry in every language catalog.
 
-## Owned files (ours; rebase keeps ours)
+## Owned files (ours; a merge keeps ours)
 
 | Path                           | Purpose                                                                                                                                            |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,15 +160,14 @@ as touched fails the check.
 | `scripts/lib/brand-assets.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | the server build bundles the `apps/web/public` icons, not the T3 Code blueprint set                                                                                   |
 | `pnpm-lock.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | workspace dependency `@kiteport/claude-cloud`                                                                                                                         |
 
-## Rebase checklist (next stable tag)
+## Bump checklist (next stable tag)
 
-1. Prepare: `git fetch upstream --no-tags tag <new-tag>`, then make a scratch merge first
-   (`git merge --no-commit <new-tag>`), resolve it once and keep it under a ref. Then do the real
-   `git rebase <new-tag>` and compare the two trees: they have to match, and each difference is a
-   mistake in one of them. For a file that no later Kiteport commit touches, take the version of the
-   scratch merge. [Decision 2026-12-27](./decisions/2026-12-27-landing-upstream-syncs.md) covers how
-   the result lands on `main`.
-2. Resolve conflicts in the touched files above. Drop a patch when upstream now does the same.
+1. `git fetch upstream --no-tags tag <new-tag>`, then on a branch `compat/upstream-<new-tag>` from
+   `origin/main`: `git -c merge.conflictStyle=zdiff3 merge <new-tag>`. Do not rebase: that would replay
+   every Kiteport commit from before the last merge, without the fixes made in it.
+2. Resolve conflicts in the touched files above and commit the merge. Drop a patch when upstream now
+   does the same. Put what you change beyond the conflicts into commits of their own, so that a review
+   can read them.
 3. Look for what breaks **without** a conflict. In v0.1.18 this was most of the work:
    - New upstream code that finds itself by the name `t3`: `git diff <old-tag> <new-tag>` over
      `apps/server/src`, `packages/shared/src` and `scripts`, added lines only, searched for `t3"`,
@@ -177,7 +177,8 @@ as touched fails the check.
    - Defaults that undo ours, such as the telemetry level.
    - Interfaces that owned files implement: `ClaudeAgentSdkQuerySession`, `UsageService`,
      `ProviderDriver`. Read the upstream diff of each, also when the types still fit.
-   - `commandNames.test.ts` for new text that names a `t3` command.
+   - `commandNames.test.ts` for new text that names a `t3` command, and `noSecrets.test.ts` for new
+     ways to hand an agent a secret.
 4. Update `baseTag` in `scripts/kiteport/upstream-policy.json`, this page, `AGENTS.md`, `README.md`,
    `docs/architecture.md`, `docs/t3-compatibility.md`, `kiteport-ci.yml`, and `t3codeBase` in
    `apps/server/package.json`; bump the Kiteport `version` (normally a minor).
@@ -191,7 +192,28 @@ as touched fails the check.
    serve the new archive and its `SHA256SUMS` over HTTP as `KITEPORT_RELEASE_BASE_URL`, and call
    `server.updateServer`. A real T3 thread smoke test follows (see `docs/t3-compatibility.md`).
 7. Tag the release only after the real-client test passes.
-8. `.github/workflows/**` is owned, so rebases keep our workflow files. New upstream workflows land
+8. `.github/workflows/**` is owned, so a merge keeps our workflow files. New upstream workflows land
    active unless reduced to `workflow_dispatch` only (upstream jobs target Blacksmith runners, `t3`
    package filters and upstream secrets). Only Kiteport's `kiteport-*.yml` workflows run on push/PR
    by default; port an upstream workflow deliberately before giving it automatic triggers.
+
+## Landing a bump
+
+The repo allows only squash merges, and a squash would leave the tag out of the history: the next bump
+would then meet all of upstream again. So **never use the merge button on a bump PR**. Push the reviewed
+branch to `main` instead. It contains `main`, so this is a fast-forward, and GitHub marks the PR as
+merged. A human has to have tested it and said so first. Run as a script, so that a failed check stops
+it:
+
+```sh
+set -eu
+git fetch origin
+tag=<new-tag>
+reviewed=<head of the PR that was tested>
+git merge-base --is-ancestor "$tag" "$reviewed"        # the bump is a merge
+git merge-base --is-ancestor origin/main "$reviewed"   # nothing on main gets lost
+git push origin "$reviewed:refs/heads/main"            # no --force
+```
+
+If `main` has moved on, `git merge origin/main` on the branch, run the checks again and push the branch
+before you start over. `check-upstream-diff.mjs` fails in CI when the base tag is not in the history.

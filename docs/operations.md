@@ -300,9 +300,11 @@ GitHub Actions workflow. It has two tracks, both defined in
 [`scripts/kiteport/compat-agent-prompt.md`](../scripts/kiteport/compat-agent-prompt.md):
 
 1. **Upstream T3 Code check**: finds the newest stable `pingdotgg/t3code` release tag; if it is newer
-   than `scripts/kiteport/upstream-policy.json`'s `baseTag`, rebases Kiteport onto it, updates the
+   than `scripts/kiteport/upstream-policy.json`'s `baseTag`, merges it into a branch, updates the
    policy/docs/touched files, runs checks, and opens a PR (or an issue on conflict). Nightlies are
-   never promoted and the rebase PR is never merged automatically.
+   never promoted, and the sentinel never lands this PR. Once a human has tested it, it goes onto
+   `main` with an ordinary push, not with the merge button
+   ([how](./upstream-sync.md#landing-a-bump)).
 2. **Claude Cloud probe + mobile app RE**: runs one tiny Claude Cloud session through Kiteport's
    client and archives it, checks AI drift against the golden fixtures, compares App Store / Google
    Play app versions with the fixtures, downloads the latest IPA/APK outside git, reverse-engineers

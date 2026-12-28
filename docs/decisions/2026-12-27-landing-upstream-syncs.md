@@ -1,6 +1,10 @@
 # How an upstream sync lands on `main`
 
-Date: 2026-12-27 · Status: **proposed**, waits for the user
+Date: 2026-12-27 · Status: accepted (user decision, 2026-12-28): option A
+
+This applies to every later bump too: merge the next stable tag and land it without a force-push. The
+steps are in [upstream-sync.md](../upstream-sync.md#landing-a-bump). The rest of this page is the
+comparison behind the choice, and the one-off landing of the first bump, which was prepared as a rebase.
 
 [0001](./0001-fork-and-standalone-repo.md) says each sync is a rebase onto the next stable tag. The
 move from `v0.1.17` to `v0.1.18` is the first one. A rebased branch has new commit ids for all of
@@ -28,7 +32,7 @@ What A gives up: Kiteport's patches are no longer a linear list on top of the ta
 still `git diff v0.1.18 main`, which is also what the policy check uses, and Kiteport's own history is
 `git log --first-parent main`.
 
-## Recommendation
+## Decision
 
 **A.** Nobody who has the repository has to do anything, no public commit disappears, and the next sync
 is smaller. The rebase was still worth doing: it checked the merge result, commit by commit.
@@ -52,11 +56,4 @@ reviewed files, the push would succeed and silently drop what is new on `main`. 
 bring its commits into the reviewed branch first.
 
 The pull request is then closed by hand with a link to that commit, since its own commits are not on
-`main`. For B, first run `git push origin origin/main:refs/heads/archive/main-v0.1.17`.
-
-## If A is accepted
-
-- Change this page to accepted and amend 0001: syncs are merges.
-- In `docs/upstream-sync.md` (checklist) and `scripts/kiteport/compat-agent-prompt.md` (Track A),
-  replace `git rebase <tag>` with `git merge <tag>`. A rebase from then on would replay every commit
-  from before the merge without the fixes in it.
+`main`. Later bumps are merges from the start, so their pull requests need none of this.

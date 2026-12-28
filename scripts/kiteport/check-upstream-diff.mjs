@@ -28,6 +28,20 @@ if (`v${t3codeBase}` !== policy.baseTag) {
 const git = (args) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
+// A bump is a merge of the tag. A squash merge has the same files but leaves the tag out of the
+// history, and the next bump then conflicts with all of upstream.
+try {
+  execFileSync("git", ["merge-base", "--is-ancestor", base, "HEAD"], {
+    cwd: root,
+    stdio: "ignore",
+  });
+} catch {
+  console.error(
+    `${base} is not in the history of HEAD. Land a bump as in docs/upstream-sync.md ("Landing a bump").`,
+  );
+  process.exit(1);
+}
+
 const changed = git(["diff", "--name-only", `${base}..HEAD`])
   .split("\n")
   .map((line) => line.trim())

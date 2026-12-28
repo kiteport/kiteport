@@ -39,7 +39,8 @@ entry that is not a fetch, pull or fast-forward merge points at it. So the sync 
 newest 200 commits one by one with its own `GIT_REFLOG_ACTION`. If a turn makes more, the older ones
 reach the worktree in one jump and are missing from that turn's diff. Only the branch's first-parent line is
 walked, so T3 still leaves out a `main` that Claude merged in. `LocalMirrorSync.test.ts` runs a whole
-turn through T3's checkpoint code and fails if a rebase changes that rule.
+turn through T3's checkpoint code and fails if a rebase changes that rule
+(amended 2026-12-28: now a merge of the next T3 Code tag).
 
 ## Evidence / limits
 

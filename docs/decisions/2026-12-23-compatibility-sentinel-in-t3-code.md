@@ -11,6 +11,8 @@ and follows `scripts/kiteport/compat-agent-prompt.md`. The task covers both trac
 
 - **Upstream T3 Code check**: find the newest stable upstream tag, rebase onto it, update policy/docs,
   run checks, and open a PR (or a conflict issue). Never promote nightlies or auto-merge the PR.
+  (Amended 2026-12-28: the sentinel merges the tag instead of rebasing, see
+  [the decision](./2026-12-27-landing-upstream-syncs.md).)
 - **App reverse engineering + Claude probe**: run one tiny Claude Cloud probe session and archive it,
   check App Store and Google Play versions against the fixtures, download new IPA/APK artifacts
   outside git, statically analyze changed apps, update fixtures/transport/docs/tests, run a live
