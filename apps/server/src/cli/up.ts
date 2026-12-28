@@ -251,8 +251,20 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly headless: boolean;
   /** Install the service with every route off too, for apps on this machine. */
   readonly localService?: boolean;
-  /** The port for service.env. With `moves`, an installed service restarts to listen on it. */
-  readonly port?: { readonly number: number; readonly moves: boolean } | undefined;
+  /**
+   * The port for service.env. `checkMove` is set when an installed service must restart to listen
+   * on it. It checks that restart, and its failure rolls back like a failed restart.
+   */
+  readonly port?:
+    | {
+        readonly number: number;
+        readonly checkMove:
+          | ((
+              outcome: "restarted" | "queued" | "skipped",
+            ) => Effect.Effect<void, CliError.UserError>)
+          | undefined;
+      }
+    | undefined;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
@@ -343,7 +355,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped || flags.port?.moves === true);
+    (needsRestart(current, routes) || stopped || flags.port?.checkMove !== undefined);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -473,7 +485,10 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
         if (!interactive && !stopped) {
           yield* Console.log("Restarting T3 Code. Running agent turns will stop.");
         }
-        const outcome = yield* service.restart.pipe(Effect.tapError(() => rollBack));
+        const outcome = yield* service.restart.pipe(
+          Effect.tap((outcome) => flags.port?.checkMove?.(outcome) ?? Effect.void),
+          Effect.tapError(() => rollBack),
+        );
         if (outcome === "queued") {
           yield* Console.log("Restart queued. This session will disconnect.");
         }

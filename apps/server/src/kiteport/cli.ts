@@ -14,6 +14,7 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -71,9 +72,11 @@ interface LocalDescriptor {
   readonly orchestrationProtocolVersion?: number;
 }
 
+const descriptorUrl = (port: number) => `http://127.0.0.1:${port}/.well-known/t3/environment`;
+
 async function fetchDescriptor(port: number): Promise<LocalDescriptor | undefined> {
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`, {
+    const response = await fetch(descriptorUrl(port), {
       signal: AbortSignal.timeout(1_500),
     });
     if (!response.ok) return undefined;
@@ -114,7 +117,15 @@ const waitForServer = Effect.fn("kiteport.cli.wait_for_server")(function* (
   return undefined;
 });
 
-/** Whether this home's service has to restart to listen on `port`, which must be free then. */
+/** Whether `fetch` blocks the port, as browsers do: 6000, for example. Nothing listens on it yet. */
+const isBlockedPort = (port: number) =>
+  fetch(descriptorUrl(port), { signal: AbortSignal.timeout(1_500) }).then(
+    () => false,
+    (error: unknown) =>
+      error instanceof Error && error.cause instanceof Error && error.cause.message === "bad port",
+  );
+
+/** Whether this home's service must restart to listen on `port`. Fails if it could not use it. */
 const portMoves = Effect.fn("kiteport.cli.port_moves")(function* (
   config: ServerConfig.ServerConfig["Service"],
   port: number,
@@ -126,16 +137,19 @@ const portMoves = Effect.fn("kiteport.cli.port_moves")(function* (
   );
   const current = running?.port ?? Number(entries.KITEPORT_PORT ?? KITEPORT_DEFAULT_PORT);
   if (port === current) return false;
-  // The service manager restarts the service on a taken port without an error, and the server
-  // then exits over and over. macOS also lets a LAN server share a port that is taken on localhost.
+  // Checked first, so that a working service is not stopped for nothing. The listener check is for
+  // macOS, where a LAN server can share a port that another program has on localhost.
   const net = yield* NetService.NetService;
   const host = entries.KITEPORT_HOST ?? (lan ? "0.0.0.0" : "127.0.0.1");
-  if (
-    (yield* net.hasListenerOnHost(port, "127.0.0.1")) ||
-    !(yield* net.canListenOnHost(port, host))
-  ) {
+  const problem =
+    (yield* net.hasListenerOnHost(port, "127.0.0.1")) || !(yield* net.canListenOnHost(port, host))
+      ? "another program has it, or this user may not listen on it"
+      : (yield* Effect.promise(() => isBlockedPort(port)))
+        ? "browsers block it"
+        : undefined;
+  if (problem !== undefined) {
     return yield* fail(
-      `Kiteport cannot use port ${port}: another program has it, or this user may not listen on it. The service was not changed. Choose another --port.`,
+      `Kiteport cannot use port ${port}: ${problem}. The service was not changed. Choose another --port.`,
     );
   }
   return true;
@@ -661,10 +675,33 @@ export const kiteportUpCommand = Command.make("up", {
       // 3. Port + service install (reuse T3's service installer for launchd/systemd)
       const lan = Option.getOrElse(flags.lan, () => true);
       const newPort = Option.getOrUndefined(flags.port);
+      const logHint = `Check \`kiteport service status\` and the log in ${baseDir}/userdata/logs/boot-service.log`;
+      const fs = yield* FileSystem.FileSystem;
+      const checkMove = Effect.fn("kiteport.cli.check_move")(
+        function* (outcome: "restarted" | "queued" | "skipped") {
+          // A queued restart stops this process too.
+          if (outcome === "queued") return;
+          if (outcome === "skipped") {
+            return yield* fail(
+              `The service was not restarted, so it keeps its old port. ${logHint}.`,
+            );
+          }
+          const answering = yield* waitForServer(config.serverRuntimeStatePath, newPort);
+          if (answering === undefined) {
+            return yield* fail(
+              `The server did not answer on port ${newPort}, so the service goes back to its old port. ${logHint}.`,
+            );
+          }
+        },
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
       const port =
         newPort === undefined
           ? undefined
-          : { number: newPort, moves: yield* portMoves(config, newPort, lan) };
+          : {
+              number: newPort,
+              checkMove: (yield* portMoves(config, newPort, lan)) ? checkMove : undefined,
+            };
       const configured = newPort ?? (yield* Effect.promise(() => configuredPort(baseDir)));
       const expectedPort = configured ?? KITEPORT_DEFAULT_PORT;
       yield* Console.log(
@@ -700,7 +737,7 @@ export const kiteportUpCommand = Command.make("up", {
       yield* Console.log("\nStep 4/4 · Pair with the T3 Code app:\n");
       if (serverPort === undefined) {
         return yield* fail(
-          `The server is not answering on port ${expectedPort} yet. Check \`kiteport service status\` and the log in ${baseDir}/userdata/logs/boot-service.log, then run \`npx kiteport pair\`.`,
+          `The server is not answering on port ${expectedPort} yet. ${logHint}, then run \`npx kiteport pair\`.`,
         );
       }
       const status = yield* Effect.sync(() => spawnPair(baseDir));
