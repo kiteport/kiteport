@@ -94,6 +94,15 @@ async function fetchDescriptor(port: number): Promise<LocalDescriptor | undefine
   }
 }
 
+/** Whether a server answers on the port within about 25 seconds. */
+const waitForServer = Effect.fn("kiteport.cli.wait_for_server")(function* (port: number) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if ((yield* Effect.promise(() => fetchDescriptor(port))) !== undefined) return true;
+    yield* Effect.sleep("800 millis");
+  }
+  return false;
+});
+
 const configLayerFor = (config: ServerConfig.ServerConfig["Service"]) =>
   Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
     Layer.provideMerge(ServerConfig.layer(config)),
@@ -627,24 +636,19 @@ export const kiteportUpCommand = Command.make("up", {
           lan: Option.some(lan),
           yes: true,
           headless: flags.noBrowser,
+          // The T3 Code app on this machine pairs over localhost, with no route on.
+          localService: true,
         }),
         { quietLogs: true },
       );
 
       // 4. Pairing link + QR (wait for the freshly started service to answer first)
-      const ready = yield* Effect.promise(async () => {
-        for (let attempt = 0; attempt < 30; attempt += 1) {
-          if ((await fetchDescriptor(effectivePort)) !== undefined) return true;
-          await new Promise((resolve) => setTimeout(resolve, 800));
-        }
-        return false;
-      });
+      const ready = yield* waitForServer(effectivePort);
       yield* Console.log("\nStep 4/4 · Pair with the T3 Code app:\n");
       if (!ready) {
-        yield* Console.log(
+        return yield* fail(
           `The server is not answering on port ${effectivePort} yet. Check \`kiteport service status\` and the log in ${baseDir}/userdata/logs/boot-service.log, then run \`npx kiteport pair\`.`,
         );
-        return;
       }
       const status = yield* Effect.sync(() => spawnPair(baseDir));
       if (status !== 0) {

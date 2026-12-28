@@ -241,6 +241,8 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly lan: Option.Option<boolean>;
   readonly yes: boolean;
   readonly headless: boolean;
+  /** Install the service with every route off too, for apps on this machine. */
+  readonly localService?: boolean;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
@@ -312,7 +314,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
     clearAuthorization: false,
   });
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && !routes.connect && !routes.lan) {
+  if (!before.service.installed && !routes.connect && !routes.lan && !flags.localService) {
     if (current.connect || before.connectRevoked) {
       yield* disconnect;
     }
