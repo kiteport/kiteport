@@ -181,19 +181,23 @@ the T3 Code app as separate environments.
 
 Newer versions use only their own names. What they do with the old ones:
 
-| Old name                                  | Now                        | Moves when                                                    | Kiteport's own if                                                   |
-| ----------------------------------------- | -------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Windows task `t3code-<domain>-<user>`     | `kiteport-<domain>-<user>` | `kiteport update`, `service install`, `service restart`       | it starts `kiteport.exe`                                            |
-| systemd drop-ins `90-t3code-protect.conf` | `90-kiteport-protect.conf` | `kiteport service protect` (needs sudo, so no update does it) | there is one in `kiteport.service.d` and none in `t3code.service.d` |
-| `~/.t3/device` on SSH device hosts        | `~/.kiteport/device`       | the next use of the host                                      | `hosts/<owner>`, a hash of this environment's id                    |
+| Old name                                  | Now                        | Moves when                                                                                      | Kiteport's own if                                                   |
+| ----------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Windows task `t3code-<domain>-<user>`     | `kiteport-<domain>-<user>` | the new version's launcher starts, or its `service install`, `service restart` or `update` runs | it starts `kiteport.exe`                                            |
+| systemd drop-ins `90-t3code-protect.conf` | `90-kiteport-protect.conf` | `kiteport service protect` (needs sudo, so no update does it)                                   | there is one in `kiteport.service.d` and none in `t3code.service.d` |
+| `~/.t3/device` on SSH device hosts        | `~/.kiteport/device`       | the next use of the host                                                                        | `hosts/<owner>`, a hash of this environment's id                    |
 
 Anything else with an old name is left alone. `protect` and `protect --undo` list drop-ins they
 cannot attribute.
 
-- **The app's Update button does not move the Windows task of 1.1.2 or older.** The server is
-  updated, but the launcher that is running stays the old one and cannot move its own task. Run
-  `kiteport update` or `kiteport service install` once; `kiteport service status` asks for it.
-- Installing 1.1.2 or older on Windows deleted T3 Code's task. Kiteport cannot restore it: run
+- **From 1.1.2 or older, the app's Update button does not move the Windows task.** The server is
+  updated, but the old launcher keeps running and cannot move its own task. Run
+  `kiteport service install` once; `kiteport service status` asks for it. `kiteport update` starts the
+  new launcher, which moves the task.
+- **1.1.2 or older replaces T3 Code's Windows task whenever it installs or updates**, also when its
+  `kiteport update` installs a newer version, since the old code does that. If T3 Code's service was
+  installed after Kiteport, update with the new version's code instead:
+  `npx kiteport@latest service install`. Kiteport cannot restore a task that was replaced: run
   `t3 service install`.
 - `kiteport service protect --undo` of 1.1.2 or older may have removed T3 Code's drop-ins. Run
   `t3 service protect` again. In reverse, `t3 service protect --undo` removes drop-ins that still

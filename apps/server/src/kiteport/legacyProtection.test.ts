@@ -29,13 +29,14 @@ const makeMachine = Effect.gen(function* () {
   const bin = NodePath.join(root, "bin");
   NodeFS.mkdirSync(bin);
   NodeFS.writeFileSync(NodePath.join(bin, "systemctl"), "#!/bin/sh\n", { mode: 0o755 });
-  const control = { sudoFails: false, sudoCalls: 0 };
+  const control = { sudoFails: false, sudoCalls: 0, atPasswordPrompt: () => {} };
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
       if (command._tag !== "StandardCommand" || command.command !== "sudo") {
         throw new Error("Unexpected command");
       }
       control.sudoCalls += 1;
+      control.atPasswordPrompt();
       const [shell = "", ...args] = command.args.map(String);
       const status = control.sudoFails
         ? 1
@@ -231,6 +232,38 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         expect(message).toContain("nothing shows");
         for (const file of before) expect(message).toContain(file);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+
+    it.effect("leaves everything when it cannot read whether T3 Code is protected", () =>
+      Effect.gen(function* () {
+        const machine = yield* makeMachine;
+        machine.protectOldKiteport(1000);
+        const before = machine.files(OLD);
+        const t3CodeUnit = NodePath.join(
+          NodePath.dirname(NodePath.dirname(machine.planFor(1000).user[0]!.path)),
+          "t3code.service.d",
+        );
+        // A link to itself: neither there nor absent.
+        NodeFS.symlinkSync(t3CodeUnit, t3CodeUnit);
+
+        const { legacy, installed } = yield* machine.undo(1000);
+        expect(installed).toBeUndefined();
+        expect(machine.files(OLD)).toEqual(before);
+        expect(formatKeptProtection(legacy)[0]).toContain("nothing shows");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+
+    it.effect.each(["protect", "undo"] as const)(
+      "keeps what T3 Code writes while %s waits for the password",
+      (mode) =>
+        Effect.gen(function* () {
+          const machine = yield* makeMachine;
+          machine.protectOldKiteport(1000);
+          machine.control.atPasswordPrompt = () => machine.protectT3Code(1000);
+          if (mode === "undo") yield* machine.undo(1000);
+          else yield* machine.protect(1000);
+          expect(machine.files(OLD)).toEqual(machine.t3CodeFiles(1000));
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
 
     it.effect.each(["protect", "undo"] as const)("can repeat a %s that sudo refused", (mode) =>

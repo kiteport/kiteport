@@ -1358,6 +1358,46 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("does not start a second task when the old one cannot be disabled", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService, commands } = yield* makeHarness("win32");
+      yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+      control.failCommand = `${SCHTASKS} /Change /TN ${SHARED_TASK} /DISABLE`;
+      for (const inside of [false, true]) {
+        const newer = yield* makeService(undefined, "1.2.4", undefined, inside);
+        commands.length = 0;
+        expect((yield* newer.install().pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+        expect(commands.filter((command) => /\/(Create|Run|End)/.test(command))).toEqual([]);
+        expect(control).not.toHaveProperty("task");
+        expect(control.sharedTask).toMatchObject({ enabled: true });
+      }
+    }),
+  );
+
+  it.effect("reports an old task only while it can still start the service", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService } = yield* makeHarness("win32");
+      yield* service.install();
+      control.sharedTask = control.task!;
+      delete control.task;
+
+      // One that cannot be deleted stays disabled, and the install goes on.
+      control.failCommand = `${SCHTASKS} /Delete /TN ${SHARED_TASK} /F`;
+      const newer = yield* makeService(undefined, "1.2.4");
+      yield* newer.install();
+      expect(control).toMatchObject({ task: { enabled: true }, sharedTask: { enabled: false } });
+      expect((yield* newer.status).problems).toEqual(["service-stopped"]);
+
+      control.sharedTask.enabled = true;
+      expect((yield* newer.status).problems).toContain("legacy-task-name");
+      control.failCommand = undefined;
+      yield* newer.install();
+      expect(control.sharedTask).toBeUndefined();
+    }),
+  );
+
   it.effect("uninstall removes the task of Kiteport 1.1.2, and retries when it cannot", () =>
     Effect.gen(function* () {
       const { service, control } = yield* makeHarness("win32");

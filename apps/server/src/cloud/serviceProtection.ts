@@ -6,7 +6,11 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { LEGACY_PROTECT_DROP_IN, type LegacyProtection } from "../kiteport/legacyProtection.ts";
+import {
+  LEGACY_PROTECT_DROP_IN,
+  type LegacyProtection,
+  removableUserDropIns,
+} from "../kiteport/legacyProtection.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { BOOT_SERVICE_UNIT_FILE } from "./bootService.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -134,7 +138,12 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
   } else {
     removeSystem(plan.system, PROTECT_DROP_IN);
   }
-  removeSystem(plan.legacy?.system ?? [], LEGACY_PROTECT_DROP_IN);
+  if (plan.legacy !== undefined && plan.legacy.system.length > 0) {
+    // sudo may have waited for a password while T3 Code protected itself.
+    lines.push(`if [ ! -e ${quoteShell(plan.legacy.t3CodeProof)} ]; then`);
+    removeSystem(plan.legacy.system, LEGACY_PROTECT_DROP_IN);
+    lines.push("fi");
+  }
   lines.push(
     "systemctl daemon-reload",
     // OOMScoreAdjust applies at exec; this gives running main processes the configured score.
@@ -282,7 +291,7 @@ export const applyProtection = Effect.fn("ServiceProtection.apply")(function* (
   }).pipe(Effect.ignore);
   yield* runPrivileged(renderPrivilegedScript(plan, "apply")).pipe(Effect.tapError(() => rollBack));
   yield* writeDropIns(plan.user);
-  yield* removeDropIns(plan.legacy?.user ?? []);
+  if (plan.legacy !== undefined) yield* removeDropIns(yield* removableUserDropIns(plan.legacy));
   yield* reloadUserManager;
 });
 
@@ -294,7 +303,8 @@ export const removeProtection = Effect.fn("ServiceProtection.remove")(function* 
   if (plan.system.length + (plan.legacy?.system.length ?? 0) > 0) {
     yield* runPrivileged(renderPrivilegedScript(plan, "undo"));
   }
-  yield* removeDropIns([plan.managerDefaults, ...(plan.legacy?.user ?? [])]);
+  yield* removeDropIns([plan.managerDefaults]);
+  if (plan.legacy !== undefined) yield* removeDropIns(yield* removableUserDropIns(plan.legacy));
   yield* reloadUserManager;
 });
 

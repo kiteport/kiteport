@@ -10,7 +10,12 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
-import { legacyServiceTaskName, registeredServiceTaskName } from "./kiteport/legacyServiceTask.ts";
+import {
+  isKiteportServiceTask,
+  legacyServiceTaskName,
+  moveLegacyServiceTask,
+  registeredServiceTaskName,
+} from "./kiteport/legacyServiceTask.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
@@ -164,6 +169,9 @@ export async function registerServiceTask(
 ): Promise<void> {
   const register = (xmlPath: string) => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
   const registered = await schtasks("/Query", "/TN", taskName, "/XML");
+  if (!isKiteportServiceTask(registered.stdout)) {
+    throw new Error(`The scheduled task ${taskName} does not start Kiteport.`);
+  }
   if (!serviceTaskIsDisabled(registered.stdout)) {
     await register(unitPath);
     return;
@@ -203,14 +211,33 @@ async function readSystemdUnitDirectory(): Promise<string | undefined> {
   }
 }
 
-/** The task's name, or the one it had up to Kiteport 1.1.2 while that is still registered. */
-const ownServiceTaskName = (env: NodeJS.ProcessEnv): Promise<string> => {
+const serviceTaskNames = (env: NodeJS.ProcessEnv) => {
   const user = [env.USERDOMAIN ?? "", env.USERNAME ?? ""] as const;
-  return registeredServiceTaskName(
-    { current: serviceTaskName(...user), legacy: legacyServiceTaskName(...user) },
-    runSchtasks,
-  );
+  return { current: serviceTaskName(...user), legacy: legacyServiceTaskName(...user) };
 };
+
+const ownServiceTaskName = (env: NodeJS.ProcessEnv): Promise<string> =>
+  registeredServiceTaskName(serviceTaskNames(env), runSchtasks);
+
+/** Moves the task to its own name under the lease the CLI holds to change it. */
+async function moveOwnServiceTask(
+  unit: ServiceUnit,
+  log: (line: string) => void,
+): Promise<boolean> {
+  try {
+    const release = await acquireServiceSelectionLock(unit.path);
+    try {
+      return await moveLegacyServiceTask(serviceTaskNames(process.env), unit.path, runSchtasks);
+    } finally {
+      release();
+    }
+  } catch (error) {
+    log(
+      `[service-launcher] Could not give the scheduled task its own name: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    return false;
+  }
+}
 
 export async function serviceUnitFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
@@ -2363,6 +2390,10 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     const environment = await readServiceEnvironment(baseDir, managerEnvironment);
     const statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
     const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
+    if (windows && serviceUnit !== undefined) {
+      const log = (line: string) => void NodeFS.writeSync(output ?? process.stderr.fd, line);
+      if (await moveOwnServiceTask(serviceUnit, log)) return;
+    }
     const contents =
       (await readStateContents(statePath)) ??
       (await recoverServiceState(baseDir, statePath, serviceUnit));

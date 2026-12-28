@@ -13,6 +13,8 @@ export interface LegacyProtection {
   readonly system: ReadonlyArray<DropIn>;
   /** Ends with the one that proves the others are Kiteport's, so an interrupted run can repeat. */
   readonly user: ReadonlyArray<DropIn>;
+  /** The one of T3 Code that makes the others its own, should it appear before they are removed. */
+  readonly t3CodeProof: string;
   /** Left in place, because T3 Code protects itself with them or may do so. */
   readonly kept: ReadonlyArray<DropIn>;
   readonly keptFor: "t3code" | "unknown";
@@ -32,28 +34,42 @@ export const readLegacyProtection = Effect.fn("kiteport.legacy_protection.read")
     path: `${dropIn.path.slice(0, dropIn.path.lastIndexOf("/"))}/${LEGACY_PROTECT_DROP_IN}`,
   });
   const isProof = ({ unit }: DropIn) => unit === BOOT_SERVICE_UNIT_FILE;
-  const proof = yield* Effect.filter(plan.user.filter(isProof).map(legacy), exists);
-  const t3CodeProof = plan.user.filter(isProof).map((dropIn) => ({
-    ...legacy(dropIn),
-    path: legacy(dropIn).path.replace(`/${BOOT_SERVICE_UNIT_FILE}.d/`, `/${T3_CODE_UNIT_FILE}.d/`),
-  }));
-  const protectsT3Code = (yield* Effect.filter(t3CodeProof, exists)).length > 0;
+  const proof = plan.user.filter(isProof).map(legacy);
+  const t3CodeProof = (proof[0]?.path ?? "").replace(
+    `/${BOOT_SERVICE_UNIT_FILE}.d/`,
+    `/${T3_CODE_UNIT_FILE}.d/`,
+  );
+  const hasProof = (yield* Effect.filter(proof, exists)).length > 0;
   const system = yield* Effect.filter(plan.system.map(legacy), exists);
   const user = yield* Effect.filter(
     [plan.managerDefaults, ...plan.user.filter((dropIn) => !isProof(dropIn))].map(legacy),
     exists,
   );
-  if (proof.length > 0 && !protectsT3Code) {
-    return { system, user: [...user, ...proof], kept: [], keptFor: "unknown" };
+  // Undefined when that cannot be read, which does not mean that T3 Code has none.
+  const protectsT3Code = yield* fs
+    .exists(t3CodeProof)
+    .pipe(Effect.orElseSucceed((): boolean | undefined => undefined));
+  if (hasProof && protectsT3Code === false) {
+    return { system, user: [...user, ...proof], t3CodeProof, kept: [], keptFor: "unknown" };
   }
   // Shared drop-ins on their own are another user's.
   const kept = [...system, ...user];
   return {
     system: [],
-    user: proof,
+    user: hasProof && protectsT3Code === true ? proof : [],
+    t3CodeProof,
     kept: kept.every((dropIn) => dropIn.shared === true) ? [] : kept,
-    keptFor: protectsT3Code ? "t3code" : "unknown",
+    keptFor: protectsT3Code === true ? "t3code" : "unknown",
   };
+});
+
+/** `user` at the time of removal: T3 Code may have protected itself since it was read. */
+export const removableUserDropIns = Effect.fn("kiteport.legacy_protection.removable")(function* (
+  legacy: LegacyProtection,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const taken = yield* fs.exists(legacy.t3CodeProof).pipe(Effect.orElseSucceed(() => true));
+  return taken ? legacy.user.slice(-1) : legacy.user;
 });
 
 /** What `protect` and `--undo` say about old drop-ins they leave; T3 Code's own go unmentioned. */

@@ -107,12 +107,21 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const retireLegacyState = async () => {
   const legacy = path.join(os.homedir(), ".t3", "device", "hosts", owner);
   if (!fs.existsSync(legacy)) return;
-  await stopHub(read(path.join(legacy, "hub.json")));
+  const hub = read(path.join(legacy, "hub.json"));
+  await stopHub(hub);
   const entry = read(path.join(legacy, "agent.json"))?.entryPath;
   if (entry && fs.existsSync(entry))
     run(process.execPath, [entry, "daemon", "stop", "--state-dir", legacy]);
-  const pid = read(path.join(legacy, "daemon.json"))?.pid;
-  if (Number.isSafeInteger(pid) && pid > 0 && maintenanceAlive(pid)) return;
+  const daemon = read(path.join(legacy, "daemon.json"));
+  for (const { pid, program } of [
+    { pid: hub?.pid, program: hub?.entryPath },
+    { pid: daemon?.pid, program: "agent-device" },
+  ]) {
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !maintenanceAlive(pid)) continue;
+    // The pid can belong to another program by now. If ps cannot tell, it counts as running.
+    const command = run("ps", ["-p", String(pid), "-o", "command="]).stdout;
+    if (!command || command.includes(program)) throw Error("process " + pid + " still runs");
+  }
   fs.rmSync(legacy, { recursive: true, force: true });
 };
 const healthy = async (port, route) => {
@@ -268,8 +277,10 @@ async function install(name, version, entry) {
   const hostLock = path.join(state, "runtime.lock");
   const releaseHost = await acquireLock(hostLock);
   try {
-    // Whatever cannot be stopped keeps its folder, and the next start or stop tries again.
-    await retireLegacyState().catch(() => {});
+    // While anything may still run from it the folder stays, and the next start or stop tries again.
+    await retireLegacyState().catch((error) =>
+      console.error("Kept Kiteport's old device folder under ~/.t3: " + error.message),
+    );
     const hubFile = path.join(state, "hub.json");
     const daemonFile = path.join(state, "daemon.json");
     const agentFile = path.join(state, "agent.json");
