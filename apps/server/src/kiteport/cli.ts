@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
 import { browserOAuthCredentialsPath } from "@kiteport/claude-cloud";
+import { PortSchema } from "@t3tools/contracts/baseSchemas";
+import * as NetService from "@t3tools/shared/Net";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as CliError from "effect/cli/CliError";
 import * as Argument from "effect/cli/Argument";
@@ -110,6 +112,33 @@ const waitForServer = Effect.fn("kiteport.cli.wait_for_server")(function* (
     yield* Effect.sleep("800 millis");
   }
   return undefined;
+});
+
+/** Whether this home's service has to restart to listen on `port`, which must be free then. */
+const portMoves = Effect.fn("kiteport.cli.port_moves")(function* (
+  config: ServerConfig.ServerConfig["Service"],
+  port: number,
+  lan: boolean,
+) {
+  const { entries } = yield* CliService.readServiceEnv(config.baseDir);
+  const running = Option.getOrUndefined(
+    yield* readLiveServerRuntimeState(config.serverRuntimeStatePath),
+  );
+  const current = running?.port ?? Number(entries.KITEPORT_PORT ?? KITEPORT_DEFAULT_PORT);
+  if (port === current) return false;
+  // The service manager restarts the service on a taken port without an error, and the server
+  // then exits over and over. macOS also lets a LAN server share a port that is taken on localhost.
+  const net = yield* NetService.NetService;
+  const host = entries.KITEPORT_HOST ?? (lan ? "0.0.0.0" : "127.0.0.1");
+  if (
+    (yield* net.hasListenerOnHost(port, "127.0.0.1")) ||
+    !(yield* net.canListenOnHost(port, host))
+  ) {
+    return yield* fail(
+      `Kiteport cannot use port ${port}: another program has it, or this user may not listen on it. The service was not changed. Choose another --port.`,
+    );
+  }
+  return true;
 });
 
 const configLayerFor = (config: ServerConfig.ServerConfig["Service"]) =>
@@ -487,7 +516,10 @@ export const kiteportUpCommand = Command.make("up", {
     Flag.optional,
   ),
   port: Flag.Int("port").pipe(
-    Flag.withDescription("Port for the Kiteport environment (default 3774)."),
+    Flag.withSchema(PortSchema),
+    Flag.withDescription(
+      "Port for the Kiteport environment (default 3774). Restarts an installed service that listens on another one.",
+    ),
     Flag.optional,
   ),
   connect: Flag.Boolean("connect").pipe(
@@ -627,13 +659,13 @@ export const kiteportUpCommand = Command.make("up", {
       }
 
       // 3. Port + service install (reuse T3's service installer for launchd/systemd)
-      if (Option.isSome(flags.port)) {
-        yield* CliService.writeServiceEnv(baseDir, {
-          KITEPORT_PORT: String(flags.port.value),
-        });
-      }
       const lan = Option.getOrElse(flags.lan, () => true);
-      const configured = yield* Effect.promise(() => configuredPort(baseDir));
+      const newPort = Option.getOrUndefined(flags.port);
+      const port =
+        newPort === undefined
+          ? undefined
+          : { number: newPort, moves: yield* portMoves(config, newPort, lan) };
+      const configured = newPort ?? (yield* Effect.promise(() => configuredPort(baseDir)));
       const expectedPort = configured ?? KITEPORT_DEFAULT_PORT;
       yield* Console.log(
         `Step 3/4 · Installing the background service (port ${expectedPort}, LAN ${lan ? "on" : "off"}${Option.match(flags.connect, { onNone: () => "", onSome: (on) => `, T3 Connect ${on ? "on" : "off"}` })})...`,
@@ -650,14 +682,23 @@ export const kiteportUpCommand = Command.make("up", {
           headless: flags.noBrowser,
           // The T3 Code app on this machine pairs over localhost, with no route on.
           localService: true,
+          port,
         }),
         { quietLogs: true },
       );
+      if (
+        newPort !== undefined &&
+        (yield* Effect.promise(() => configuredPort(baseDir))) !== newPort
+      ) {
+        return yield* fail(
+          `The service was not set to port ${newPort}, because the step above did not finish. Fix that, then run this command again.`,
+        );
+      }
 
       // 4. Pairing link + QR (wait for the freshly started service to answer first)
-      const port = yield* waitForServer(config.serverRuntimeStatePath, configured);
+      const serverPort = yield* waitForServer(config.serverRuntimeStatePath, configured);
       yield* Console.log("\nStep 4/4 · Pair with the T3 Code app:\n");
-      if (port === undefined) {
+      if (serverPort === undefined) {
         return yield* fail(
           `The server is not answering on port ${expectedPort} yet. Check \`kiteport service status\` and the log in ${baseDir}/userdata/logs/boot-service.log, then run \`npx kiteport pair\`.`,
         );
@@ -669,7 +710,7 @@ export const kiteportUpCommand = Command.make("up", {
         );
       }
       yield* Console.log(
-        `\nOpen the pairing link, or run \`npx kiteport pair\` any time.\nApp link form: ${buildPairingAppLink(`http://localhost:${port}/`)}\n`,
+        `\nOpen the pairing link, or run \`npx kiteport pair\` any time.\nApp link form: ${buildPairingAppLink(`http://localhost:${serverPort}/`)}\n`,
       );
     }),
   ),

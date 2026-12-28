@@ -26,6 +26,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { readServiceEnv } from "../cli/service.ts";
 import { configuredRuntimeSettings, kiteportUpCommand } from "./cli.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
 
@@ -58,15 +59,21 @@ describe("kiteport status settings", () => {
 
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
-)("kiteport up --no-lan on a new machine", (it) => {
+)("kiteport up --no-lan", (it) => {
   const runUp = Effect.fn("test.kiteport_up")(function* (options: {
     readonly answers: boolean;
     readonly pairs?: boolean;
     readonly serviceEnv?: string;
     readonly shellPort?: string;
     readonly args?: ReadonlyArray<string>;
-    /** The port the started server listens on, as its record in the home says. */
+    /** The port a started server listens on, if not the one in service.env. */
     readonly serverPort?: number;
+    /** A service is installed already, and its server listens on this port. */
+    readonly installedOn?: number;
+    /** The step of the installed service that fails. An outdated service is installed again. */
+    readonly fails?: "restart" | "install";
+    /** A port that another program listens on. */
+    readonly takenPort?: number;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
@@ -98,30 +105,57 @@ it.layer(
     ]);
 
     let installs = 0;
+    /** The port in service.env at each restart. */
+    const restarts: Array<string | undefined> = [];
     const requests: Array<string> = [];
+    const configuredPort = Effect.map(
+      readServiceEnv(baseDir),
+      ({ entries }) => entries.KITEPORT_PORT,
+    );
+    const recordServer = Effect.fn("test.record_server")(function* (port: number) {
+      yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
+      yield* persistServerRuntimeState({
+        path: `${baseDir}/userdata/server-runtime.json`,
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: undefined, privateNetworkOnly: false, devUrl: undefined },
+          port,
+        }),
+      });
+    });
+    const startServer = Effect.gen(function* () {
+      yield* recordServer(options.serverPort ?? Number(yield* configuredPort));
+    });
+    const installed = () => options.installedOn !== undefined || installs > 0;
     const unit = { unitPath: `${baseDir}/kiteport.plist`, logPath: `${baseDir}/service.log` };
     const bootService = BootService.BootService.of({
       status: Effect.sync(() => ({
         ...unit,
         supported: true,
-        installed: installs > 0,
-        current: installs > 0,
+        installed: installed(),
+        current: installed() && options.fails !== "install",
       })),
       withStopped: (operation) => operation,
-      restart: Effect.die("a new service is not restarted"),
+      restart: Effect.gen(function* () {
+        restarts.push(yield* configuredPort);
+        if (options.fails === "restart") {
+          return yield* new BootService.BootServiceCommandError({ step: "starting the service" });
+        }
+        yield* startServer;
+        return "restarted" as const;
+      }).pipe(
+        Effect.provideContext(services),
+        Effect.catchTags({ PlatformError: Effect.die, ServerRuntimeStateError: Effect.die }),
+      ),
       install: () =>
-        Effect.gen(function* () {
-          installs++;
-          yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
-          yield* persistServerRuntimeState({
-            path: `${baseDir}/userdata/server-runtime.json`,
-            state: yield* makePersistedServerRuntimeState({
-              config: { host: undefined, privateNetworkOnly: false, devUrl: undefined },
-              port: options.serverPort ?? 45999,
-            }),
-          });
-          return { ...unit, program: ["kiteport"], baseDir };
-        }).pipe(Effect.provideContext(services), Effect.orDie),
+        options.fails === "install"
+          ? Effect.fail(
+              new BootService.BootServicePrerequisiteError({ problem: "linger-disabled" }),
+            )
+          : Effect.gen(function* () {
+              installs++;
+              yield* startServer;
+              return { ...unit, program: ["kiteport"], baseDir };
+            }).pipe(Effect.provideContext(services), Effect.orDie),
       uninstall: Effect.succeed(false),
     });
 
@@ -135,11 +169,12 @@ it.layer(
     if (options.serviceEnv !== undefined) {
       yield* fs.writeFileString(`${baseDir}/service.env`, options.serviceEnv);
     }
+    if (options.installedOn !== undefined) yield* recordServer(options.installedOn);
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         vi.stubGlobal("fetch", async (url: string) => {
           requests.push(url);
-          if (!options.answers || installs === 0) throw new Error("connection refused");
+          if (!options.answers || !installed()) throw new Error("connection refused");
           return Response.json({ label: "Kiteport" });
         });
         vi.stubEnv("KITEPORT_PORT", options.shellPort);
@@ -168,6 +203,11 @@ it.layer(
     ]).pipe(
       Effect.raceFirst(passTime),
       Effect.provideService(BootService.BootService, bootService),
+      Effect.provideService(NetService.NetService, {
+        ...NetService.make(),
+        canListenOnHost: (port) => Effect.succeed(port !== options.takenPort),
+        hasListenerOnHost: (port) => Effect.succeed(port === options.takenPort),
+      }),
       Effect.provideService(HostProcess.Environment, {}),
       Effect.provide(
         Layer.mergeAll(
@@ -180,6 +220,7 @@ it.layer(
     return {
       exit,
       installs,
+      restarts,
       requests: new Set(requests),
       serviceEnv: yield* fs.readFileString(`${baseDir}/service.env`),
       paired: (yield* fs.exists(pairedWith))
@@ -257,5 +298,99 @@ it.layer(
         "The server is not answering on port 45999 yet.",
       );
     }),
+  );
+
+  it.effect.each([
+    {
+      label: "moves to the new port",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=false\n",
+      installedOn: 45994,
+      port: 45995,
+      restarts: ["45995"],
+    },
+    {
+      label: "moves away from the default port",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      port: 45995,
+      restarts: ["45995"],
+    },
+    {
+      label: "moves when service.env has the new port but the server never restarted on it",
+      serviceEnv: "KITEPORT_PORT=45995\nKITEPORT_LAN=false\n",
+      installedOn: 45994,
+      port: 45995,
+      restarts: ["45995"],
+    },
+    {
+      label: "keeps running on the same port",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=false\n",
+      installedOn: 45994,
+      port: 45994,
+      restarts: [],
+    },
+    {
+      label: "keeps running on the default port when that one is named",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      port: 3774,
+      restarts: [],
+    },
+  ])("an installed service $label", ({ serviceEnv, installedOn, port, restarts }) =>
+    Effect.gen(function* () {
+      const result = yield* runUp({
+        answers: true,
+        serviceEnv,
+        installedOn,
+        args: ["--port", String(port)],
+      });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.installs).toBe(0);
+      expect(result.restarts).toEqual(restarts);
+      expect(result.serviceEnv).toContain(`KITEPORT_PORT=${port}\n`);
+      expect(result.requests).toEqual(
+        new Set([`http://127.0.0.1:${port}/.well-known/t3/environment`]),
+      );
+      expect(result.paired).toEqual(["pair", "--base-dir", result.baseDir]);
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "the restart fails",
+      fails: "restart" as const,
+      // The second one puts the service back.
+      restarts: ["45995", "45994"],
+      message: "starting the service",
+    },
+    {
+      label: "the service cannot be updated",
+      fails: "install" as const,
+      restarts: [],
+      message: "The service was not set to port 45995",
+    },
+    {
+      label: "another program has the port",
+      takenPort: 45995,
+      restarts: [],
+      message: "Kiteport cannot use port 45995",
+    },
+  ])(
+    "an installed service keeps its port when $label",
+    ({ label: _, restarts, message, ...input }) =>
+      Effect.gen(function* () {
+        const serviceEnv = "# mine\nKITEPORT_PORT=45994\nKITEPORT_LAN=false\n";
+        const result = yield* runUp({
+          ...input,
+          answers: true,
+          serviceEnv,
+          installedOn: 45994,
+          args: ["--port", "45995"],
+        });
+        expect(Exit.isFailure(result.exit) && Cause.pretty(result.exit.cause)).toContain(message);
+        expect(result.restarts).toEqual(restarts);
+        expect(result.serviceEnv).toBe(serviceEnv);
+        expect(result.paired).toBeUndefined();
+      }),
   );
 });

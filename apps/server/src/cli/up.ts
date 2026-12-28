@@ -251,6 +251,8 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly headless: boolean;
   /** Install the service with every route off too, for apps on this machine. */
   readonly localService?: boolean;
+  /** The port for service.env. With `moves`, an installed service restarts to listen on it. */
+  readonly port?: { readonly number: number; readonly moves: boolean } | undefined;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
@@ -341,7 +343,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped);
+    (needsRestart(current, routes) || stopped || flags.port?.moves === true);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -371,15 +373,21 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnect).status === "failed"
       : false;
-  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.KITEPORT_LAN;
+  const previous = (yield* CliService.readServiceEnv(baseDir)).entries;
   // Also with no service manager: the file records the choice that `t3 status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { KITEPORT_LAN: String(routes.lan) });
+  yield* CliService.writeServiceEnv(baseDir, {
+    ...(flags.port && { KITEPORT_PORT: String(flags.port.number) }),
+    KITEPORT_LAN: String(routes.lan),
+  });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, { KITEPORT_LAN: previousLan }).pipe(
+    ? CliService.writeServiceEnv(baseDir, {
+        ...(flags.port && { KITEPORT_PORT: previous.KITEPORT_PORT }),
+        KITEPORT_LAN: previous.KITEPORT_LAN,
+      }).pipe(
         Effect.andThen(
           !routes.connect || current.connect
             ? Effect.void
