@@ -2472,9 +2472,6 @@ export const layerServerConfigWsRpc = (options: {
           threadFindServerSkills: true,
           secretProviderSettings: true,
           secretReferences: true,
-          secretRequestReferences: true,
-          pastedSecretFiles: true,
-          pastedSecretReferences: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },

@@ -698,6 +698,37 @@ function makeHarness(
   return { runner, store, client, requests, runtime, titles };
 }
 
+describe("CloudQueryRunner on a new thread", () => {
+  it.live("keeps T3's instructions for local agents out of the cloud session", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const harness = makeHarness((request, init) => {
+        if (typeof init?.body === "string") sent.push(init.body);
+        if (request.path.endsWith("/events/stream")) {
+          return sseResponse("", init, { holdOpen: true });
+        }
+        return jsonResponse(request.path === "/v1/sessions" ? { id: "session_new" } : { data: [] });
+      });
+      const { options, ...input } = streamOpenInput("native-new", "thread-new");
+      const session = yield* harness.runner.open({
+        ...input,
+        options: {
+          ...options,
+          systemPrompt: { type: "preset", preset: "claude_code", append: "LOCAL AGENTS ONLY" },
+        },
+      });
+      yield* session.offer({
+        type: "user",
+        message: { role: "user", content: "hello" },
+        parent_tool_use_id: null,
+      } as never);
+      yield* session.close;
+      expect(sent.some((body) => body.includes("hello"))).toBe(true);
+      expect(sent.join("\n")).not.toContain("LOCAL AGENTS ONLY");
+    }),
+  );
+});
+
 describe("CloudQueryRunner on a settled thread", () => {
   it.live("unarchives the cloud session before the next message", () =>
     Effect.gen(function* () {

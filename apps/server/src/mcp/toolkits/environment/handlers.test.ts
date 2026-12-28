@@ -5,7 +5,6 @@ import {
   MessageId,
   ProjectId,
   RunId,
-  SecretRef,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
@@ -164,68 +163,6 @@ const layerEnvironment = (
     ),
   );
 };
-
-it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
-  const ref = SecretRef.make("secret-ref:linear");
-  const clientRef = SecretRef.make("secret-ref:linear-client");
-  return Effect.gen(function* () {
-    const toolkit = yield* EnvironmentToolkit;
-    const settings = yield* Settings.ServerSettingsService;
-    const result = yield* toolkit
-      .handle("t3_mcp_server_update", {
-        name: "linear",
-        server: {
-          url: "https://mcp.linear.app/mcp",
-          headers: {
-            Authorization: { secretRef: ref, prefix: "Bearer " },
-            "X-Team": "${LINEAR_TEAM}",
-          },
-          oauth: { clientId: "lin-client", clientSecret: { secretRef: clientRef } },
-        },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect);
-
-    expect(result.at(-1)?.result).toEqual({
-      servers: {
-        linear: {
-          enabled: true,
-          url: "https://mcp.linear.app/mcp",
-          headers: { Authorization: { stored: true }, "X-Team": "${LINEAR_TEAM}" },
-          oauth: { clientId: "lin-client", clientSecret: { stored: true } },
-        },
-      },
-    });
-    const saved = yield* settings.getSettings;
-    expect(saved.mcpServers).toEqual({
-      linear: {
-        enabled: true,
-        transport: {
-          type: "http",
-          url: "https://mcp.linear.app/mcp",
-          headers: [
-            { name: "Authorization", value: "Bearer lin-secret", sensitive: true },
-            { name: "X-Team", value: "${LINEAR_TEAM}", sensitive: false },
-          ],
-          oauth: {
-            clientId: "lin-client",
-            clientSecret: { value: "client-secret", sensitive: true },
-          },
-        },
-      },
-    });
-  }).pipe(
-    Effect.provide(
-      layerEnvironment({
-        consumeSecret: (input) =>
-          input.ref === ref
-            ? Effect.succeed("lin-secret")
-            : input.ref === clientRef
-              ? Effect.succeed("client-secret")
-              : Effect.die("unexpected secretRef"),
-      }),
-    ),
-  );
-});
 
 it.effect("t3_mcp_server_update refuses to keep a secret across a change of transport", () => {
   const existing = {
