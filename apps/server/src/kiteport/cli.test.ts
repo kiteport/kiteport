@@ -16,11 +16,16 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { configuredRuntimeSettings, kiteportUpCommand } from "./cli.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
 
@@ -58,13 +63,24 @@ it.layer(
     readonly answers: boolean;
     readonly pairs?: boolean;
     readonly serviceEnv?: string;
+    readonly shellPort?: string;
     readonly args?: ReadonlyArray<string>;
+    /** The port in the record that the started server leaves in its home. */
+    readonly recordedPort?: number;
   }) {
     const fs = yield* FileSystem.FileSystem;
+    const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "kiteport-up-test-" });
 
     // No request reaches Claude: the command reuses this home's runtime.
-    const { client } = getCloudRuntime(baseDir);
+    const { client } = yield* Effect.acquireRelease(
+      Effect.sync(() => getCloudRuntime(baseDir)),
+      (runtime) =>
+        Effect.sync(() => {
+          vi.restoreAllMocks();
+          runtime.close();
+        }),
+    );
     vi.spyOn(client, "accountStatus").mockReturnValue({
       ...client.accountStatus(),
       authenticated: true,
@@ -94,10 +110,20 @@ it.layer(
       withStopped: (operation) => operation,
       restart: Effect.die("a new service is not restarted"),
       install: () =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           installs++;
+          if (options.recordedPort !== undefined) {
+            yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
+            yield* persistServerRuntimeState({
+              path: `${baseDir}/userdata/server-runtime.json`,
+              state: yield* makePersistedServerRuntimeState({
+                config: { host: undefined, privateNetworkOnly: false, devUrl: undefined },
+                port: options.recordedPort,
+              }),
+            });
+          }
           return { ...unit, program: ["kiteport"], baseDir };
-        }),
+        }).pipe(Effect.provideContext(services), Effect.orDie),
       uninstall: Effect.succeed(false),
     });
 
@@ -118,8 +144,7 @@ it.layer(
           if (!options.answers || installs === 0) throw new Error("connection refused");
           return Response.json({ label: "Kiteport" });
         });
-        // A port in this shell does not reach the installed service.
-        vi.stubEnv("KITEPORT_PORT", "45997");
+        vi.stubEnv("KITEPORT_PORT", options.shellPort);
         const argv = process.argv;
         process.argv = [argv[0]!, entry];
         return argv;
@@ -184,11 +209,22 @@ it.layer(
       const result = yield* runUp({
         answers: true,
         serviceEnv: "KITEPORT_PORT=45998 # local\n",
+        shellPort: "45997",
         args: [],
       });
       expect(result.exit).toEqual(Exit.void);
       expect(result.requests).toEqual(
         new Set(["http://127.0.0.1:45998/.well-known/t3/environment"]),
+      );
+    }),
+  );
+
+  it.effect("finds the port a server picked because the default one was taken", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({ answers: true, args: [], recordedPort: 45996 });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.requests).toEqual(
+        new Set(["http://127.0.0.1:45996/.well-known/t3/environment"]),
       );
     }),
   );

@@ -24,8 +24,8 @@ What `kiteport up` does:
    (`dev.kiteport.server` launchd label / `kiteport.service` systemd unit / `Kiteport` task). Extra
    options: `--port 3774`, `--lan` / `--no-lan` (default LAN on), `--connect` / `--no-connect`
    (T3 Connect, off until you ask for it; see [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
-   With `--no-lan` and no T3 Connect the service listens on localhost only, unless `service.env` sets
-   `KITEPORT_HOST`. That is enough for the T3 Code app on the same machine.
+   With `--no-lan` and no T3 Connect the service listens on localhost only, unless `KITEPORT_HOST`
+   overrides it. That is enough for the T3 Code app on the same machine.
 4. **Pairing** — waits about 25 seconds for `http://127.0.0.1:<port>/.well-known/t3/environment`,
    then prints the pairing URL, app link and QR (same as `kiteport pair`). If the server does not
    answer or gives no pairing code, `kiteport up` says so and exits with code 1.
