@@ -29,9 +29,10 @@ What `kiteport up` does:
    goes back to the old port, except when the same run also updated it: its first start can take longer.
    With `--no-lan` and no T3 Connect the service listens on localhost only, unless `KITEPORT_HOST`
    overrides it. That is enough for the T3 Code app on the same machine.
-4. **Pairing** — waits about 25 seconds for `http://127.0.0.1:<port>/.well-known/t3/environment`,
-   then prints the pairing URL, app link and QR (same as `kiteport pair`). If the server does not
-   answer or gives no pairing code, `kiteport up` says so and exits with code 1.
+4. **Pairing** — waits about 25 seconds for `/.well-known/t3/environment` at the `origin` in
+   `~/.kiteport/userdata/server-runtime.json` (`http://127.0.0.1:<port>`, or the address in
+   `KITEPORT_HOST`), then prints the pairing URL, app link and QR (same as `kiteport pair`). If the
+   server does not answer or gives no pairing code, `kiteport up` says so and exits with code 1.
 
 The pairing URL is LAN or loopback depending on the `--lan` setting and how the server was reached.
 `kiteport pair` has no JSON output. Scripts can run `npx kiteport auth pairing create --json`, which
