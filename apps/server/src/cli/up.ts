@@ -252,12 +252,14 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   /** Install the service with every route off too, for apps on this machine. */
   readonly localService?: boolean;
   /**
-   * The port for service.env. `checkMove` is set when an installed service must restart to listen
-   * on it. It checks that restart, and its failure rolls back like a failed restart.
+   * The port for service.env, and the entry a rollback puts there. `checkMove` is set when an
+   * installed service must restart to listen on the port. It checks that restart, and its failure
+   * rolls back like a failed restart.
    */
   readonly port?:
     | {
         readonly number: number;
+        readonly previous: string | undefined;
         readonly checkMove:
           | ((
               outcome: "restarted" | "queued" | "skipped",
@@ -385,7 +387,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnect).status === "failed"
       : false;
-  const previous = (yield* CliService.readServiceEnv(baseDir)).entries;
+  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.KITEPORT_LAN;
   // Also with no service manager: the file records the choice that `t3 status` shows.
   yield* CliService.writeServiceEnv(baseDir, {
     ...(flags.port && { KITEPORT_PORT: String(flags.port.number) }),
@@ -397,8 +399,8 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, {
-        ...(flags.port && { KITEPORT_PORT: previous.KITEPORT_PORT }),
-        KITEPORT_LAN: previous.KITEPORT_LAN,
+        ...(flags.port && { KITEPORT_PORT: flags.port.previous }),
+        KITEPORT_LAN: previousLan,
       }).pipe(
         Effect.andThen(
           !routes.connect || current.connect

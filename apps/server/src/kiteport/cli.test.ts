@@ -77,6 +77,8 @@ it.layer(
      * leaves it alone, and "install" fails to replace an outdated one.
      */
     readonly fails?: "restart" | "skipped" | "install";
+    /** The one address the server listens on, instead of localhost. */
+    readonly host?: string;
     /** The server does not come up on this port. */
     readonly deadPort?: number;
     /** A port that another program listens on. */
@@ -121,11 +123,12 @@ it.layer(
     );
     const statePath = `${baseDir}/userdata/server-runtime.json`;
     const recordServer = Effect.fn("test.record_server")(function* (port: number) {
+      const host = (yield* readServiceEnv(baseDir)).entries.KITEPORT_HOST;
       yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
       yield* persistServerRuntimeState({
         path: statePath,
         state: yield* makePersistedServerRuntimeState({
-          config: { host: undefined, privateNetworkOnly: false, devUrl: undefined },
+          config: { host, privateNetworkOnly: false, devUrl: undefined },
           port,
         }),
       });
@@ -189,7 +192,8 @@ it.layer(
           requests.push(url);
           // Refused without a connection.
           if (new URL(url).port === "6000") return realFetch(url);
-          if (!options.answers || !installed()) throw new Error("connection refused");
+          const reachable = new URL(url).hostname === (options.host ?? "127.0.0.1");
+          if (!options.answers || !installed() || !reachable) throw new Error("connection refused");
           return Response.json({ label: "Kiteport" });
         });
         vi.stubEnv("KITEPORT_PORT", options.shellPort);
@@ -340,6 +344,14 @@ it.layer(
       restarts: ["45995"],
     },
     {
+      label: "moves when it listens on one LAN address only",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_HOST=192.168.1.5\nKITEPORT_LAN=false\n",
+      host: "192.168.1.5",
+      installedOn: 45994,
+      port: 45995,
+      restarts: ["45995"],
+    },
+    {
       label: "keeps running on the same port",
       serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=false\n",
       installedOn: 45994,
@@ -353,12 +365,11 @@ it.layer(
       port: 3774,
       restarts: [],
     },
-  ])("an installed service $label", ({ serviceEnv, installedOn, port, restarts }) =>
+  ])("an installed service $label", ({ label: _, port, restarts, ...input }) =>
     Effect.gen(function* () {
       const result = yield* runUp({
+        ...input,
         answers: true,
-        serviceEnv,
-        installedOn,
         args: ["--port", String(port)],
       });
       expect(result.exit).toEqual(Exit.void);
@@ -383,6 +394,14 @@ it.layer(
       deadPort: 45995,
       restarts: ["45995", "45994"],
       message: "The server did not answer on port 45995",
+    },
+    {
+      label: "the server does not come up and service.env had the new one already",
+      serviceEnv: "# mine\nKITEPORT_PORT=45995\nKITEPORT_LAN=false\n",
+      deadPort: 45995,
+      restarts: ["45995", "45994"],
+      message: "The server did not answer on port 45995",
+      envAfter: "# mine\nKITEPORT_PORT=45994\nKITEPORT_LAN=false\n",
     },
     {
       label: "the restart is skipped",
@@ -424,6 +443,7 @@ it.layer(
       port = 45995,
       installedOn = 45994,
       serviceEnv = "# mine\nKITEPORT_PORT=45994\nKITEPORT_LAN=false\n",
+      envAfter = serviceEnv,
       ...input
     }) =>
       Effect.gen(function* () {
@@ -436,7 +456,7 @@ it.layer(
         });
         expect(Exit.isFailure(result.exit) && Cause.pretty(result.exit.cause)).toContain(message);
         expect(result.restarts).toEqual(restarts);
-        expect(result.serviceEnv).toBe(serviceEnv);
+        expect(result.serviceEnv).toBe(envAfter);
         expect(result.listensOn).toBe(installedOn);
         expect(result.paired).toBeUndefined();
       }),
