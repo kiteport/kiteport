@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/global-json-in-effect, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-fetch, effecttsgo/process-env-in-effect, effecttsgo/node-builtin-import -- CLI commands are thin scripts over plain async helpers and read process.env directly
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
@@ -28,19 +27,11 @@ import { getCloudRuntime, readKiteportRuntimeConfig, summarizeRequestLog } from 
 
 const KITEPORT_DEFAULT_PORT = 3774;
 
-/** The port the local Kiteport service is configured for: flag, env, service.env, then 3774. */
-function configuredPort(baseDir: string, explicit?: number): number {
-  if (explicit !== undefined) return explicit;
-  const envPort = process.env.KITEPORT_PORT?.trim();
-  if (envPort !== undefined && /^\d+$/.test(envPort)) return Number(envPort);
-  try {
-    const text = NodeFS.readFileSync(NodePath.join(baseDir, "service.env"), "utf8");
-    const match = /^\s*KITEPORT_PORT\s*=\s*"?['"]?(\d+)['"]?\s*$/m.exec(text);
-    if (match?.[1] !== undefined) return Number(match[1]);
-  } catch {
-    // No service.env yet: the default port applies.
-  }
-  return KITEPORT_DEFAULT_PORT;
+/** The port the local service listens on: `service.env` as the service reads it, then this shell, then 3774. */
+async function configuredPort(baseDir: string): Promise<number> {
+  const environment = await readServiceEnvironment(baseDir).catch(() => process.env);
+  const port = environment.KITEPORT_PORT?.trim() ?? "";
+  return /^\d+$/.test(port) ? Number(port) : KITEPORT_DEFAULT_PORT;
 }
 
 /** Settings the background service runs with: `service.env` entries win over this shell's env. */
@@ -136,7 +127,7 @@ export const kiteportStatusCommand = Command.make("status", {
         process.env.KITEPORT_ENVIRONMENT_ID?.trim() ||
         runtime.store.getKv("default-environment-id");
       const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
-      const serverPort = configuredPort(config.baseDir);
+      const serverPort = yield* Effect.promise(() => configuredPort(config.baseDir));
       const settings = yield* Effect.promise(() => configuredRuntimeSettings(config.baseDir));
       const descriptor = yield* Effect.promise(() => fetchDescriptor(serverPort));
       const requestStats = flags.apiStats ? summarizeRequestLog(config.baseDir) : undefined;
@@ -376,7 +367,7 @@ export const kiteportDoctorCommand = Command.make("doctor", {
         }
       });
       const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
-      const serverPort = configuredPort(config.baseDir);
+      const serverPort = yield* Effect.promise(() => configuredPort(config.baseDir));
       const descriptor = yield* Effect.promise(() => fetchDescriptor(serverPort));
       const realT3 = yield* Effect.promise(() => fetchDescriptor(3773));
       const storedEnvId =
@@ -622,7 +613,7 @@ export const kiteportUpCommand = Command.make("up", {
         });
       }
       const lan = Option.getOrElse(flags.lan, () => true);
-      const effectivePort = configuredPort(baseDir, Option.getOrUndefined(flags.port));
+      const effectivePort = yield* Effect.promise(() => configuredPort(baseDir));
       yield* Console.log(
         `Step 3/4 · Installing the background service (port ${effectivePort}, LAN ${lan ? "on" : "off"}${Option.match(flags.connect, { onNone: () => "", onSome: (on) => `, T3 Connect ${on ? "on" : "off"}` })})...`,
       );
@@ -652,7 +643,7 @@ export const kiteportUpCommand = Command.make("up", {
       }
       const status = yield* Effect.sync(() => spawnPair(baseDir));
       if (status !== 0) {
-        yield* Console.log(
+        return yield* fail(
           "Could not mint a pairing code right now (the service may still be starting). Run `npx kiteport pair` in a few seconds.",
         );
       }

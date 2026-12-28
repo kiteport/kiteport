@@ -54,7 +54,12 @@ describe("kiteport status settings", () => {
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
 )("kiteport up --no-lan on a new machine", (it) => {
-  const runUp = Effect.fn("test.kiteport_up")(function* (options: { readonly answers: boolean }) {
+  const runUp = Effect.fn("test.kiteport_up")(function* (options: {
+    readonly answers: boolean;
+    readonly pairs?: boolean;
+    readonly serviceEnv?: string;
+    readonly args?: ReadonlyArray<string>;
+  }) {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "kiteport-up-test-" });
 
@@ -101,8 +106,11 @@ it.layer(
     const pairedWith = `${baseDir}/paired-with.json`;
     yield* fs.writeFileString(
       entry,
-      `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pairedWith)}, JSON.stringify(process.argv.slice(2)));`,
+      `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pairedWith)}, JSON.stringify(process.argv.slice(2))); process.exit(${options.pairs === false ? 1 : 0});`,
     );
+    if (options.serviceEnv !== undefined) {
+      yield* fs.writeFileString(`${baseDir}/service.env`, options.serviceEnv);
+    }
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         vi.stubGlobal("fetch", async (url: string) => {
@@ -110,6 +118,8 @@ it.layer(
           if (!options.answers || installs === 0) throw new Error("connection refused");
           return Response.json({ label: "Kiteport" });
         });
+        // A port in this shell does not reach the installed service.
+        vi.stubEnv("KITEPORT_PORT", "45997");
         const argv = process.argv;
         process.argv = [argv[0]!, entry];
         return argv;
@@ -118,6 +128,7 @@ it.layer(
         Effect.sync(() => {
           process.argv = argv;
           vi.unstubAllGlobals();
+          vi.unstubAllEnvs();
         }),
     );
 
@@ -129,9 +140,8 @@ it.layer(
     const exit = yield* Command.runWith(kiteportUpCommand, { version: packageJson.version })([
       "--base-dir",
       baseDir,
-      "--port",
-      "45999",
       "--no-lan",
+      ...(options.args ?? ["--port", "45999"]),
     ]).pipe(
       Effect.raceFirst(passTime),
       Effect.provideService(BootService.BootService, bootService),
@@ -166,6 +176,30 @@ it.layer(
         new Set(["http://127.0.0.1:45999/.well-known/t3/environment"]),
       );
       expect(result.paired).toEqual(["pair", "--base-dir", result.baseDir]);
+    }),
+  );
+
+  it.effect("waits on the port the service reads from service.env", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({
+        answers: true,
+        serviceEnv: "KITEPORT_PORT=45998 # local\n",
+        args: [],
+      });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.requests).toEqual(
+        new Set(["http://127.0.0.1:45998/.well-known/t3/environment"]),
+      );
+    }),
+  );
+
+  it.effect("fails when the server gives no pairing code", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({ answers: true, pairs: false });
+      expect(result.paired).toEqual(["pair", "--base-dir", result.baseDir]);
+      expect(Exit.isFailure(result.exit) && Cause.pretty(result.exit.cause)).toContain(
+        "Could not mint a pairing code right now",
+      );
     }),
   );
 
