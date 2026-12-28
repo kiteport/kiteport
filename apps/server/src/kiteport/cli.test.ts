@@ -65,8 +65,8 @@ it.layer(
     readonly serviceEnv?: string;
     readonly shellPort?: string;
     readonly args?: ReadonlyArray<string>;
-    /** The port in the record that the started server leaves in its home. */
-    readonly recordedPort?: number;
+    /** The port the started server listens on, as its record in the home says. */
+    readonly serverPort?: number;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
@@ -112,16 +112,14 @@ it.layer(
       install: () =>
         Effect.gen(function* () {
           installs++;
-          if (options.recordedPort !== undefined) {
-            yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
-            yield* persistServerRuntimeState({
-              path: `${baseDir}/userdata/server-runtime.json`,
-              state: yield* makePersistedServerRuntimeState({
-                config: { host: undefined, privateNetworkOnly: false, devUrl: undefined },
-                port: options.recordedPort,
-              }),
-            });
-          }
+          yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
+          yield* persistServerRuntimeState({
+            path: `${baseDir}/userdata/server-runtime.json`,
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: undefined, privateNetworkOnly: false, devUrl: undefined },
+              port: options.serverPort ?? 45999,
+            }),
+          });
           return { ...unit, program: ["kiteport"], baseDir };
         }).pipe(Effect.provideContext(services), Effect.orDie),
       uninstall: Effect.succeed(false),
@@ -210,6 +208,7 @@ it.layer(
         answers: true,
         serviceEnv: "KITEPORT_PORT=45998 # local\n",
         shellPort: "45997",
+        serverPort: 45998,
         args: [],
       });
       expect(result.exit).toEqual(Exit.void);
@@ -221,10 +220,20 @@ it.layer(
 
   it.effect("finds the port a server picked because the default one was taken", () =>
     Effect.gen(function* () {
-      const result = yield* runUp({ answers: true, args: [], recordedPort: 45996 });
+      const result = yield* runUp({ answers: true, args: [], serverPort: 45996 });
       expect(result.exit).toEqual(Exit.void);
       expect(result.requests).toEqual(
         new Set(["http://127.0.0.1:45996/.well-known/t3/environment"]),
+      );
+    }),
+  );
+
+  it.effect("does not take another server on the configured port for this one", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({ answers: true, serverPort: 45996 });
+      expect(result.paired).toBeUndefined();
+      expect(Exit.isFailure(result.exit) && Cause.pretty(result.exit.cause)).toContain(
+        "The server is not answering on port 45999 yet.",
       );
     }),
   );

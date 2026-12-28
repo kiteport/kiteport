@@ -87,17 +87,21 @@ async function fetchDescriptor(port: number): Promise<LocalDescriptor | undefine
 }
 
 /**
- * The port the server answers on, within about 25 seconds. With no port configured, a server that
- * finds 3774 taken picks a free one, so its own record says which.
+ * The port this home's server answers on, within about 25 seconds. Its own record says which: with
+ * no port configured it picks a free one when 3774 is taken, and another server may answer on the
+ * configured port.
  */
 const waitForServer = Effect.fn("kiteport.cli.wait_for_server")(function* (
   statePath: string,
   configured: number | undefined,
 ) {
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const port =
-      configured ?? Option.getOrUndefined(yield* readLiveServerRuntimeState(statePath))?.port;
-    if (port !== undefined && (yield* Effect.promise(() => fetchDescriptor(port))) !== undefined) {
+    const port = Option.getOrUndefined(yield* readLiveServerRuntimeState(statePath))?.port;
+    if (
+      port !== undefined &&
+      port === (configured ?? port) &&
+      (yield* Effect.promise(() => fetchDescriptor(port))) !== undefined
+    ) {
       return port;
     }
     yield* Effect.sleep("800 millis");
