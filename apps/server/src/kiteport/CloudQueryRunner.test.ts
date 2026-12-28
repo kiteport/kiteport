@@ -4,9 +4,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -14,7 +16,8 @@ import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ProviderDriverKind, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   ClaudeCloudClient,
@@ -695,6 +698,37 @@ function makeHarness(
   return { runner, store, client, requests, runtime, titles };
 }
 
+describe("CloudQueryRunner on a new thread", () => {
+  it.live("keeps T3's instructions for local agents out of the cloud session", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const harness = makeHarness((request, init) => {
+        if (typeof init?.body === "string") sent.push(init.body);
+        if (request.path.endsWith("/events/stream")) {
+          return sseResponse("", init, { holdOpen: true });
+        }
+        return jsonResponse(request.path === "/v1/sessions" ? { id: "session_new" } : { data: [] });
+      });
+      const { options, ...input } = streamOpenInput("native-new", "thread-new");
+      const session = yield* harness.runner.open({
+        ...input,
+        options: {
+          ...options,
+          systemPrompt: { type: "preset", preset: "claude_code", append: "LOCAL AGENTS ONLY" },
+        },
+      });
+      yield* session.offer({
+        type: "user",
+        message: { role: "user", content: "hello" },
+        parent_tool_use_id: null,
+      } as never);
+      yield* session.close;
+      expect(sent.some((body) => body.includes("hello"))).toBe(true);
+      expect(sent.join("\n")).not.toContain("LOCAL AGENTS ONLY");
+    }),
+  );
+});
+
 describe("CloudQueryRunner on a settled thread", () => {
   it.live("unarchives the cloud session before the next message", () =>
     Effect.gen(function* () {
@@ -867,6 +901,47 @@ const collectMessages = (session: Pick<ClaudeAgentSdkQuerySession, "messages">, 
   );
 
 describe("CloudQueryRunner event stream", () => {
+  it.live("says which agent asks for permission, and names none for the main thread", () =>
+    Effect.gen(function* () {
+      const ask = (seq: number, toolUseId: string, agent: Record<string, string>) =>
+        streamEvent(seq, {
+          type: "control_request",
+          request_id: `request-${seq}`,
+          request: {
+            subtype: "can_use_tool",
+            tool_name: "Bash",
+            tool_use_id: toolUseId,
+            input: { command: "make" },
+            ...agent,
+          },
+        });
+      const harness = makeHarness((request, init) =>
+        request.path.endsWith("/events/stream")
+          ? sseResponse(
+              sseFrames([ask(1, "toolu_main", {}), ask(2, "toolu_agent", { agent_id: "task-1" })]),
+              init,
+              { holdOpen: true },
+            )
+          : jsonResponse({ data: [] }),
+      );
+      const askers = new Map<string, string | undefined>();
+      const input = streamOpenInput("native-1", "thread-1");
+      const bothAsked = yield* Deferred.make<void>();
+      const canUseTool: CanUseTool = async (_tool, _input, { toolUseID, agentID }) => {
+        askers.set(toolUseID, agentID);
+        if (askers.size === 2) Deferred.doneUnsafe(bothAsked, Effect.void);
+        return { behavior: "deny", message: "no" };
+      };
+      const session = yield* harness.runner.open({
+        ...input,
+        options: { ...input.options, canUseTool },
+      });
+      yield* Deferred.await(bothAsked);
+      yield* session.close;
+      expect(Object.fromEntries(askers)).toEqual({ toolu_main: undefined, toolu_agent: "task-1" });
+    }),
+  );
+
   it.live("reports the session id T3 opened, whatever id Claude Code uses in the VM", () =>
     Effect.gen(function* () {
       const stored = [

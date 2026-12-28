@@ -2,7 +2,7 @@
 import * as NodePath from "node:path";
 import * as NodeFS from "node:fs";
 
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import {
   ClaudeCloudClient,
   CloudStore,

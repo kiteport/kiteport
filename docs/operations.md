@@ -104,11 +104,13 @@ first, then the shell's environment.
 An unsupported `KITEPORT_TRANSPORT`, including `web` (removed after `1.0.2`), falls back to `auto`.
 Kiteport says so on stderr, which for the service is `boot-service.log`.
 
-Usage analytics are off unless `T3CODE_TELEMETRY_ENABLED=true` (upstream: on). The events go to T3
-Tools at `ingest.t3.codes`, so set it in `service.env` only if you want that; `DO_NOT_TRACK=1` still
-wins. `0.1.17-kiteport.0` was released with them on; on that version set
-`T3CODE_TELEMETRY_ENABLED=false`. Relay connection traces keep upstream's default, but Kiteport
-builds contain no trace endpoint or token, so none are sent.
+Usage analytics are off until you turn them on (upstream: on, at its Minimal level). The events go to
+T3 Tools at `ingest.t3.codes`. To send them, raise the level of this server in T3 Code under
+**Settings → General → Privacy & telemetry**, or set `T3CODE_TELEMETRY_ENABLED=true` in `service.env`;
+`DO_NOT_TRACK=1` still wins. T3 Code never raises a server without asking, but choosing **Full** there
+offers to raise every connected one that is off. `0.1.17-kiteport.0` was released with them on; on that
+version set `T3CODE_TELEMETRY_ENABLED=false`. Relay connection traces are never sent:
+Kiteport builds contain no trace endpoint or token.
 
 Inherited `T3CODE_*` variables are ignored for Kiteport's own documented defaults; some upstream
 feature flags still read `T3CODE_*` (e.g. `T3CODE_PROVIDER_COMMIT_BATCHING`). T3 Connect uses the
@@ -140,6 +142,11 @@ link on the same machine:
   Only `--no-connect`, `connect unlink` and `connect logout` turn it off. The desktop app came back
   by itself about 3 minutes after a restart; apps wait up to 5 minutes between attempts.
 - With T3 Connect off, pairing works on localhost and, with LAN on, over the LAN address.
+
+Since T3 Code 0.1.18, a server with T3 Connect on also accepts direct connections from private
+addresses (your LAN or tailnet), **even after `--no-lan`**: a device on the same network then skips
+the relay. The same sign-in applies, and connections from public addresses are closed. To keep the
+server on localhost only, set `KITEPORT_HOST=127.0.0.1` in `service.env` and restart the service.
 
 The app part ran on the published 1.1.2 with the values from `.env.example` in its environment. The
 service, restart, `up --connect` and pairing parts ran on an executable built with this fix, installed
@@ -296,9 +303,11 @@ GitHub Actions workflow. It has two tracks, both defined in
 [`scripts/kiteport/compat-agent-prompt.md`](../scripts/kiteport/compat-agent-prompt.md):
 
 1. **Upstream T3 Code check**: finds the newest stable `pingdotgg/t3code` release tag; if it is newer
-   than `scripts/kiteport/upstream-policy.json`'s `baseTag`, rebases Kiteport onto it, updates the
+   than `scripts/kiteport/upstream-policy.json`'s `baseTag`, merges it into a branch, updates the
    policy/docs/touched files, runs checks, and opens a PR (or an issue on conflict). Nightlies are
-   never promoted and the rebase PR is never merged automatically.
+   never promoted, and the sentinel never lands this PR. Once a human has tested it, it goes onto
+   `main` with an ordinary push, not with the merge button
+   ([how](./upstream-sync.md#landing-a-bump)).
 2. **Claude Cloud probe + mobile app RE**: runs one tiny Claude Cloud session through Kiteport's
    client and archives it, checks AI drift against the golden fixtures, compares App Store / Google
    Play app versions with the fixtures, downloads the latest IPA/APK outside git, reverse-engineers

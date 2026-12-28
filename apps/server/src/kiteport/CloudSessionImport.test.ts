@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ClaudeCloudClient, CloudStore } from "@kiteport/claude-cloud";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

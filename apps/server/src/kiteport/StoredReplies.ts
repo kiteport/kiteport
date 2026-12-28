@@ -5,7 +5,7 @@ import {
   type CloudStore,
   type UnshownReply,
 } from "@kiteport/claude-cloud";
-import { MessageId, type ThreadId } from "@t3tools/contracts";
+import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import { HeldOutsidePrompts } from "./OutsideMessages.ts";

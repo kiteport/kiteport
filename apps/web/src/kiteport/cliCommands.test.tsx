@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -25,5 +25,12 @@ describe("Kiteport command names", () => {
     expect(renderToStaticMarkup(<KiteportCommand>t3 auth pairing create</KiteportCommand>)).toBe(
       "<code>kiteport auth pairing create</code>",
     );
+    expect(
+      renderToStaticMarkup(
+        <KiteportCommand>
+          t3 auth connect-device approve <b>ABCD</b>
+        </KiteportCommand>,
+      ),
+    ).toBe("<code>kiteport auth connect-device approve <b>ABCD</b></code>");
   });
 });

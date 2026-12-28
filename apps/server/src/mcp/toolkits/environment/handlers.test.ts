@@ -1,17 +1,15 @@
 import { expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  SecretRef,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -166,68 +164,6 @@ const layerEnvironment = (
   );
 };
 
-it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
-  const ref = SecretRef.make("secret-ref:linear");
-  const clientRef = SecretRef.make("secret-ref:linear-client");
-  return Effect.gen(function* () {
-    const toolkit = yield* EnvironmentToolkit;
-    const settings = yield* Settings.ServerSettingsService;
-    const result = yield* toolkit
-      .handle("t3_mcp_server_update", {
-        name: "linear",
-        server: {
-          url: "https://mcp.linear.app/mcp",
-          headers: {
-            Authorization: { secretRef: ref, prefix: "Bearer " },
-            "X-Team": "${LINEAR_TEAM}",
-          },
-          oauth: { clientId: "lin-client", clientSecret: { secretRef: clientRef } },
-        },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect);
-
-    expect(result.at(-1)?.result).toEqual({
-      servers: {
-        linear: {
-          enabled: true,
-          url: "https://mcp.linear.app/mcp",
-          headers: { Authorization: { stored: true }, "X-Team": "${LINEAR_TEAM}" },
-          oauth: { clientId: "lin-client", clientSecret: { stored: true } },
-        },
-      },
-    });
-    const saved = yield* settings.getSettings;
-    expect(saved.mcpServers).toEqual({
-      linear: {
-        enabled: true,
-        transport: {
-          type: "http",
-          url: "https://mcp.linear.app/mcp",
-          headers: [
-            { name: "Authorization", value: "Bearer lin-secret", sensitive: true },
-            { name: "X-Team", value: "${LINEAR_TEAM}", sensitive: false },
-          ],
-          oauth: {
-            clientId: "lin-client",
-            clientSecret: { value: "client-secret", sensitive: true },
-          },
-        },
-      },
-    });
-  }).pipe(
-    Effect.provide(
-      layerEnvironment({
-        consumeSecret: (input) =>
-          input.ref === ref
-            ? Effect.succeed("lin-secret")
-            : input.ref === clientRef
-              ? Effect.succeed("client-secret")
-              : Effect.die("unexpected secretRef"),
-      }),
-    ),
-  );
-});
-
 it.effect("t3_mcp_server_update refuses to keep a secret across a change of transport", () => {
   const existing = {
     enabled: true,
@@ -308,6 +244,34 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
+
+it.effect("t3_mcp_server_update sets how a command server starts, in its own scope", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const update = Effect.fnUntraced(function* (input: {
+      readonly projectId?: typeof projectId;
+      readonly server: { readonly command: string; readonly eager?: boolean };
+    }) {
+      const result = yield* toolkit
+        .handle("t3_mcp_server_update", { name: "watcher", ...input })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      return result.at(-1)?.result;
+    });
+    expect(yield* update({ server: { command: "watch", eager: true } })).toMatchObject({
+      servers: { watcher: { command: "watch", eager: true } },
+    });
+    yield* update({ projectId, server: { command: "own", eager: false } });
+    // Left out, the project's choice stays.
+    yield* update({ projectId, server: { command: "own-2" } });
+    const saved = yield* settings.getSettings;
+    expect(saved.eagerMcpServers).toEqual(["watcher"]);
+    expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.watcher).toMatchObject({
+      transport: { command: "own-2" },
+      eager: false,
+    });
+  }).pipe(Effect.provide(layerEnvironment())),
+);
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>

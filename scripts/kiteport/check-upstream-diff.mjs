@@ -28,6 +28,42 @@ if (`v${t3codeBase}` !== policy.baseTag) {
 const git = (args) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
+// A bump is a merge of the tag. A squash merge has the same files but leaves the tag out of the
+// history, and the next bump then conflicts with all of upstream.
+try {
+  execFileSync("git", ["merge-base", "--is-ancestor", base, "HEAD"], {
+    cwd: root,
+    stdio: "ignore",
+  });
+} catch {
+  console.error(
+    `${base} is not in the history of HEAD. Land a bump as in docs/upstream-sync.md ("Landing a bump").`,
+  );
+  process.exit(1);
+}
+
+// Upstream's workflows need its runners and secrets, so only Kiteport's own may start by themselves.
+const workflows = path.join(root, ".github/workflows");
+const active = fs.readdirSync(workflows).filter((name) => {
+  if (!/\.ya?ml$/.test(name) || name.startsWith("kiteport-")) return false;
+  const block = /^(?:on|"on"|'on'):[ \t]*(?:#.*)?\n((?:[ \t#].*\n|\n)*)/m.exec(
+    fs.readFileSync(path.join(workflows, name), "utf8"),
+  )?.[1];
+  const triggers = block?.match(/^ {2}(?! )[^\s:#]+/gm)?.map((trigger) => trigger.trim()) ?? [];
+  // An unusual spelling, such as `on: push`, counts as active too.
+  return (
+    triggers.length === 0 ||
+    triggers.some((trigger) => !["workflow_dispatch", "workflow_call"].includes(trigger))
+  );
+});
+if (active.length > 0) {
+  console.error(
+    "These upstream workflows start by themselves. Leave them only `workflow_dispatch`:",
+  );
+  for (const name of active) console.error(`  - .github/workflows/${name}`);
+  process.exit(1);
+}
+
 const changed = git(["diff", "--name-only", `${base}..HEAD`])
   .split("\n")
   .map((line) => line.trim())

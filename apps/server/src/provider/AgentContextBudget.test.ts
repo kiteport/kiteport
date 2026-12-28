@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -12,8 +12,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
-import { McpSchema, McpServer } from "effect/ai";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -155,6 +157,7 @@ const layerCloudManagedEndpointRuntime = Layer.succeed(
     requestRecovery: () => Effect.void,
     restartConnector: () => Effect.succeed(false),
     tunnelConnected: Stream.empty,
+    tunnelWanted: Stream.empty,
     withLinkStateLock: (effect) => effect,
   }),
 );
@@ -338,20 +341,27 @@ const codexAdditionalContext = () =>
 
 it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
-  it.effect(
-    "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
-    () =>
-      Effect.gen(function* () {
-        const mcp = yield* McpServer.McpServer;
-        const alwaysLoad = mcp.tools
-          .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-          .map(({ tool }) => [tool.name, tool._meta]);
-        expect(alwaysLoad).toEqual([
-          ["t3_background_wait", { "anthropic/alwaysLoad": true }],
-          ["request_secret", { "anthropic/alwaysLoad": true }],
-          ["send_to_user", { "anthropic/alwaysLoad": true }],
-        ]);
-      }),
+  it.effect("only t3_background_wait and send_to_user ask Claude Code to load them up front", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const alwaysLoad = mcp.tools
+        .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
+        .map(({ tool }) => [tool.name, tool._meta]);
+      expect(alwaysLoad).toEqual([
+        ["t3_background_wait", { "anthropic/alwaysLoad": true }],
+        ["send_to_user", { "anthropic/alwaysLoad": true }],
+      ]);
+    }),
+  );
+
+  // Kiteport: a cloud session cannot use what the host keeps secret (kiteport/noSecrets.test.ts).
+  it.effect("no tool offers a secret or takes a reference to one", () =>
+    Effect.gen(function* () {
+      const { tools } = yield* McpServer.McpServer;
+      const served = JSON.stringify(tools.map(({ tool }) => tool));
+      expect(served).toContain("schedule_task");
+      expect(served.match(/request_secret|secret_?ref\w*/giu) ?? []).toEqual([]);
+    }),
   );
 
   // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # For an upstream sync: GitHub runs no checks on a pull request that conflicts with `main`.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,8 +40,8 @@ jobs:
         shell: bash
         run: |
           git remote add upstream https://github.com/pingdotgg/t3code 2>/dev/null || true
-          git fetch --depth=1 upstream tag v0.1.17 2>/dev/null || true
-          node scripts/kiteport/check-upstream-diff.mjs v0.1.17
+          git fetch --depth=1 upstream tag v0.1.18 2>/dev/null || true
+          node scripts/kiteport/check-upstream-diff.mjs v0.1.18
 
       - name: Claude Cloud client tests (gateway, store, transport, fixtures)
         shell: bash

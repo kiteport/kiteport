@@ -12,10 +12,10 @@ import {
   type CreateCloudSessionInput,
 } from "@kiteport/claude-cloud";
 import {
-  ClaudeSettings,
   orchestrationV2RunWorkStartedAt,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -46,6 +46,8 @@ export function makeFakeCloudSession(onPrompt: (prompt: FakeCloudPrompt) => void
   const events: Array<CloudEventEnvelope> = [];
   const prompts: Array<FakeCloudPrompt> = [];
   let created = 0;
+  let read = 0;
+  const storedAll: Array<() => void> = [];
   let notify: Array<() => void> = [];
   const push = (source: "client" | "worker", payload: SDKMessage | Record<string, unknown>) => {
     const sequence = events.length + 1;
@@ -83,6 +85,9 @@ export function makeFakeCloudSession(onPrompt: (prompt: FakeCloudPrompt) => void
       let next = options.fromSequenceNum;
       while (options.signal?.aborted !== true) {
         while (next < events.length) yield events[next++]!;
+        // The server stores an event before it asks for the next one.
+        for (const done of storedAll.splice(0)) done();
+        read = next;
         await new Promise<void>((resolve) => {
           notify.push(resolve);
           options.signal?.addEventListener("abort", () => resolve(), { once: true });
@@ -98,7 +103,13 @@ export function makeFakeCloudSession(onPrompt: (prompt: FakeCloudPrompt) => void
     setPermissionMode: async () => undefined,
     applyFlagSettings: async () => undefined,
   } as unknown as ClaudeCloudClient;
-  return { client, prompts, push, sessionsCreated: () => created };
+  /** Resolves once the connected server has stored everything the session has sent so far. */
+  const stored = () =>
+    new Promise<void>((resolve) => {
+      if (read === events.length) resolve();
+      else storedAll.push(resolve);
+    });
+  return { client, prompts, push, stored, sessionsCreated: () => created };
 }
 
 export type FakeCloud = ReturnType<typeof makeFakeCloudSession>;

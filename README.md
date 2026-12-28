@@ -36,7 +36,7 @@ On this machine Kiteport listens on **port 3774** and keeps everything in **`~/.
 can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
 
 > **Project status (2026-12-24):** early days. Version `1.0.0` starts Kiteport's own numbering,
-> separate from T3 Code's (this build is based on T3 Code 0.1.17); it is not a promise of stability.
+> separate from T3 Code's (this build is based on T3 Code 0.1.18); it is not a promise of stability.
 > Pairing, threads and the background service work and have been checked with the real T3 Code
 > desktop app. Use `kiteport update` to update.
 
@@ -166,8 +166,9 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
   stops Anthropic traffic at zero connected T3 clients; account-wide watch/list polling is still a
   client capability.
 - **Usage analytics:** off by default. Kiteport inherits T3 Code's usage events, which go to T3 Tools
-  (`ingest.t3.codes`), and sends them only if you set `T3CODE_TELEMETRY_ENABLED=true`. They cover
-  things like provider, model, outcome and token counts, not prompts or file contents
+  (`ingest.t3.codes`), and sends them only if you raise the level of this server in T3 Code or set
+  `T3CODE_TELEMETRY_ENABLED=true`. They cover things like provider, model, outcome and token counts,
+  not prompts or file contents
   ([details](docs/user/telemetry.md)).
 - **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
   links the environment to your T3 account through T3's relay, so your other devices list it without

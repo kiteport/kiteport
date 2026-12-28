@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { ReactNode } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { Children, type ReactNode } from "react";
 
 import { readPrimaryEnvironmentId } from "~/state/environments";
 
@@ -22,5 +22,11 @@ export const commandsOn = (
 
 /** `<code>` for a command inside `<T>`, whose hash does not include the element's type. */
 export function KiteportCommand({ children }: { readonly children: ReactNode }) {
-  return <code>{typeof children === "string" ? kiteportCommands(children) : children}</code>;
+  return (
+    <code>
+      {Children.map(children, (child) =>
+        typeof child === "string" ? kiteportCommands(child) : child,
+      )}
+    </code>
+  );
 }

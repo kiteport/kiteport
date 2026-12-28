@@ -18,6 +18,10 @@ A rebase PR still waits for a human. It is a minor bump, not a patch; it needs a
 real T3 Code app, which the sentinel does not run; and promoting it replaces the base of `main`
 rather than adding a commit (`docs/upstream-sync.md`).
 
+> **Amended 2026-12-28 (user decision):** the bump is now a merge of the tag instead of a rebase, so it
+> adds to `main` and replaces nothing. It still waits for a human and the smoke test. See
+> [the decision](./2026-12-27-landing-upstream-syncs.md).
+
 ## Why
 
 - The Claude apps ship new versions almost daily, and a refresh only helps users once it is released.

@@ -29,7 +29,8 @@ needs no TTY or browser.
 
 ## Consequences
 
-- Very small adapter surface to maintain; upstream adapter improvements arrive via rebase.
+- Very small adapter surface to maintain; upstream adapter improvements arrive via rebase
+  (amended 2026-12-28: via a merge of the next tag).
 - Cloud events are message-complete (no token-level deltas); streaming cadence is poll-based.
 - Subagent launch-tool and model lookups read the stored cloud event log (no local transcript
   files). MCP control requests (`mcp_status`, `mcp_reconnect`, `mcp_read_resource`,

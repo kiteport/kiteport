@@ -2,6 +2,11 @@
 
 **Status:** accepted (2026-12-22), matches the architecture council verdict (3–0 fork).
 
+> **Amended 2026-12-28 (user decision):** a sync is a **merge** of the next stable tag, not a
+> rebase, and lands on `main` without a force-push. See
+> [2026-12-27](./2026-12-27-landing-upstream-syncs.md). The first sync, to `v0.1.18`, was prepared as a
+> rebase and landed as a merge.
+
 ## Context
 
 Pairing/auth, DPoP, orchestration v2, projections, checkpoints and ~280 WS RPCs are the expensive

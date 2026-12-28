@@ -5,7 +5,7 @@ import {
   type ClaudeCloudClient,
   type CloudSession,
 } from "@kiteport/claude-cloud";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";

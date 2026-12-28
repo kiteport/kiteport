@@ -2,7 +2,7 @@
 
 Kiteport is an independent **T3 Code Environment** that hosts **Claude Code Cloud** sessions: every
 T3 thread maps to its own Claude Code cloud session on a fresh Anthropic-managed VM. It is built as
-a small Kiteport layer on top of a pinned upstream T3 Code stable tag (`v0.1.17`), so the T3 Code
+a small Kiteport layer on top of a pinned upstream T3 Code stable tag (`v0.1.18`), so the T3 Code
 desktop, web and mobile apps see a normal environment (HTTP + WebSocket RPC, pairing, orchestration
 v2, checkpoints and PRs).
 
