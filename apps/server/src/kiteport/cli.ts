@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -26,7 +27,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as CliService from "../cli/service.ts";
 import { runCloudCommand } from "../cli/connect.ts";
 import { printJson, reportThreadErrors, resolveProject, withThreadTools } from "../cli/thread.ts";
-import { planRoutes, readSetup, setUp } from "../cli/up.ts";
+import { interactiveTerminal, readSetup, setUp } from "../cli/up.ts";
 import * as ServerConfig from "../config.ts";
 import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -548,18 +549,20 @@ export const kiteportUpCommand = Command.make("up", {
   ),
   connect: Flag.Boolean("connect").pipe(
     Flag.withDescription(
-      "Also link this machine through T3 Connect. Off until you ask for it; --no-connect unlinks.",
+      "Let your devices connect through T3 Connect with your T3 account, and ask nothing about access. --no-connect unlinks.",
     ),
     Flag.optional,
   ),
   lan: Flag.Boolean("lan").pipe(
     Flag.withDescription(
-      "Allow LAN connections with pairing codes. Turn off with --no-lan. The first setup turns it on; after that, it stays as it is without a flag.",
+      "Allow LAN connections with pairing codes, and ask nothing about access. Turn off with --no-lan.",
     ),
     Flag.optional,
   ),
   yes: Flag.Boolean("yes").pipe(
-    Flag.withDescription("Accept defaults without asking."),
+    Flag.withDescription(
+      "Ask nothing. A first setup turns LAN on and leaves T3 Connect off; after that, access stays as it is.",
+    ),
     Flag.withDefault(false),
   ),
   noBrowser: Flag.Boolean("no-browser").pipe(
@@ -568,7 +571,7 @@ export const kiteportUpCommand = Command.make("up", {
   ),
 }).pipe(
   Command.withDescription(
-    "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the background service, and print the pairing link, app link and QR code.",
+    "Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, choose how your other devices connect, install the background service, and print the pairing link, app link and QR code. Run it again to change these. Without a terminal it asks nothing, as with --yes.",
   ),
   Command.withShortDescription(
     "Set up Kiteport: Claude login, cloud environment, background service, pairing.",
@@ -655,7 +658,7 @@ export const kiteportUpCommand = Command.make("up", {
           return yield* fail(
             "No active Claude cloud environment found. Create one at https://claude.ai/code (or check that Claude Code cloud sessions are enabled for your account), then rerun `kiteport up`.",
           );
-        } else if (active.length === 1 || flags.yes || !process.stdin.isTTY) {
+        } else if (active.length === 1 || flags.yes || !interactiveTerminal()) {
           environmentId = active[0]!.id;
           environmentName = active[0]!.name;
         } else {
@@ -670,7 +673,6 @@ export const kiteportUpCommand = Command.make("up", {
           environmentId = chosen.id;
           environmentName = chosen.name;
         }
-        runtime.store.setKv("default-environment-id", environmentId);
       } else {
         yield* Console.log(
           `Step 2/4 · Cloud environments unavailable (${environmentResult.error}). You can pick one later with \`kiteport up --environment <id>\`.`,
@@ -685,16 +687,21 @@ export const kiteportUpCommand = Command.make("up", {
       // 3. Port + service install (reuse T3's service installer for launchd/systemd)
       const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
       const { entries } = yield* CliService.readServiceEnv(baseDir);
-      // T3 Code keeps a route that no flag names. LAN is named only when no service is installed: a
-      // first setup turns it on, a later one goes by service.env, and T3 Connect stays off, which
-      // T3 Code would turn on there if no route was named.
+      const asks =
+        !flags.yes &&
+        Option.isNone(flags.connect) &&
+        Option.isNone(flags.lan) &&
+        interactiveTerminal();
+      // T3 Code asks when no flag names a route, and otherwise keeps the ones not named. When it
+      // cannot ask and no service is installed, LAN is named here: a first setup turns it on, a later
+      // one goes by service.env, and T3 Connect stays off, which T3 Code would turn on there.
       const access = {
         connect: flags.connect,
-        lan: setup.service.installed
-          ? flags.lan
-          : Option.orElseSome(flags.lan, () => setup.lan || entries.KITEPORT_LAN === undefined),
+        lan:
+          asks || setup.service.installed
+            ? flags.lan
+            : Option.orElseSome(flags.lan, () => setup.lan || entries.KITEPORT_LAN === undefined),
       };
-      const { lan } = planRoutes({ ...setup, installed: setup.service.installed }, access).routes;
       const newPort = Option.getOrUndefined(flags.port);
       const logHint = `Check \`kiteport service status\` and the log in ${baseDir}/userdata/logs/boot-service.log`;
       const fs = yield* FileSystem.FileSystem;
@@ -716,33 +723,51 @@ export const kiteportUpCommand = Command.make("up", {
         },
         Effect.provideService(FileSystem.FileSystem, fs),
       );
-      const plan = newPort === undefined ? undefined : yield* planPort(config, newPort, lan);
+      const portServices = yield* Effect.context<
+        FileSystem.FileSystem | NetService.NetService | Path.Path
+      >();
       const configured = newPort ?? (yield* Effect.promise(() => configuredPort(baseDir)));
       const expectedPort = configured ?? KITEPORT_DEFAULT_PORT;
-      yield* Console.log(
-        `Step 3/4 · Installing the background service (port ${expectedPort}, LAN ${lan ? "on" : "off"}${Option.match(flags.connect, { onNone: () => "", onSome: (on) => `, T3 Connect ${on ? "on" : "off"}` })})...`,
-      );
+      if (asks) {
+        yield* Console.log("Step 3/4 · Choose how your other devices reach this machine:");
+      }
+      let cancelled = true;
       yield* runCloudCommand(
         { baseDir: flags.baseDir },
         setUp({
           baseDir: flags.baseDir,
           ...access,
-          yes: true,
+          yes: flags.yes,
           headless: flags.noBrowser,
           // The T3 Code app on this machine pairs over localhost, with no route on.
           localService: true,
-          port: plan && { ...plan, checkMove: plan.moves ? checkMove : undefined },
+          port:
+            newPort === undefined
+              ? undefined
+              : (lan) =>
+                  planPort(config, newPort, lan).pipe(
+                    Effect.map(({ moves, ...plan }) => ({
+                      ...plan,
+                      checkMove: moves ? checkMove : undefined,
+                    })),
+                    Effect.provideContext(portServices),
+                  ),
+          beforeChange: ({ lan, connect }) =>
+            Effect.suspend(() => {
+              cancelled = false;
+              // A running server uses it for the next thread, so not before the last question. A
+              // restart can end this process, so not later either.
+              if (environmentId !== undefined) {
+                runtime.store.setKv("default-environment-id", environmentId);
+              }
+              return Console.log(
+                `Step 3/4 · Setting up the background service (port ${expectedPort}, LAN ${lan ? "on" : "off"}${setup.connect === null ? "" : `, T3 Connect ${connect ? "on" : "off"}`})...`,
+              );
+            }),
         }),
         { quietLogs: true },
       );
-      if (
-        newPort !== undefined &&
-        (yield* Effect.promise(() => configuredPort(baseDir))) !== newPort
-      ) {
-        return yield* fail(
-          `The service was not set to port ${newPort}, because the step above did not finish. Fix that, then run this command again.`,
-        );
-      }
+      if (cancelled) return;
 
       // 4. Pairing link + QR (wait for the freshly started service to answer first)
       const origin = yield* waitForServer(config.serverRuntimeStatePath, configured);

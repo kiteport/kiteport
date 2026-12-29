@@ -36,6 +36,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { accessHintArgs } from "../kiteport/setup.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -626,6 +627,7 @@ export const pairCommand = Command.make("pair", {
           const upCommand = yield* resolveHostCliHint(
             "up",
             Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
+            accessHintArgs(),
           );
           notes.push(
             `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,

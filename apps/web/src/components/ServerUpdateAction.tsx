@@ -39,6 +39,7 @@ import { useServerConfigs } from "~/state/entities";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
+import { commandsOn } from "~/kiteport/cliCommands";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
@@ -93,8 +94,8 @@ function CrossTrackNote() {
   );
 }
 
-function updateFailureMessage(error: unknown, m: M): string {
-  return thrownErrorMessage(error, m) ?? m(msg("Server update failed."));
+function updateFailureMessage(environmentId: EnvironmentId, error: unknown, m: M): string {
+  return commandsOn(environmentId, thrownErrorMessage(error, m) ?? m(msg("Server update failed.")));
 }
 
 /** Renders a server update error, turning a trailing `More info: https://...` into a link. */
@@ -193,7 +194,7 @@ export function useServerUpdate() {
     pendingUpdateEnvironmentIds.delete(environmentId);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return { status: "skipped" };
-      const message = updateFailureMessage(squashAtomCommandFailure(result), m);
+      const message = updateFailureMessage(environmentId, squashAtomCommandFailure(result), m);
       if (!quiet) {
         toastManager.add(serverUpdateErrorToast(m(msg`${{ serverLabel }} update failed`), message));
       }
@@ -206,7 +207,10 @@ export function useServerUpdate() {
         description:
           selfUpdate === "desktop-managed"
             ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
-            : m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+            : commandsOn(
+                environmentId,
+                m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+              ),
       });
     }
     return { status: "updated" };
@@ -279,13 +283,17 @@ export function canUpdateServer(
 }
 
 export function ServerUpdateProgress({
+  environmentId,
   state,
 }: {
+  readonly environmentId: EnvironmentId | null;
   readonly state: Exclude<ServerUpdateState, { status: "idle" }>;
 }) {
   const messages = useMessages();
   if (state.status === "failed") {
-    const { text, moreInfoUrl } = splitMoreInfoLink(serverUpdateFailureText(state, messages));
+    const { text, moreInfoUrl } = splitMoreInfoLink(
+      commandsOn(environmentId, serverUpdateFailureText(state, messages)),
+    );
     return (
       <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-destructive" role="alert">
         <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-hidden="true" />
@@ -355,9 +363,12 @@ export function ServerUpdateAction({
       toastManager.add({
         type: "success",
         title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
-        description: updatesInstall
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
-          : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
+        description: commandsOn(
+          environmentId,
+          updatesInstall
+            ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
+            : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
+        ),
       });
     },
     onError: (error) => {
@@ -421,7 +432,9 @@ export function ServerUpdateAction({
   }
 
   const manualCommand =
-    selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
+    selfUpdate === null
+      ? commandsOn(environmentId, manualServerUpdateCommand(targetVersion, installation))
+      : null;
   const actionLabel =
     manualCommand !== null
       ? updatesInstall
@@ -499,7 +512,7 @@ export function OutdatedServerUpdateAction({
       toastManager.add(
         serverUpdateErrorToast(
           m(msg`${{ serverLabel }} update failed`),
-          updateFailureMessage(squashAtomCommandFailure(result), m),
+          updateFailureMessage(environmentId, squashAtomCommandFailure(result), m),
         ),
       );
       return;
@@ -508,7 +521,12 @@ export function OutdatedServerUpdateAction({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
       ...(switchedOn
-        ? { description: m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`) }
+        ? {
+            description: commandsOn(
+              environmentId,
+              m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+            ),
+          }
         : {}),
     });
   };

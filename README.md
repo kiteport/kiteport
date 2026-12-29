@@ -24,7 +24,7 @@ gets its own cloud VM. `npx kiteport up`.
 
 ```sh
 npx kiteport up     # one-time: log in to claude.ai in the browser window if asked, pick a cloud
-                    # environment, install the background service
+                    # environment and who can connect, install the background service
 npx kiteport pair   # print the pairing link / QR (also printed at the end of `up`)
 ```
 
@@ -75,7 +75,7 @@ See [docs/architecture.md](docs/architecture.md) for the full picture.
 
 | Command                                                        | What it does                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `kiteport up`                                                  | One-time interactive setup: login, cloud environment picker, port/LAN/Connect, service install, pairing link + QR. `--yes` accepts defaults, `--no-browser` for headless, `--environment <id>` skips the picker, `--connect` enables T3 Connect. |
+| `kiteport up`                                                  | Setup, also to change it later: login, cloud environment, T3 Connect/local network, service install, pairing link + QR. `--yes` asks nothing; `--environment <id>`, `--lan`, `--connect` and `--no-…` skip a question; `--port`, `--no-browser`. |
 | `kiteport pair`                                                | Mint a fresh one-time pairing code on the running server and print URL + `t3code://pair` app link + QR.                                                                                                                                          |
 | `kiteport serve`                                               | Run the environment server in the foreground (default command when no subcommand). `--port`, `--base-dir`, `--lan`.                                                                                                                              |
 | `kiteport login` / `kiteport logout`                           | Browser login + Claude API authorization / clear the browser login, OAuth grant and environment pick.                                                                                                                                            |
@@ -93,7 +93,7 @@ Honest status for each T3 Code capability. This table is updated as features lan
 
 | Capability                                 | Status        | Notes                                                                                                                                                                                         |
 | ------------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; T3 Connect (`--connect`, needs a release after 1.1.2)                                                                     |
+| Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; T3 Connect (needs a release after 1.1.2)                                                                                  |
 | Environment descriptor / coexistence       | works         | Label `Kiteport`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                                                                       |
 | Provider snapshot: Claude Code ready       | works         | `claudeAgent` driver is the only provider; shows login e-mail and plan; no local Claude Code install needed                                                                                   |
 | New thread                                 | works         | Creates a fresh Claude Code cloud session (new VM) per thread                                                                                                                                 |
@@ -170,9 +170,10 @@ variables for its own defaults. Both servers appear in the T3 Code app as separa
   `T3CODE_TELEMETRY_ENABLED=true`. They cover things like provider, model, outcome and token counts,
   not prompts or file contents
   ([details](docs/user/telemetry.md)).
-- **T3 Connect / LAN:** localhost and LAN pairing work without any relay. `kiteport up --connect`
-  links the environment to your T3 account through T3's relay, so your other devices list it without
-  a pairing code. Releases up to 1.1.2 were built without it
+- **T3 Connect / LAN:** `kiteport up` asks which of the two to allow; with neither, only this machine can
+  connect. LAN pairing works without any relay. T3 Connect links the environment to your T3 account
+  through T3's relay, so your other devices list it without a pairing code. Releases up to 1.1.2 were
+  built without it
   ([details and limits](docs/operations.md#t3-connect)).
 
 ## Troubleshooting / FAQ
