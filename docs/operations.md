@@ -22,8 +22,11 @@ What `kiteport up` does:
    `~/.kiteport/cloud/state.sqlite` (`default-environment-id`). `KITEPORT_ENVIRONMENT_ID` overrides it.
 3. **Service** — reuses T3's launcher-based installer with Kiteport identity
    (`dev.kiteport.server` launchd label / `kiteport.service` systemd unit / `Kiteport` task). Extra
-   options: `--port 3774`, `--lan` / `--no-lan` (default LAN on), `--connect` / `--no-connect`
-   (T3 Connect, off until you ask for it; see [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
+   options: `--port 3774`, `--lan` / `--no-lan`, `--connect` / `--no-connect` (T3 Connect, off until
+   you ask for it; see [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
+   The first setup turns LAN on. After that, `kiteport up` without a LAN flag keeps what
+   `KITEPORT_LAN` in `service.env` says, even if the service was removed in between. A service set up
+   by `kiteport service install` or `kiteport connect` has LAN off until you pass `--lan`.
    With a service installed already, `--port` restarts it if it listens on another port. If that port
    is taken, nothing changes. If the server does not answer there within about 25 seconds, the service
    goes back to the old port, except when the same run also updated it: its first start can take longer.
@@ -85,7 +88,7 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_PORT`                | `3774`                                    | HTTP/WS port                                              |
 | `KITEPORT_HOST`                | `127.0.0.1` (0.0.0.0 with `--lan`)        | Bind host                                                 |
 | `KITEPORT_HOME`                | `~/.kiteport`                             | Data home                                                 |
-| `KITEPORT_LAN`                 | service default `false`; `up` sets `true` | LAN/tailnet listeners                                     |
+| `KITEPORT_LAN`                 | default `false`; a first `up` sets `true` | LAN/tailnet listeners                                     |
 | `KITEPORT_LABEL`               | `Kiteport`                                | Environment label (`hostname` restores the machine label) |
 | `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active                | Claude cloud environment for new sessions                 |
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |

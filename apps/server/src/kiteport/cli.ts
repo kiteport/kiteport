@@ -26,7 +26,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as CliService from "../cli/service.ts";
 import { runCloudCommand } from "../cli/connect.ts";
 import { printJson, reportThreadErrors, resolveProject, withThreadTools } from "../cli/thread.ts";
-import { readSetup, setUp } from "../cli/up.ts";
+import { planRoutes, readSetup, setUp } from "../cli/up.ts";
 import * as ServerConfig from "../config.ts";
 import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -554,7 +554,7 @@ export const kiteportUpCommand = Command.make("up", {
   ),
   lan: Flag.Boolean("lan").pipe(
     Flag.withDescription(
-      "Allow LAN connections with pairing codes. On by default; off with --no-lan.",
+      "Allow LAN connections with pairing codes. Turn off with --no-lan. The first setup turns it on; after that, it stays as it is without a flag.",
     ),
     Flag.optional,
   ),
@@ -683,7 +683,18 @@ export const kiteportUpCommand = Command.make("up", {
       }
 
       // 3. Port + service install (reuse T3's service installer for launchd/systemd)
-      const lan = Option.getOrElse(flags.lan, () => true);
+      const setup = yield* readSetup().pipe(Effect.provide(configLayerFor(config)));
+      const { entries } = yield* CliService.readServiceEnv(baseDir);
+      // T3 Code keeps a route that no flag names. LAN is named only when no service is installed: a
+      // first setup turns it on, a later one goes by service.env, and T3 Connect stays off, which
+      // T3 Code would turn on there if no route was named.
+      const access = {
+        connect: flags.connect,
+        lan: setup.service.installed
+          ? flags.lan
+          : Option.orElseSome(flags.lan, () => setup.lan || entries.KITEPORT_LAN === undefined),
+      };
+      const { lan } = planRoutes({ ...setup, installed: setup.service.installed }, access).routes;
       const newPort = Option.getOrUndefined(flags.port);
       const logHint = `Check \`kiteport service status\` and the log in ${baseDir}/userdata/logs/boot-service.log`;
       const fs = yield* FileSystem.FileSystem;
@@ -715,10 +726,7 @@ export const kiteportUpCommand = Command.make("up", {
         { baseDir: flags.baseDir },
         setUp({
           baseDir: flags.baseDir,
-          // Without the flag a linked machine stays linked; a new one gets no T3 Connect, since
-          // naming a LAN choice turns off upstream's default.
-          connect: flags.connect,
-          lan: Option.some(lan),
+          ...access,
           yes: true,
           headless: flags.noBrowser,
           // The T3 Code app on this machine pairs over localhost, with no route on.
