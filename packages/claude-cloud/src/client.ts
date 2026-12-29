@@ -682,12 +682,13 @@ export class ClaudeCloudClient {
       });
       const page = body.data ?? [];
       const lastId = body.last_id ?? undefined;
+      const hasMore = body.has_more === true;
       const repeated = rows.some((row) => page.some(({ id }) => id === row.id));
-      rows.push(...page);
-      if (body.has_more !== true) break;
-      if (lastId === undefined || repeated) {
+      if (repeated || (hasMore && lastId === undefined)) {
         throw new Error("GET /v1/environments did not return its next page");
       }
+      rows.push(...page);
+      if (!hasMore) break;
       afterId = lastId;
     }
     return rows.map(normalizeEnvironment).filter((env) => env.id.length > 0);

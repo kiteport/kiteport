@@ -119,11 +119,16 @@ describe("ClaudeCloudClient", () => {
   });
 
   it.each([
-    { label: "is the same page again", lastId: "env_1", requested: 2 },
-    { label: "has no cursor", lastId: null, requested: 1 },
+    { label: "is the same page again", lastId: "env_1", pages: 9, requested: 2 },
+    { label: "is the same page again, as the last one", lastId: "env_1", pages: 2, requested: 2 },
+    { label: "has no cursor", lastId: null, pages: 9, requested: 1 },
   ])("does not list some environments as all when the next page $label", async (next) => {
     const { client, requests } = makeClient(() =>
-      json({ data: [{ id: "env_1" }], has_more: true, last_id: next.lastId }),
+      json({
+        data: [{ id: "env_1" }],
+        has_more: requests.length < next.pages,
+        last_id: next.lastId,
+      }),
     );
     await expect(client.listEnvironments()).rejects.toThrow("did not return its next page");
     expect(requests).toHaveLength(next.requested);
