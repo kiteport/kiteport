@@ -25,8 +25,9 @@ What `kiteport up` does:
    options: `--port 3774`, `--lan` / `--no-lan`, `--connect` / `--no-connect` (T3 Connect, off until
    you ask for it; see [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
    The first setup turns LAN on. After that, `kiteport up` without a LAN flag keeps what
-   `KITEPORT_LAN` in `service.env` says, even if the service was removed in between. A service set up
-   by `kiteport service install` or `kiteport connect` has LAN off until you pass `--lan`.
+   `KITEPORT_LAN` in `service.env` says, even if the service was removed in between. If the first
+   setup was `kiteport service install` or `kiteport connect` instead, LAN is off until you pass
+   `--lan`.
    With a service installed already, `--port` restarts it if it listens on another port. If that port
    is taken, nothing changes. If the server does not answer there within about 25 seconds, the service
    goes back to the old port, except when the same run also updated it: its first start can take longer.
