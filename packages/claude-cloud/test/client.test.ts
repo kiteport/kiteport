@@ -118,12 +118,15 @@ describe("ClaudeCloudClient", () => {
     expect(requests).toHaveLength(2);
   });
 
-  it("stops listing environments when the next page is the same one", async () => {
+  it.each([
+    { label: "is the same page again", lastId: "env_1", requested: 2 },
+    { label: "has no cursor", lastId: null, requested: 1 },
+  ])("does not list some environments as all when the next page $label", async (next) => {
     const { client, requests } = makeClient(() =>
-      json({ data: [{ id: "env_1" }], has_more: true, last_id: "env_1" }),
+      json({ data: [{ id: "env_1" }], has_more: true, last_id: next.lastId }),
     );
-    expect(await client.listEnvironments()).toHaveLength(1);
-    expect(requests).toHaveLength(2);
+    await expect(client.listEnvironments()).rejects.toThrow("did not return its next page");
+    expect(requests).toHaveLength(next.requested);
   });
 
   it("creates a cloud session through the POST /v1/sessions path", async () => {

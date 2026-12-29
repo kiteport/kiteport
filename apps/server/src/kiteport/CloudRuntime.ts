@@ -193,17 +193,15 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
     const saved = savedEnvironmentId(store);
     if (saved !== undefined) return saved;
     const environments = await client.listEnvironments();
-    // `kiteport up` may have saved one while the list loaded.
-    const savedSince = savedEnvironmentId(store);
-    if (savedSince !== undefined) return savedSince;
     const active = environments.find((environment) => !environment.archived);
     if (active === undefined) {
       throw new Error(
         "No Claude Code cloud environment found. Create one at https://claude.ai/code or run `kiteport up`.",
       );
     }
-    store.setKv("default-environment-id", active.id);
-    return active.id;
+    // `kiteport up` may have saved one while the list loaded.
+    store.setKvIfAbsent("default-environment-id", active.id);
+    return savedEnvironmentId(store) ?? active.id;
   };
 
   return {

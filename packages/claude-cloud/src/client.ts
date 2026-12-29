@@ -664,7 +664,7 @@ export class ClaudeCloudClient {
     options: { fresh?: boolean } = {},
   ): Promise<ReadonlyArray<CloudEnvironment>> {
     const rows: Array<Record<string, unknown>> = [];
-    // All pages: an environment missing from the list counts as deleted.
+    // All pages or an error: an environment missing from the list counts as deleted.
     let afterId: string | undefined;
     for (;;) {
       const { body } = await this.gateway.request<{
@@ -680,11 +680,14 @@ export class ClaudeCloudClient {
         cacheTtlMs: 10 * 60_000,
         ...(options.fresh === true ? { fresh: true } : {}),
       });
+      const page = body.data ?? [];
       const lastId = body.last_id ?? undefined;
-      // The same page again: the cursor was ignored.
-      if (lastId !== undefined && lastId === afterId) break;
-      rows.push(...(body.data ?? []));
-      if (body.has_more !== true || lastId === undefined) break;
+      const repeated = rows.some((row) => page.some(({ id }) => id === row.id));
+      rows.push(...page);
+      if (body.has_more !== true) break;
+      if (lastId === undefined || repeated) {
+        throw new Error("GET /v1/environments did not return its next page");
+      }
       afterId = lastId;
     }
     return rows.map(normalizeEnvironment).filter((env) => env.id.length > 0);

@@ -181,6 +181,8 @@ it.layer(
     /** The addresses checked for a free port. */
     const checkedHosts: Array<string> = [];
     let connectLinks = 0;
+    /** What step 2 shows, up to the answer. */
+    let asked = "";
     const configuredPort = Effect.map(
       readServiceEnv(baseDir),
       ({ entries }) => entries.KITEPORT_PORT,
@@ -268,6 +270,10 @@ it.layer(
           const typed = new NodeStream.PassThrough();
           typed.write(`${options.environmentAnswer}\n`);
           Object.defineProperty(process, "stdin", { ...stdin, get: () => typed });
+          vi.spyOn(process.stdout, "write").mockImplementation((text) => {
+            asked += String(text);
+            return true;
+          });
         }
         const terminals = [process.stdin, process.stdout].map((stream) => {
           const isTTY = stream.isTTY;
@@ -342,6 +348,7 @@ it.layer(
     return {
       exit,
       output,
+      asked,
       checkedHosts,
       connectLinks,
       installs,
@@ -820,7 +827,12 @@ it.layer(
       picks: "env_3",
       says: "The saved one (env_3) stays selected.",
     },
-    { label: "has the saved one as the default answer", environmentAnswer: "", picks: "env_3" },
+    {
+      label: "has the saved one as the default answer",
+      environmentAnswer: "",
+      picks: "env_3",
+      asks: "Select 1-3 [3]: ",
+    },
     { label: "takes the default for a wrong answer", environmentAnswer: "4", picks: "env_3" },
     { label: "takes the one that is typed", environmentAnswer: "2", picks: "env_2" },
     {
@@ -829,8 +841,9 @@ it.layer(
       environmentAnswer: "",
       picks: "env_1",
       says: `(env_deleted) ${gone}`,
+      asks: "Select 1-3 [1]: ",
     },
-  ])("cloud environment: $label", ({ label: _, picks, says, ...input }) =>
+  ])("cloud environment: $label", ({ label: _, picks, says, asks = "", ...input }) =>
     Effect.gen(function* () {
       const result = yield* runUp({
         environments: threeEnvironments,
@@ -842,6 +855,7 @@ it.layer(
       });
       expect(result.exit).toEqual(Exit.void);
       expect(result.cloudEnvironment).toBe(picks);
+      expect(result.asked).toContain(asks);
       if (says === undefined) expect(result.output).not.toContain(gone);
       else expect(result.output).toContain(says);
       if (input.environments !== null) {
