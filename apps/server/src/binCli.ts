@@ -270,7 +270,7 @@ function makeSubcommandEntries(
       shortDescription:
         "Set up Kiteport: Claude login, cloud environment, background service, pairing.",
       description:
-        "One-time Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, install the background service, and print the pairing link, app link and QR code.",
+        "Kiteport setup: sign in to claude.ai, pick a Claude cloud environment, choose how your other devices connect, install the background service, and print the pairing link, app link and QR code. Run it again to change these. Without a terminal it asks nothing, as with --yes.",
       load: () => import("./kiteport/cli.ts").then((m) => m.kiteportUpCommand),
     },
     {
