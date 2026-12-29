@@ -100,6 +100,32 @@ function makeClient(
 }
 
 describe("ClaudeCloudClient", () => {
+  it("lists the environments of every page", async () => {
+    const page = (ids: ReadonlyArray<string>, hasMore: boolean) =>
+      json({
+        data: ids.map((id) => ({ id, name: id, archived_at: null })),
+        has_more: hasMore,
+        first_id: ids[0],
+        last_id: ids.at(-1),
+      });
+    const { client, requests } = makeClient((request) =>
+      request.url.includes("after_id=env_2")
+        ? page(["env_3"], false)
+        : page(["env_1", "env_2"], true),
+    );
+    const environments = await client.listEnvironments({ fresh: true });
+    expect(environments.map((environment) => environment.id)).toEqual(["env_1", "env_2", "env_3"]);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("stops listing environments when the next page is the same one", async () => {
+    const { client, requests } = makeClient(() =>
+      json({ data: [{ id: "env_1" }], has_more: true, last_id: "env_1" }),
+    );
+    expect(await client.listEnvironments()).toHaveLength(1);
+    expect(requests).toHaveLength(2);
+  });
+
   it("creates a cloud session through the POST /v1/sessions path", async () => {
     const { client, requests } = makeClient((request) => {
       if (request.method === "POST" && request.url.includes("/v1/sessions")) {

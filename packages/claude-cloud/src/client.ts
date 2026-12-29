@@ -663,15 +663,31 @@ export class ClaudeCloudClient {
   async listEnvironments(
     options: { fresh?: boolean } = {},
   ): Promise<ReadonlyArray<CloudEnvironment>> {
-    const response = await this.gateway.request<{ data?: Array<Record<string, unknown>> }>({
-      method: "GET",
-      path: "/v1/environments",
-      beta: BETA.environments,
-      label: "environments.list",
-      cacheTtlMs: 10 * 60_000,
-      ...(options.fresh === true ? { fresh: true } : {}),
-    });
-    return (response.body.data ?? []).map(normalizeEnvironment).filter((env) => env.id.length > 0);
+    const rows: Array<Record<string, unknown>> = [];
+    // All pages: an environment missing from the list counts as deleted.
+    let afterId: string | undefined;
+    for (;;) {
+      const { body } = await this.gateway.request<{
+        data?: Array<Record<string, unknown>>;
+        has_more?: boolean;
+        last_id?: string | null;
+      }>({
+        method: "GET",
+        path: "/v1/environments",
+        ...(afterId !== undefined ? { query: { after_id: afterId } } : {}),
+        beta: BETA.environments,
+        label: "environments.list",
+        cacheTtlMs: 10 * 60_000,
+        ...(options.fresh === true ? { fresh: true } : {}),
+      });
+      const lastId = body.last_id ?? undefined;
+      // The same page again: the cursor was ignored.
+      if (lastId !== undefined && lastId === afterId) break;
+      rows.push(...(body.data ?? []));
+      if (body.has_more !== true || lastId === undefined) break;
+      afterId = lastId;
+    }
+    return rows.map(normalizeEnvironment).filter((env) => env.id.length > 0);
   }
 
   async listSessions(

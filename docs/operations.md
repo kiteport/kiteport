@@ -18,7 +18,10 @@ What `kiteport up` does:
    CLI login → valid browser-derived login. Kiteport refreshes its own browser token on use and
    leaves the CLI login alone.
 2. **Cloud environment** — lists `GET /v1/environments` (beta `environments-2025-11-01`) and picks
-   `--environment <id>`, the only active environment, or asks. The pick is stored in
+   `--environment <id>`, the only active environment, or asks. The environment picked before is the
+   default answer, and with `--yes` or no terminal it stays. If it was archived or deleted, or belongs
+   to another Claude account, the first active one takes its place and the output says so. If the
+   list fails to load, nothing changes. The pick is stored in
    `~/.kiteport/cloud/state.sqlite` (`default-environment-id`) after the last question of step 3.
    `KITEPORT_ENVIRONMENT_ID` overrides it.
 3. **Service** — reuses T3's launcher-based installer with Kiteport identity

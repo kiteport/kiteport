@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -121,8 +122,15 @@ it.layer(
     readonly takenPort?: number;
     /** Runs in a terminal. The keys for each question it asks, in turn. */
     readonly questions?: ReadonlyArray<ReadonlyArray<string>>;
-    /** Only stdin is a terminal, and there are two cloud environments to choose from. */
+    /** Only stdin is a terminal. */
     readonly redirected?: boolean;
+    /** The active cloud environments, or null if the list fails to load. Default: env_test. */
+    readonly environments?: ReadonlyArray<string> | null;
+    readonly archivedEnvironment?: string;
+    /** The cloud environment picked before. */
+    readonly savedEnvironment?: string | undefined;
+    /** The line typed in step 2. */
+    readonly environmentAnswer?: string;
     /** T3 Connect is on, and the running server does not turn it off. */
     readonly stuckConnect?: boolean;
   }) {
@@ -143,17 +151,22 @@ it.layer(
       ...client.accountStatus(),
       authenticated: true,
     });
-    vi.spyOn(client, "listEnvironments").mockResolvedValue(
-      ["env_test", ...(options.redirected ? ["env_other"] : [])].map((id) => ({
+    const { environments = ["env_test"], archivedEnvironment, savedEnvironment } = options;
+    vi.spyOn(client, "listEnvironments").mockImplementation(async () => {
+      if (environments === null) throw new Error("offline");
+      return [...(archivedEnvironment ? [archivedEnvironment] : []), ...environments].map((id) => ({
         id,
-        name: "Test",
+        name: `Name of ${id}`,
         description: "",
-        archived: false,
+        archived: id === archivedEnvironment,
         configType: undefined,
         networking: undefined,
         raw: {},
-      })),
-    );
+      }));
+    });
+    if (savedEnvironment !== undefined) {
+      store.setKv("default-environment-id", savedEnvironment);
+    }
     if (options.stuckConnect) {
       const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
       yield* CliState.setCliDesiredCloudLink(true, "managed").pipe(
@@ -250,6 +263,12 @@ it.layer(
         vi.stubEnv("KITEPORT_PORT", options.shellPort);
         const argv = process.argv;
         process.argv = [argv[0]!, entry];
+        const stdin = Object.getOwnPropertyDescriptor(process, "stdin")!;
+        if (options.environmentAnswer !== undefined) {
+          const typed = new NodeStream.PassThrough();
+          typed.write(`${options.environmentAnswer}\n`);
+          Object.defineProperty(process, "stdin", { ...stdin, get: () => typed });
+        }
         const terminals = [process.stdin, process.stdout].map((stream) => {
           const isTTY = stream.isTTY;
           stream.isTTY =
@@ -260,6 +279,7 @@ it.layer(
         return () => {
           process.argv = argv;
           for (const restore of terminals) restore();
+          Object.defineProperty(process, "stdin", stdin);
         };
       }),
       (restore) =>
@@ -743,10 +763,106 @@ it.layer(
 
   it.effect("asks nothing when its output is redirected", () =>
     Effect.gen(function* () {
-      const result = yield* runUp({ answers: true, redirected: true, lanFlag: null, args: [] });
+      const result = yield* runUp({
+        answers: true,
+        redirected: true,
+        environments: ["env_test", "env_other"],
+        lanFlag: null,
+        args: [],
+      });
       expect(result.exit).toEqual(Exit.void);
       expect(result.cloudEnvironment).toBe("env_test");
       expect(result.serviceEnv).toBe("KITEPORT_LAN=true\n");
+    }),
+  );
+
+  const threeEnvironments = ["env_1", "env_2", "env_3"];
+  const gone = "is no longer active in this Claude account";
+
+  it.effect.each([
+    { label: "keeps the saved one with --yes", args: ["--yes"], picks: "env_3" },
+    {
+      label: "keeps the saved one with --yes in a terminal",
+      args: ["--yes"],
+      questions: [],
+      picks: "env_3",
+    },
+    { label: "keeps the saved one without a terminal", picks: "env_3" },
+    { label: "takes the one in --environment", args: ["--environment", "env_2"], picks: "env_2" },
+    {
+      label: "takes the first one when none is saved",
+      savedEnvironment: undefined,
+      picks: "env_1",
+    },
+    {
+      label: "takes the first one when the saved one was deleted",
+      savedEnvironment: "env_deleted",
+      picks: "env_1",
+      says: `(env_deleted) ${gone}`,
+    },
+    {
+      label: "takes the first active one when the saved one was archived",
+      savedEnvironment: "env_archived",
+      archivedEnvironment: "env_archived",
+      picks: "env_1",
+      says: `(env_archived) ${gone}`,
+    },
+    {
+      label: "takes the only one when the saved one was deleted",
+      environments: ["env_1"],
+      savedEnvironment: "env_deleted",
+      picks: "env_1",
+      says: `(env_deleted) ${gone}`,
+    },
+    {
+      label: "keeps the saved one when the list fails to load",
+      environments: null,
+      picks: "env_3",
+      says: "The saved one (env_3) stays selected.",
+    },
+    { label: "has the saved one as the default answer", environmentAnswer: "", picks: "env_3" },
+    { label: "takes the default for a wrong answer", environmentAnswer: "4", picks: "env_3" },
+    { label: "takes the one that is typed", environmentAnswer: "2", picks: "env_2" },
+    {
+      label: "has the first one as the default answer when the saved one was deleted",
+      savedEnvironment: "env_deleted",
+      environmentAnswer: "",
+      picks: "env_1",
+      says: `(env_deleted) ${gone}`,
+    },
+  ])("cloud environment: $label", ({ label: _, picks, says, ...input }) =>
+    Effect.gen(function* () {
+      const result = yield* runUp({
+        environments: threeEnvironments,
+        savedEnvironment: "env_3",
+        args: [],
+        ...(input.environmentAnswer === undefined ? {} : { questions: [] }),
+        ...input,
+        answers: true,
+      });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.cloudEnvironment).toBe(picks);
+      if (says === undefined) expect(result.output).not.toContain(gone);
+      else expect(result.output).toContain(says);
+      if (input.environments !== null) {
+        expect(result.output).toContain(`Cloud environment  -  Name of ${picks} (${picks}).`);
+      }
+    }),
+  );
+
+  it.effect("keeps the saved cloud environment when the command is cancelled", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({
+        answers: true,
+        environments: threeEnvironments,
+        savedEnvironment: "env_3",
+        environmentAnswer: "2",
+        lanFlag: null,
+        args: [],
+        questions: [["quit"]],
+      });
+      expect(result.output).toContain("Name of env_2");
+      expect(result.cloudEnvironment).toBe("env_3");
     }),
   );
 
