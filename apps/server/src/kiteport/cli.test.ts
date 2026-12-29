@@ -29,6 +29,7 @@ import {
   readLiveServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { readServiceEnv } from "../cli/service.ts";
+import { UpConnectHooks } from "../cli/up.ts";
 import { configuredRuntimeSettings, kiteportUpCommand } from "./cli.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
 
@@ -61,13 +62,15 @@ describe("kiteport status settings", () => {
 
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
-)("kiteport up --no-lan", (it) => {
+)("kiteport up", (it) => {
   const runUp = Effect.fn("test.kiteport_up")(function* (options: {
     readonly answers: boolean;
     readonly pairs?: boolean;
     readonly serviceEnv?: string;
     readonly shellPort?: string;
     readonly args?: ReadonlyArray<string>;
+    /** The LAN flag, or null for none. */
+    readonly lanFlag?: "--lan" | "--no-lan" | null;
     /** The port a started server listens on, if not the one in service.env. */
     readonly serverPort?: number;
     /** A service is installed already, and its server listens on this port. */
@@ -117,6 +120,9 @@ it.layer(
     /** The port in service.env at each restart. */
     const restarts: Array<string | undefined> = [];
     const requests: Array<string> = [];
+    /** The addresses checked for a free port. */
+    const checkedHosts: Array<string> = [];
+    let connectLinks = 0;
     const configuredPort = Effect.map(
       readServiceEnv(baseDir),
       ({ entries }) => entries.KITEPORT_PORT,
@@ -214,30 +220,49 @@ it.layer(
       Effect.andThen(TestClock.withLive(Effect.sleep("1 millis"))),
       Effect.forever,
     );
-    const exit = yield* Command.runWith(kiteportUpCommand, { version: packageJson.version })([
+    const { exit, output } = yield* Command.runWith(kiteportUpCommand, {
+      version: packageJson.version,
+    })([
       "--base-dir",
       baseDir,
-      "--no-lan",
+      ...(options.lanFlag === null ? [] : [options.lanFlag ?? "--no-lan"]),
       ...(options.args ?? ["--port", "45999"]),
     ]).pipe(
       Effect.raceFirst(passTime),
       Effect.provideService(BootService.BootService, bootService),
       Effect.provideService(NetService.NetService, {
         ...NetService.make(),
-        canListenOnHost: (port) => Effect.succeed(port !== options.takenPort),
+        canListenOnHost: (port, host) =>
+          Effect.sync(() => {
+            checkedHosts.push(host);
+            return port !== options.takenPort;
+          }),
         hasListenerOnHost: (port) => Effect.succeed(port === options.takenPort),
       }),
       Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(UpConnectHooks, {
+        hasCloudPublicConfig: true,
+        linkEnvironmentForConnect: () =>
+          Effect.sync(() => {
+            connectLinks++;
+            return null;
+          }),
+        disconnectCloud: () => Effect.die("no T3 Connect link to turn off"),
+      }),
+      Effect.exit,
+      Effect.zipWith(TestConsole.logLines, (exit, lines) => ({ exit, output: lines.join("\n") })),
       Effect.provide(
         Layer.mergeAll(
           ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
           Layer.fresh(TestConsole.layer),
         ),
       ),
-      Effect.exit,
     );
     return {
       exit,
+      output,
+      checkedHosts,
+      connectLinks,
       installs,
       restarts,
       /** The port the server listens on in the end. */
@@ -378,6 +403,103 @@ it.layer(
       expect(result.serviceEnv).toContain(`KITEPORT_PORT=${port}\n`);
       expect(result.listensOn).toBe(port);
       expect(result.paired).toEqual(["pair", "--base-dir", result.baseDir]);
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "turns LAN on in a first setup",
+      lanFlag: null,
+      lan: true,
+    },
+    {
+      label: "turns LAN on in a first setup with other settings in service.env",
+      serviceEnv: "KITEPORT_MODEL=claude-opus-5-6\n",
+      lanFlag: null,
+      lan: true,
+    },
+    {
+      label: "keeps LAN off, and T3 Connect too, when the service was removed",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      lanFlag: null,
+      lan: false,
+    },
+    {
+      label: "keeps LAN on when the service was removed",
+      serviceEnv: "KITEPORT_LAN=true\n",
+      lanFlag: null,
+      lan: true,
+    },
+    {
+      label: "keeps LAN off for an installed service",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      lanFlag: null,
+      lan: false,
+      restarts: 0,
+    },
+    {
+      label: "keeps LAN on for an installed service",
+      serviceEnv: "KITEPORT_LAN=true\n",
+      installedOn: 3774,
+      lanFlag: null,
+      lan: true,
+      restarts: 0,
+    },
+    {
+      label: "keeps LAN on for an installed service that has no setting",
+      installedOn: 3774,
+      lanFlag: null,
+      lan: true,
+      restarts: 0,
+    },
+    {
+      label: "keeps LAN off when only the port changes",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=false\n",
+      installedOn: 45994,
+      args: ["--port", "45995"],
+      lanFlag: null,
+      lan: false,
+      restarts: 1,
+      checkedHosts: ["127.0.0.1"],
+    },
+    {
+      label: "keeps LAN on when only the port changes",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=true\n",
+      installedOn: 45994,
+      args: ["--port", "45995"],
+      lanFlag: null,
+      lan: true,
+      restarts: 1,
+      checkedHosts: ["0.0.0.0"],
+    },
+    {
+      label: "turns LAN on for an installed service with --lan",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      lanFlag: "--lan" as const,
+      lan: true,
+      restarts: 1,
+    },
+    {
+      label: "turns LAN off for an installed service with --no-lan",
+      serviceEnv: "KITEPORT_LAN=true\n",
+      installedOn: 3774,
+      lanFlag: "--no-lan" as const,
+      lan: false,
+      restarts: 1,
+    },
+  ])("$label", ({ label: _, lan, restarts = 0, checkedHosts = [], args = [], ...input }) =>
+    Effect.gen(function* () {
+      const result = yield* runUp({ ...input, answers: true, args });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.installs).toBe(input.installedOn === undefined ? 1 : 0);
+      expect(result.restarts).toHaveLength(restarts);
+      expect(result.serviceEnv).toContain(`KITEPORT_LAN=${lan}\n`);
+      expect(result.checkedHosts).toEqual(checkedHosts);
+      expect(result.connectLinks).toBe(0);
+      expect(result.output).toContain(`, LAN ${lan ? "on" : "off"})...`);
+      expect(result.output).toMatch(lan ? /Local network +on · / : /Local network +off\n/u);
     }),
   );
 
