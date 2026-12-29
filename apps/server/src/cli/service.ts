@@ -17,6 +17,7 @@ import * as BootService from "../cloud/bootService.ts";
 import type { PinnedRuntimeProgress } from "../cloud/pinnedRuntime.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { formatKeptProtection, readLegacyProtection } from "../kiteport/legacyProtection.ts";
+import { accessHintArgs } from "../kiteport/setup.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -229,7 +230,7 @@ function formatServiceStatus(
   ) {
     return [
       "T3 Code service",
-      `  Status: installed · kiteport@${installedVersion} (newer than this t3@${cliVersion} CLI)`,
+      `  Status: installed · kiteport@${installedVersion} (newer than this kiteport@${cliVersion} CLI)`,
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
@@ -286,7 +287,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
         }
         yield* Console.log(formatServiceChange(result));
         if (!result.previouslyInstalled) {
-          const upCommand = yield* resolveHostCliHint("up", flags.baseDir);
+          const upCommand = yield* resolveHostCliHint("up", flags.baseDir, accessHintArgs());
           yield* Console.log(`Run \`${upCommand}\` to choose how your other devices reach it.`);
         }
       }),
@@ -329,7 +330,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
         const status = yield* service.status;
         const outcome = yield* service.restart;
         const onVersion =
-          status.installedVersion === undefined ? "" : ` on t3@${status.installedVersion}`;
+          status.installedVersion === undefined ? "" : ` on kiteport@${status.installedVersion}`;
         yield* Console.log(
           outcome === "restarted"
             ? `Restarted the T3 Code service${onVersion}.`

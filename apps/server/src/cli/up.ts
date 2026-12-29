@@ -20,6 +20,7 @@ import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/conf
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import { type PlanServicePort, RESTART_EFFECT } from "../kiteport/setup.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -184,7 +185,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       !service.supported
         ? "unavailable"
         : service.installed
-          ? `installed · t3@${service.installedVersion ?? packageJson.version}`
+          ? `installed · kiteport@${service.installedVersion ?? packageJson.version}`
           : "not installed",
     ],
     ...(setup.connect === null
@@ -236,12 +237,12 @@ const formatNextSteps = (routes: Routes, serviceInstalled: boolean, hints: Hints
       ? []
       : [
           serviceInstalled
-            ? "Remote access is off. T3 Code still runs here in the background."
-            : `Remote access is off. Run \`${hints.run}\` to use T3 Code here.`,
+            ? "Remote access is off. Kiteport still runs here in the background."
+            : `Remote access is off. Run \`${hints.run}\` to use Kiteport here.`,
         ]),
   ].join("\n");
 
-const interactiveTerminal = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
+export const interactiveTerminal = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
 export const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly baseDir: Option.Option<string>;
@@ -251,22 +252,10 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly headless: boolean;
   /** Install the service with every route off too, for apps on this machine. */
   readonly localService?: boolean;
-  /**
-   * The port for service.env, and the entry a rollback puts there. `checkMove` is set when an
-   * installed service must restart to listen on the port. It checks that restart, and its failure
-   * rolls back like a failed restart.
-   */
-  readonly port?:
-    | {
-        readonly number: number;
-        readonly previous: string | undefined;
-        readonly checkMove:
-          | ((
-              outcome: "restarted" | "queued" | "skipped",
-            ) => Effect.Effect<void, CliError.UserError>)
-          | undefined;
-      }
-    | undefined;
+  /** The port for service.env. Runs before the restart question. */
+  readonly port?: PlanServicePort | undefined;
+  /** Runs right before the first change: after the picker, the restart question and the sign-in. */
+  readonly beforeChange?: (routes: Routes) => Effect.Effect<void>;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
@@ -333,6 +322,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
       return yield* ManagedLimits.refuseRemoteClients(policy);
     }
   }
+  const port = flags.port && (yield* flags.port(routes.lan));
   const disconnect = connectHooks.disconnectCloud({
     baseDir: flags.baseDir,
     clearAuthorization: false,
@@ -357,15 +347,15 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped || flags.port?.checkMove !== undefined);
+    (needsRestart(current, routes) || stopped || port?.checkMove !== undefined);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
     const confirmed = yield* Prompt.run(
       Prompt.Confirm({
         message: update
-          ? "Update and restart T3 Code? Running agent turns will stop."
-          : "Apply changes and restart? Running agent turns will stop.",
+          ? `Update and restart Kiteport? ${RESTART_EFFECT}`
+          : `Apply changes and restart? ${RESTART_EFFECT}`,
         initial: true,
       }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
@@ -382,6 +372,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
       `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
     );
   }
+  if (flags.beforeChange) yield* flags.beforeChange(routes);
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
     !routes.connect && (current.connect || before.connectRevoked)
@@ -390,7 +381,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.KITEPORT_LAN;
   // Also with no service manager: the file records the choice that `t3 status` shows.
   yield* CliService.writeServiceEnv(baseDir, {
-    ...(flags.port && { KITEPORT_PORT: String(flags.port.number) }),
+    ...(port && { KITEPORT_PORT: String(port.number) }),
     KITEPORT_LAN: String(routes.lan),
   });
   // When the service step fails, an installed service still runs with the old
@@ -399,7 +390,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, {
-        ...(flags.port && { KITEPORT_PORT: flags.port.previous }),
+        ...(port && { KITEPORT_PORT: port.previous }),
         KITEPORT_LAN: previousLan,
       }).pipe(
         Effect.andThen(
@@ -442,10 +433,10 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
     yield* printServeCommand("Background service unavailable.");
   } else {
     if (newer) {
-      yield* Console.log(`Keeping installed service version t3@${installedVersion}.`);
+      yield* Console.log(`Keeping installed service version kiteport@${installedVersion}.`);
     }
     if (update && !interactive) {
-      yield* Console.log("Updating T3 Code. Running agent turns will stop.");
+      yield* Console.log(`Updating Kiteport. ${RESTART_EFFECT}`);
     }
     const progress = createUpdateProgress();
     const result = newer
@@ -475,8 +466,7 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
         !interactive ||
         (yield* Prompt.run(
           Prompt.Confirm({
-            message:
-              "The running service still has T3 Connect on. Restart it? Running agent turns will stop.",
+            message: `The running service still has T3 Connect on. Restart it? ${RESTART_EFFECT}`,
             initial: true,
           }),
         ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) })));
@@ -485,10 +475,10 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
         yield* Console.log(`Run \`${command}\` to turn T3 Connect off.`);
       } else {
         if (!interactive && !stopped) {
-          yield* Console.log("Restarting T3 Code. Running agent turns will stop.");
+          yield* Console.log(`Restarting Kiteport. ${RESTART_EFFECT}`);
         }
         const outcome = yield* service.restart.pipe(
-          Effect.tap((outcome) => flags.port?.checkMove?.(outcome) ?? Effect.void),
+          Effect.tap((outcome) => port?.checkMove?.(outcome) ?? Effect.void),
           Effect.tapError(() => rollBack),
         );
         if (outcome === "queued") {

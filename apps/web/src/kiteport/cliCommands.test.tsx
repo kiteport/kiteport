@@ -10,6 +10,10 @@ describe("Kiteport command names", () => {
       "在主机上运行 `kiteport connect link`，然后重启 T3 Code。",
     );
     expect(kiteportCommands("npx t3 triage")).toBe("npx kiteport triage");
+    expect(kiteportCommands("npx t3@1.2.3")).toBe("npx kiteport@1.2.3");
+    expect(kiteportCommands("t3@1.2.3 で再接続しました。")).toBe(
+      "kiteport@1.2.3 で再接続しました。",
+    );
     expect(kiteportCommands("~/.t3 t3/branch t3.json @t3 x")).toBe("~/.t3 t3/branch t3.json @t3 x");
   });
 

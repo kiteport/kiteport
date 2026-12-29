@@ -22,6 +22,7 @@ import {
   useEnvironmentDisconnectDelay,
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
+import { commandsOn } from "../../kiteport/cliCommands";
 import { serverEnvironment } from "../../state/server";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -277,7 +278,12 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               : gt`Updating server`,
         description:
           serverUpdateState.status === "failed" ? (
-            <ServerUpdateErrorText message={serverUpdateFailureText(serverUpdateState, messages)} />
+            <ServerUpdateErrorText
+              message={commandsOn(
+                serverUpdateEnvironmentId,
+                serverUpdateFailureText(serverUpdateState, messages),
+              )}
+            />
           ) : (
             serverUpdateStageLabel(serverUpdateState.stage, messages)
           ),

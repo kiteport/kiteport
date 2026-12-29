@@ -3,7 +3,7 @@
 ## Install / first run
 
 ```sh
-npx kiteport up          # interactive: login check, cloud environment picker, service install, pairing
+npx kiteport up          # interactive: login check, cloud environment and network pickers, service install, pairing
 npx kiteport pair        # print pairing URL + t3code://pair link + QR at any time
 ```
 
@@ -19,26 +19,33 @@ What `kiteport up` does:
    leaves the CLI login alone.
 2. **Cloud environment** — lists `GET /v1/environments` (beta `environments-2025-11-01`) and picks
    `--environment <id>`, the only active environment, or asks. The pick is stored in
-   `~/.kiteport/cloud/state.sqlite` (`default-environment-id`). `KITEPORT_ENVIRONMENT_ID` overrides it.
+   `~/.kiteport/cloud/state.sqlite` (`default-environment-id`) after the last question of step 3.
+   `KITEPORT_ENVIRONMENT_ID` overrides it.
 3. **Service** — reuses T3's launcher-based installer with Kiteport identity
    (`dev.kiteport.server` launchd label / `kiteport.service` systemd unit / `Kiteport` task). Extra
-   options: `--port 3774`, `--lan` / `--no-lan`, `--connect` / `--no-connect` (T3 Connect, off until
-   you ask for it; see [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
-   The first setup turns LAN on. After that, `kiteport up` without a LAN flag keeps what
-   `KITEPORT_LAN` in `service.env` says, even if the service was removed in between. If the first
-   setup was `kiteport service install` or `kiteport connect` instead, LAN is off until you pass
-   `--lan`.
+   options: `--port 3774`, `--lan` / `--no-lan`, `--connect` / `--no-connect` (see
+   [T3 Connect](#t3-connect)), `--yes`, `--no-browser`.
+   In a terminal, it shows the picker of `t3 up`: "Allow connections through:" T3 Connect and Local
+   network. With no service installed it starts with T3 Connect ticked, otherwise with the current
+   setup. Then it asks before it restarts or updates an installed service: T3 Code cuts off the turns
+   that are running, but their cloud sessions go on. Ctrl+C in the picker, or "no" to the restart,
+   changes nothing and ends the command.
+   With `--yes`, a LAN or T3 Connect flag, or no terminal, there is no picker: the first setup turns
+   LAN on and leaves T3 Connect off, unless a flag says otherwise. After that, a route without a flag
+   stays as it is, LAN by `KITEPORT_LAN` in `service.env` even if the service was removed in between.
+   If the first setup was `kiteport service install` or `kiteport connect` instead, LAN is off until
+   you pick it or pass `--lan`. `--yes` and a missing terminal also skip the restart question.
    With a service installed already, `--port` restarts it if it listens on another port. If that port
    is taken, nothing changes. If the server does not answer there within about 25 seconds, the service
    goes back to the old port, except when the same run also updated it: its first start can take longer.
-   With `--no-lan` and no T3 Connect the service listens on localhost only, unless `KITEPORT_HOST`
+   With LAN and T3 Connect both off the service listens on localhost only, unless `KITEPORT_HOST`
    overrides it. That is enough for the T3 Code app on the same machine.
 4. **Pairing** — waits about 25 seconds for `/.well-known/t3/environment` at the `origin` in
    `~/.kiteport/userdata/server-runtime.json` (`http://127.0.0.1:<port>`, or the address in
    `KITEPORT_HOST`), then prints the pairing URL, app link and QR (same as `kiteport pair`). If the
    server does not answer or gives no pairing code, `kiteport up` says so and exits with code 1.
 
-The pairing URL is LAN or loopback depending on the `--lan` setting and how the server was reached.
+The pairing URL is LAN or loopback depending on the LAN setting and how the server was reached.
 `kiteport pair` has no JSON output. Scripts can run `npx kiteport auth pairing create --json`, which
 prints the one-time code as `credential`; add `--base-url <url>` to also get a ready `pairUrl`.
 Unlike `pair`, it does not look for a running server, so for a server with a custom data home pass
@@ -84,24 +91,24 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 
 ## Environment variables
 
-| Variable                       | Default                                   | Meaning                                                   |
-| ------------------------------ | ----------------------------------------- | --------------------------------------------------------- |
-| `KITEPORT_PORT`                | `3774`                                    | HTTP/WS port                                              |
-| `KITEPORT_HOST`                | `127.0.0.1` (0.0.0.0 with `--lan`)        | Bind host                                                 |
-| `KITEPORT_HOME`                | `~/.kiteport`                             | Data home                                                 |
-| `KITEPORT_LAN`                 | default `false`; a first `up` sets `true` | LAN/tailnet listeners                                     |
-| `KITEPORT_LABEL`               | `Kiteport`                                | Environment label (`hostname` restores the machine label) |
-| `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active                | Claude cloud environment for new sessions                 |
-| `KITEPORT_MODEL`               | `claude-sonnet-5-5`                       | Default cloud model when T3 does not supply one           |
-| `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                    | `auto`, `ios`, `android`, `cli-oauth`                     |
-| `KITEPORT_POLL_PROFILE`        | `polite`                                  | `polite`, `balanced`, `fast`                              |
-| `KITEPORT_SESSION_SCOPE`       | `shared`                                  | `owned`: no requests for idle threads (see below)         |
-| `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                           | Playwright channel for the login profile                  |
-| `KITEPORT_CHROMIUM_PATH`       | —                                         | Explicit Chromium executable for the login profile        |
-| `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases                           | Override release download base                            |
-| `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                                         | CI/probe override for the Claude bearer (never logged)    |
-| `KITEPORT_CLAUDE_ORG_UUID`     | —                                         | Org UUID paired with the token override                   |
-| `KITEPORT_LOG_LEVEL`           | `info`                                    | Server log level                                          |
+| Variable                       | Default                               | Meaning                                                   |
+| ------------------------------ | ------------------------------------- | --------------------------------------------------------- |
+| `KITEPORT_PORT`                | `3774`                                | HTTP/WS port                                              |
+| `KITEPORT_HOST`                | `127.0.0.1` (0.0.0.0 with `--lan`)    | Bind host                                                 |
+| `KITEPORT_HOME`                | `~/.kiteport`                         | Data home                                                 |
+| `KITEPORT_LAN`                 | default `false`; set by `kiteport up` | LAN/tailnet listeners                                     |
+| `KITEPORT_LABEL`               | `Kiteport`                            | Environment label (`hostname` restores the machine label) |
+| `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active            | Claude cloud environment for new sessions                 |
+| `KITEPORT_MODEL`               | `claude-sonnet-5-5`                   | Default cloud model when T3 does not supply one           |
+| `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                | `auto`, `ios`, `android`, `cli-oauth`                     |
+| `KITEPORT_POLL_PROFILE`        | `polite`                              | `polite`, `balanced`, `fast`                              |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                              | `owned`: no requests for idle threads (see below)         |
+| `KITEPORT_BROWSER_CHANNEL`     | auto (`chrome`)                       | Playwright channel for the login profile                  |
+| `KITEPORT_CHROMIUM_PATH`       | —                                     | Explicit Chromium executable for the login profile        |
+| `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases                       | Override release download base                            |
+| `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                                     | CI/probe override for the Claude bearer (never logged)    |
+| `KITEPORT_CLAUDE_ORG_UUID`     | —                                     | Org UUID paired with the token override                   |
+| `KITEPORT_LOG_LEVEL`           | `info`                                | Server log level                                          |
 
 Set `KITEPORT_SESSION_SCOPE=owned` in `service.env` when only Kiteport uses the Claude account, then
 restart the service. Idle threads stop following Claude and refresh when you send, open, focus or
@@ -128,7 +135,8 @@ same variables in the environment override them.
 ## T3 Connect
 
 T3 Connect makes Kiteport reachable from your other devices without a pairing code or an open port.
-It uses T3's relay, your T3 account and a Cloudflare tunnel, and is off until you ask for it:
+It uses T3's relay, your T3 account and a Cloudflare tunnel. Tick it in the picker of `kiteport up`, or
+use a flag. Nothing turns it on without your sign-in:
 
 ```sh
 npx kiteport up --connect --no-browser   # prints a sign-in URL and code; approve on any device

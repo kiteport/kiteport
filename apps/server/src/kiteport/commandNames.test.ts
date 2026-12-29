@@ -17,7 +17,7 @@ import { makeCli } from "../binCli.ts";
 const root = NodePath.resolve(import.meta.dirname, "../../../..");
 
 /**
- * Source text that still names a `t3` command, with the number of lines (null: any), and why a
+ * Source text that still names a `t3` command or a `t3@` version, with the number of lines (null: any), and why a
  * Kiteport user is not sent to the T3 Code install by it. After a T3 Code bump, name `kiteport` in new
  * upstream text a user can see, and list anything else here.
  */
@@ -34,6 +34,7 @@ const ALLOWED: Record<string, readonly [lines: number | null, why: string]> = {
   "apps/server/src/triage/triagePrompt.ts": [6, "upstream's playbook, read by the triage agent"],
   "apps/web/src/components/HostedEmptyState.tsx": [2, "only on app.t3.codes"],
   "apps/web/src/components/InstallT3Commands.tsx": [2, "only on app.t3.codes"],
+  "apps/web/src/components/ServerUpdateAction.tsx": [2, "renamed by commandsOn"],
   "apps/web/src/components/auth/ConnectAgentSurface.tsx": [2, "renamed by KiteportCommand"],
   "apps/web/src/components/cloud/ConnectCliAuthSurface.tsx": [1, "only on app.t3.codes"],
   "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx": [1, "renamed by commandsOn"],
@@ -45,8 +46,10 @@ const ALLOWED: Record<string, readonly [lines: number | null, why: string]> = {
   "apps/web/src/components/sidebar/updateEverything.logic.ts": [1, "only in the desktop app"],
   "apps/web/src/hooks/useStartTriage.ts": [1, "renamed by commandsOn"],
   "apps/web/src/lib/bootError.ts": [1, "only in the desktop app"],
+  "apps/web/src/versionSkew.ts": [2, "renamed by commandsOn"],
   "packages/client-runtime/src/connection/diagnosis.ts": [2, "a machine reached by T3 Connect"],
   "packages/client-runtime/src/preview/serverBrowserStream.ts": [1, "for servers older than this"],
+  "packages/client-runtime/src/state/server.ts": [5, "renamed by commandsOn"],
   "packages/provider-core/src/server/runtimeInstructions.ts": [1, "tells agents what to report"],
   "packages/ssh/src/tunnel.ts": [2, "only in the desktop app"],
 };
@@ -62,12 +65,12 @@ const TestLayer = Layer.mergeAll(
 const commandPattern = (cli: Command.Command.Any) => {
   const names = cli.subcommands.flatMap((group) => group.commands.map(({ name }) => name));
   return new RegExp(
-    `(?<![\\w@/.-])t3 (?:--|(?:${names.join("|")})\\b)|npx t3\\b|\`t3\\\\?\`|-g t3\\b|t3\\.codes/install`,
+    `(?<![\\w@/.-])t3(?:@| (?:--|(?:${names.join("|")})\\b))|npx t3\\b|\`t3\\\\?\`|-g t3\\b|t3\\.codes/install`,
     "u",
   );
 };
 
-it.effect("no upstream text sends a Kiteport user to a `t3` command", () =>
+it.effect("no upstream text names a `t3` command or version to a Kiteport user", () =>
   Effect.gen(function* () {
     const pattern = commandPattern(yield* makeCli({ cloudEnabled: true }));
     const found: Record<string, Array<string>> = {};

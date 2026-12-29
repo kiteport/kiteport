@@ -187,5 +187,5 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 
 Kiteport never reads or writes `~/.t3` and ignores `T3CODE_*` for its own defaults. T3 Connect
 works through the upstream cloud code and T3's relay, with the public identifiers from
-`.env.example` baked into release builds, once you turn it on with `--connect`
+`.env.example` baked into release builds, once you turn it on in `kiteport up`
 ([operations](./operations.md#t3-connect)).

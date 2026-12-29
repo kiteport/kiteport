@@ -18,6 +18,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Terminal from "effect/Terminal";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
@@ -60,6 +62,33 @@ describe("kiteport status settings", () => {
   });
 });
 
+/** Answers each question with the next keys. "quit" is Ctrl+C, and a question without keys fails. */
+const makeTerminal = (questions: ReadonlyArray<ReadonlyArray<string>>) => {
+  const left = [...questions];
+  return Terminal.make({
+    columns: Effect.succeed(80),
+    rows: Effect.succeed(24),
+    size: Queue.unbounded<Terminal.Size, Cause.Done>(),
+    readInput: Effect.gen(function* () {
+      const keys = left.shift();
+      if (keys === undefined) return yield* Effect.die("asked a question too many");
+      const input = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>();
+      for (const name of keys) {
+        if (name === "quit") yield* Queue.end(input);
+        else {
+          yield* Queue.offer(input, {
+            input: Option.some(name),
+            key: { name, ctrl: false, meta: false, shift: false },
+          });
+        }
+      }
+      return input;
+    }),
+    readLine: Effect.die("no line is read"),
+    display: () => Effect.void,
+  });
+};
+
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
 )("kiteport up", (it) => {
@@ -86,13 +115,15 @@ it.layer(
     readonly deadPort?: number;
     /** A port that another program listens on. */
     readonly takenPort?: number;
+    /** Runs in a terminal. The keys for each question it asks, in turn. */
+    readonly questions?: ReadonlyArray<ReadonlyArray<string>>;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "kiteport-up-test-" });
 
     // No request reaches Claude: the command reuses this home's runtime.
-    const { client } = yield* Effect.acquireRelease(
+    const { client, store } = yield* Effect.acquireRelease(
       Effect.sync(() => getCloudRuntime(baseDir)),
       (runtime) =>
         Effect.sync(() => {
@@ -205,11 +236,19 @@ it.layer(
         vi.stubEnv("KITEPORT_PORT", options.shellPort);
         const argv = process.argv;
         process.argv = [argv[0]!, entry];
-        return argv;
-      }),
-      (argv) =>
-        Effect.sync(() => {
+        const terminals = [process.stdin, process.stdout].map((stream) => {
+          const isTTY = stream.isTTY;
+          stream.isTTY = options.questions !== undefined;
+          return () => (stream.isTTY = isTTY);
+        });
+        return () => {
           process.argv = argv;
+          for (const restore of terminals) restore();
+        };
+      }),
+      (restore) =>
+        Effect.sync(() => {
+          restore();
           vi.unstubAllGlobals();
           vi.unstubAllEnvs();
         }),
@@ -240,6 +279,7 @@ it.layer(
         hasListenerOnHost: (port) => Effect.succeed(port === options.takenPort),
       }),
       Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(Terminal.Terminal, makeTerminal(options.questions ?? [])),
       Effect.provideService(UpConnectHooks, {
         hasCloudPublicConfig: true,
         linkEnvironmentForConnect: () =>
@@ -268,7 +308,10 @@ it.layer(
       /** The port the server listens on in the end. */
       listensOn: Option.getOrUndefined(yield* readLiveServerRuntimeState(statePath))?.port,
       requests: new Set(requests),
-      serviceEnv: yield* fs.readFileString(`${baseDir}/service.env`),
+      serviceEnv: (yield* fs.exists(`${baseDir}/service.env`))
+        ? yield* fs.readFileString(`${baseDir}/service.env`)
+        : undefined,
+      cloudEnvironment: store.getKv("default-environment-id"),
       paired: (yield* fs.exists(pairedWith))
         ? JSON.parse(yield* fs.readFileString(pairedWith))
         : undefined,
@@ -498,8 +541,144 @@ it.layer(
       expect(result.serviceEnv).toContain(`KITEPORT_LAN=${lan}\n`);
       expect(result.checkedHosts).toEqual(checkedHosts);
       expect(result.connectLinks).toBe(0);
-      expect(result.output).toContain(`, LAN ${lan ? "on" : "off"})...`);
+      expect(result.output).toContain(`, LAN ${lan ? "on" : "off"}, T3 Connect off)...`);
+      expect(result.cloudEnvironment).toBe("env_test");
       expect(result.output).toMatch(lan ? /Local network +on · / : /Local network +off\n/u);
+    }),
+  );
+
+  // The picker lists "Select all" and "Invert selection" above T3 Connect and Local network.
+  const toggleConnect = ["down", "down", "space"];
+  const toggleLan = ["down", "down", "down", "space"];
+
+  it.effect.each([
+    {
+      label: "sets up LAN alone when T3 Connect is unticked and LAN ticked",
+      questions: [[...toggleConnect, "down", "space", "return"]],
+      args: ["--port", "45995"],
+      lan: true,
+      installs: 1,
+      checkedHosts: ["0.0.0.0"],
+    },
+    {
+      label: "installs the service for this machine when nothing is ticked",
+      questions: [[...toggleConnect, "return"]],
+      args: ["--port", "45995"],
+      lan: false,
+      installs: 1,
+      checkedHosts: ["127.0.0.1"],
+    },
+    {
+      label: "keeps an installed service as it is when nothing is changed",
+      serviceEnv: "KITEPORT_LAN=true\n",
+      installedOn: 3774,
+      questions: [["return"]],
+      lan: true,
+    },
+    {
+      label: "restarts an installed service on a change",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      questions: [[...toggleLan, "return"], ["return"]],
+      lan: true,
+      restarts: 1,
+    },
+    {
+      label: "asks about the restart only when --lan is given",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      lanFlag: "--lan" as const,
+      questions: [["return"]],
+      lan: true,
+      restarts: 1,
+    },
+    {
+      label: "asks nothing in a first setup with --yes",
+      args: ["--yes"],
+      questions: [],
+      lan: true,
+      installs: 1,
+    },
+    {
+      label: "asks nothing in a first setup with --no-connect",
+      args: ["--no-connect"],
+      questions: [],
+      lan: true,
+      installs: 1,
+    },
+    {
+      label: "asks nothing about a restart with --yes",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      lanFlag: "--lan" as const,
+      args: ["--yes"],
+      questions: [],
+      lan: true,
+      restarts: 1,
+    },
+  ])(
+    "in a terminal, $label",
+    ({ label: _, lan, installs = 0, restarts = 0, checkedHosts = [], args = [], ...input }) =>
+      Effect.gen(function* () {
+        const result = yield* runUp({ lanFlag: null, ...input, answers: true, args });
+        expect(result.exit).toEqual(Exit.void);
+        expect(result.installs).toBe(installs);
+        expect(result.restarts).toHaveLength(restarts);
+        expect(result.connectLinks).toBe(0);
+        expect(result.checkedHosts).toEqual(checkedHosts);
+        expect(result.serviceEnv).toContain(`KITEPORT_LAN=${lan}\n`);
+        expect(result.output).toContain(`, LAN ${lan ? "on" : "off"}, T3 Connect off)...`);
+        expect(result.cloudEnvironment).toBe("env_test");
+        expect(result.paired).toEqual(["pair", "--base-dir", result.baseDir]);
+      }),
+  );
+
+  it.effect.each([
+    {
+      label: "the picker is cancelled in a first setup",
+      questions: [["quit"]],
+      connectLinks: 0,
+    },
+    {
+      label: "T3 Connect, ticked in a first setup, gets no sign-in",
+      questions: [["return"]],
+      connectLinks: 1,
+    },
+    {
+      label: "the picker is cancelled with a service installed",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=true\n",
+      installedOn: 45994,
+      args: ["--port", "45995"],
+      questions: [["quit"]],
+      connectLinks: 0,
+    },
+    {
+      label: "the restart is declined",
+      serviceEnv: "KITEPORT_LAN=false\n",
+      installedOn: 3774,
+      questions: [[...toggleLan, "return"], ["n"]],
+      connectLinks: 0,
+    },
+    {
+      label: "the restart for a new port is declined",
+      serviceEnv: "KITEPORT_PORT=45994\nKITEPORT_LAN=true\n",
+      installedOn: 45994,
+      args: ["--port", "45995"],
+      questions: [["return"], ["n"]],
+      connectLinks: 0,
+    },
+  ])("changes nothing when $label", ({ label: _, connectLinks, args = [], ...input }) =>
+    Effect.gen(function* () {
+      const result = yield* runUp({ ...input, answers: true, lanFlag: null, args });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.installs).toBe(0);
+      expect(result.restarts).toEqual([]);
+      expect(result.connectLinks).toBe(connectLinks);
+      expect(result.serviceEnv).toBe(input.serviceEnv);
+      expect(result.cloudEnvironment).toBeUndefined();
+      expect(result.paired).toBeUndefined();
+      expect(result.output).not.toContain("Setting up the background service");
+      expect(result.output).not.toContain("Step 4/4");
     }),
   );
 
