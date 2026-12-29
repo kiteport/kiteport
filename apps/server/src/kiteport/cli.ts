@@ -755,7 +755,8 @@ export const kiteportUpCommand = Command.make("up", {
           beforeChange: ({ lan, connect }) =>
             Effect.suspend(() => {
               cancelled = false;
-              // A running server uses it for the next thread, so not before the last question.
+              // A running server uses it for the next thread, so not before the last question. A
+              // restart can end this process, so not later either.
               if (environmentId !== undefined) {
                 runtime.store.setKv("default-environment-id", environmentId);
               }

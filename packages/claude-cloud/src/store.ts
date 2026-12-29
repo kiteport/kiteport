@@ -129,7 +129,8 @@ export class CloudStore {
     if (options.path !== ":memory:") {
       NodeFS.mkdirSync(NodePath.dirname(options.path), { recursive: true });
     }
-    this.db = new NodeSqlite.DatabaseSync(options.path);
+    // The server and the CLI share this file. Without a timeout, one fails when the other writes.
+    this.db = new NodeSqlite.DatabaseSync(options.path, { timeout: 5_000 });
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA synchronous = NORMAL;");
     this.db.exec(SCHEMA);

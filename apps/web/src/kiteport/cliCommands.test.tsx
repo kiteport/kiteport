@@ -14,11 +14,13 @@ describe("Kiteport command names", () => {
     expect(kiteportCommands("t3@1.2.3 で再接続しました。")).toBe(
       "kiteport@1.2.3 で再接続しました。",
     );
-    expect(kiteportCommands("t3 を停止し、t3를 중지, 停止 t3，重启 t3。Arrêtez t3.")).toBe(
-      "kiteport を停止し、kiteport를 중지, 停止 kiteport，重启 kiteport。Arrêtez kiteport.",
+    expect(
+      kiteportCommands("t3 を停止し、t3를 중지, 停止 t3，重启 t3。Arrêtez t3. t3-Befehl"),
+    ).toBe(
+      "kiteport を停止し、kiteport를 중지, 停止 kiteport，重启 kiteport。Arrêtez kiteport. kiteport-Befehl",
     );
-    expect(kiteportCommands("~/.t3 t3/branch t3.json t3.chat @t3 x")).toBe(
-      "~/.t3 t3/branch t3.json t3.chat @t3 x",
+    expect(kiteportCommands("~/.t3 t3/branch t3.json t3.chat t3-dev @t3 x")).toBe(
+      "~/.t3 t3/branch t3.json t3.chat t3-dev @t3 x",
     );
   });
 

@@ -1,4 +1,9 @@
-// oxlint-disable t3code/no-wall-clock-in-tests, effecttsgo/global-date, effecttsgo/global-random -- small async unit test for node:sqlite store
+// oxlint-disable t3code/no-wall-clock-in-tests, effecttsgo/global-date, effecttsgo/global-random, effecttsgo/node-builtin-import -- small async unit test for node:sqlite store
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { CloudStore } from "../src/store.ts";
@@ -19,6 +24,33 @@ function event(
 }
 
 describe("CloudStore", () => {
+  it("waits while another process writes", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kiteport-store-"));
+    const path = NodePath.join(dir, "state.sqlite");
+    const store = new CloudStore({ path });
+    const writer = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        "-e",
+        `const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+         db.exec("BEGIN IMMEDIATE");
+         console.log("locked");
+         setTimeout(() => db.exec("COMMIT"), 300);`,
+        path,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    try {
+      await new Promise((resolve) => writer.stdout.once("data", resolve));
+      store.setKv("default-environment-id", "env_1");
+      expect(store.getKv("default-environment-id")).toBe("env_1");
+    } finally {
+      writer.kill();
+      store.close();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps an append-only event log with gap-free cursor advancement", () => {
     const store = new CloudStore({ path: ":memory:", now: () => 123 });
     store.linkSession("native-1", "cse_abc", "thread-1");
