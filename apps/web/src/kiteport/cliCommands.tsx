@@ -8,7 +8,7 @@ import { readPrimaryEnvironmentId } from "~/state/environments";
  * its hash, and with it an entry in every upstream language catalog.
  */
 export const kiteportCommands = (text: string): string =>
-  text.replace(/(?<![\w@/.-])t3(?= [a-z]|@)/gu, "kiteport");
+  text.replace(/(?<![\w@/.-])t3(?![\w/-]|\.\w)/gu, "kiteport");
 
 /**
  * Text about one machine. Only the primary environment is known to be Kiteport, because it serves

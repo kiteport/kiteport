@@ -31,6 +31,10 @@ import {
   readLiveServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { readServiceEnv } from "../cli/service.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as CliState from "../cloud/CliState.ts";
+import { resolveCliAuthConfig } from "../cli/config.ts";
+import * as ServerConfig from "../config.ts";
 import { UpConnectHooks } from "../cli/up.ts";
 import { configuredRuntimeSettings, kiteportUpCommand } from "./cli.ts";
 import { getCloudRuntime } from "./CloudRuntime.ts";
@@ -117,6 +121,10 @@ it.layer(
     readonly takenPort?: number;
     /** Runs in a terminal. The keys for each question it asks, in turn. */
     readonly questions?: ReadonlyArray<ReadonlyArray<string>>;
+    /** Only stdin is a terminal, and there are two cloud environments to choose from. */
+    readonly redirected?: boolean;
+    /** T3 Connect is on, and the running server does not turn it off. */
+    readonly stuckConnect?: boolean;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
@@ -135,17 +143,23 @@ it.layer(
       ...client.accountStatus(),
       authenticated: true,
     });
-    vi.spyOn(client, "listEnvironments").mockResolvedValue([
-      {
-        id: "env_test",
+    vi.spyOn(client, "listEnvironments").mockResolvedValue(
+      ["env_test", ...(options.redirected ? ["env_other"] : [])].map((id) => ({
+        id,
         name: "Test",
         description: "",
         archived: false,
         configType: undefined,
         networking: undefined,
         raw: {},
-      },
-    ]);
+      })),
+    );
+    if (options.stuckConnect) {
+      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+      yield* CliState.setCliDesiredCloudLink(true, "managed").pipe(
+        Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+      );
+    }
 
     let installs = 0;
     /** The port in service.env at each restart. */
@@ -238,7 +252,9 @@ it.layer(
         process.argv = [argv[0]!, entry];
         const terminals = [process.stdin, process.stdout].map((stream) => {
           const isTTY = stream.isTTY;
-          stream.isTTY = options.questions !== undefined;
+          stream.isTTY =
+            options.questions !== undefined ||
+            (options.redirected === true && stream === process.stdin);
           return () => (stream.isTTY = isTTY);
         });
         return () => {
@@ -287,7 +303,12 @@ it.layer(
             connectLinks++;
             return null;
           }),
-        disconnectCloud: () => Effect.die("no T3 Connect link to turn off"),
+        disconnectCloud: () =>
+          options.stuckConnect
+            ? CliState.setCliDesiredCloudLink(false).pipe(
+                Effect.as({ status: "failed", cause: Cause.die("offline") } as const),
+              )
+            : Effect.die("no T3 Connect link to turn off"),
       }),
       Effect.exit,
       Effect.zipWith(TestConsole.logLines, (exit, lines) => ({ exit, output: lines.join("\n") })),
@@ -682,6 +703,53 @@ it.layer(
     }),
   );
 
+  it.effect("says that T3 Connect stays on when the restart to turn it off is declined", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({
+        answers: true,
+        stuckConnect: true,
+        serviceEnv: "KITEPORT_LAN=false\n",
+        installedOn: 3774,
+        lanFlag: null,
+        args: [],
+        questions: [[...toggleConnect, "return"], ["n"]],
+      });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.restarts).toEqual([]);
+      expect(result.output).toContain("T3 Connect stays on until the service restarts.");
+      expect(result.output).not.toContain("Remote access is off");
+      expect(result.paired).toEqual(["pair", "--base-dir", result.baseDir]);
+    }),
+  );
+
+  it.effect("fails when an installed service cannot be updated", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({
+        answers: true,
+        fails: "install",
+        serviceEnv: "KITEPORT_LAN=false\n",
+        installedOn: 3774,
+        lanFlag: null,
+        args: [],
+        questions: [[...toggleLan, "return"], ["return"]],
+      });
+      expect(Exit.isFailure(result.exit) && Cause.pretty(result.exit.cause)).toContain(
+        "Service setup failed",
+      );
+      expect(result.serviceEnv).toBe("KITEPORT_LAN=false\n");
+      expect(result.paired).toBeUndefined();
+    }),
+  );
+
+  it.effect("asks nothing when its output is redirected", () =>
+    Effect.gen(function* () {
+      const result = yield* runUp({ answers: true, redirected: true, lanFlag: null, args: [] });
+      expect(result.exit).toEqual(Exit.void);
+      expect(result.cloudEnvironment).toBe("env_test");
+      expect(result.serviceEnv).toBe("KITEPORT_LAN=true\n");
+    }),
+  );
+
   // In a second restart, the service goes back to the old port.
   it.effect.each([
     {
@@ -714,7 +782,7 @@ it.layer(
       label: "the service cannot be updated",
       fails: "install" as const,
       restarts: [],
-      message: "The service was not set to port 45995",
+      message: "Service setup failed",
     },
     {
       label: "another program has the new one",

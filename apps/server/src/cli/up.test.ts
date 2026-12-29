@@ -201,7 +201,8 @@ it.layer(
     {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: ["Fix that, then run `kiteport up --base-dir <baseDir>` again."],
+      fails: true,
+      omits: "Keep this command running",
       installed: true,
       status: { current: false },
       installFails: true,

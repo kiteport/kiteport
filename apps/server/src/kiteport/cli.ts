@@ -658,7 +658,7 @@ export const kiteportUpCommand = Command.make("up", {
           return yield* fail(
             "No active Claude cloud environment found. Create one at https://claude.ai/code (or check that Claude Code cloud sessions are enabled for your account), then rerun `kiteport up`.",
           );
-        } else if (active.length === 1 || flags.yes || !process.stdin.isTTY) {
+        } else if (active.length === 1 || flags.yes || !interactiveTerminal()) {
           environmentId = active[0]!.id;
           environmentName = active[0]!.name;
         } else {
@@ -767,14 +767,6 @@ export const kiteportUpCommand = Command.make("up", {
         { quietLogs: true },
       );
       if (cancelled) return;
-      if (
-        newPort !== undefined &&
-        (yield* Effect.promise(() => configuredPort(baseDir))) !== newPort
-      ) {
-        return yield* fail(
-          `The service was not set to port ${newPort}, because the step above did not finish. Fix that, then run this command again.`,
-        );
-      }
 
       // 4. Pairing link + QR (wait for the freshly started service to answer first)
       const origin = yield* waitForServer(config.serverRuntimeStatePath, configured);

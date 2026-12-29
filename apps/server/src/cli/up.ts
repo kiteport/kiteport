@@ -452,9 +452,10 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
     if ("failed" in result && before.service.installed) {
       // The old service still runs, so a foreground server would clash with it.
       yield* restoreServiceEnv;
-      yield* Console.log(
-        `Service setup failed: ${result.failed} Fix that, then run \`${hints.up}\` again.`,
-      );
+      return yield* new CliError.UserError({
+        cause: "service",
+        userMessage: `Service setup failed: ${result.failed} Fix that, then run \`${hints.up}\` again.`,
+      });
     } else if ("failed" in result) {
       yield* printServeCommand(`Service setup failed: ${result.failed}`);
     } else if (result.changed) {
@@ -472,7 +473,10 @@ export const setUp = Effect.fn("cli.up")(function* (flags: {
         ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) })));
       if (!confirmed) {
         const { command } = yield* resolveHostCliCommand("service restart", baseDirArgs);
-        yield* Console.log(`Run \`${command}\` to turn T3 Connect off.`);
+        // No summary: it would say that remote access is off.
+        return yield* Console.log(
+          `T3 Connect stays on until the service restarts. Run \`${command}\` to turn it off.`,
+        );
       } else {
         if (!interactive && !stopped) {
           yield* Console.log(`Restarting Kiteport. ${RESTART_EFFECT}`);

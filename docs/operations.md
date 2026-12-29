@@ -29,7 +29,8 @@ What `kiteport up` does:
    network. With no service installed it starts with T3 Connect ticked, otherwise with the current
    setup. Then it asks before it restarts or updates an installed service: T3 Code cuts off the turns
    that are running, but their cloud sessions go on. Ctrl+C in the picker, or "no" to the restart,
-   changes nothing and ends the command.
+   changes nothing and ends the command. One question can come later: if the running server cannot
+   turn T3 Connect off, "no" to that restart leaves it on until the service restarts.
    With `--yes`, a LAN or T3 Connect flag, or no terminal, there is no picker: the first setup turns
    LAN on and leaves T3 Connect off, unless a flag says otherwise. After that, a route without a flag
    stays as it is, LAN by `KITEPORT_LAN` in `service.env` even if the service was removed in between.
@@ -135,8 +136,9 @@ same variables in the environment override them.
 ## T3 Connect
 
 T3 Connect makes Kiteport reachable from your other devices without a pairing code or an open port.
-It uses T3's relay, your T3 account and a Cloudflare tunnel. Tick it in the picker of `kiteport up`, or
-use a flag. Nothing turns it on without your sign-in:
+It uses T3's relay, your T3 account and a Cloudflare tunnel. In a first setup the picker of
+`kiteport up` starts with it ticked, so Enter goes on to the sign-in; nothing turns it on without one.
+You can also use a flag:
 
 ```sh
 npx kiteport up --connect --no-browser   # prints a sign-in URL and code; approve on any device
@@ -154,8 +156,8 @@ link on the same machine:
   the iOS app each connected without a pairing code, and a message sent from the iPhone got its reply
   from a new Claude cloud session.
 - The relay accepted Kiteport as another host on the account; nothing was refused.
-- The link survives `kiteport service restart` and running `kiteport up` again without `--connect`.
-  Only `--no-connect`, `connect unlink` and `connect logout` turn it off. The desktop app came back
+- The link survives `kiteport service restart` and running `kiteport up` again, unless you untick it.
+  `--no-connect`, `connect unlink` and `connect logout` also turn it off. The desktop app came back
   by itself about 3 minutes after a restart; apps wait up to 5 minutes between attempts.
 - With T3 Connect off, pairing works on localhost and, with LAN on, over the LAN address.
 
