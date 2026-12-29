@@ -179,6 +179,13 @@ export class CloudStore {
       .run(key, value);
   }
 
+  /** Keeps a value that another process saved first. */
+  setKvIfAbsent(key: string, value: string): void {
+    this.requireOpen()
+      .prepare("INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO NOTHING")
+      .run(key, value);
+  }
+
   deleteKv(key: string): void {
     this.requireOpen().prepare("DELETE FROM kv WHERE key = ?").run(key);
   }

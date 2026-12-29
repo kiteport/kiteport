@@ -663,15 +663,35 @@ export class ClaudeCloudClient {
   async listEnvironments(
     options: { fresh?: boolean } = {},
   ): Promise<ReadonlyArray<CloudEnvironment>> {
-    const response = await this.gateway.request<{ data?: Array<Record<string, unknown>> }>({
-      method: "GET",
-      path: "/v1/environments",
-      beta: BETA.environments,
-      label: "environments.list",
-      cacheTtlMs: 10 * 60_000,
-      ...(options.fresh === true ? { fresh: true } : {}),
-    });
-    return (response.body.data ?? []).map(normalizeEnvironment).filter((env) => env.id.length > 0);
+    const rows: Array<Record<string, unknown>> = [];
+    // All pages or an error: an environment missing from the list counts as deleted.
+    let afterId: string | undefined;
+    for (;;) {
+      const { body } = await this.gateway.request<{
+        data?: Array<Record<string, unknown>>;
+        has_more?: boolean;
+        last_id?: string | null;
+      }>({
+        method: "GET",
+        path: "/v1/environments",
+        ...(afterId !== undefined ? { query: { after_id: afterId } } : {}),
+        beta: BETA.environments,
+        label: "environments.list",
+        cacheTtlMs: 10 * 60_000,
+        ...(options.fresh === true ? { fresh: true } : {}),
+      });
+      const page = body.data ?? [];
+      const lastId = body.last_id ?? undefined;
+      const hasMore = body.has_more === true;
+      const repeated = rows.some((row) => page.some(({ id }) => id === row.id));
+      if (repeated || (hasMore && lastId === undefined)) {
+        throw new Error("GET /v1/environments did not return its next page");
+      }
+      rows.push(...page);
+      if (!hasMore) break;
+      afterId = lastId;
+    }
+    return rows.map(normalizeEnvironment).filter((env) => env.id.length > 0);
   }
 
   async listSessions(

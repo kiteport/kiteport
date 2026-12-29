@@ -32,7 +32,12 @@ import * as ServerConfig from "../config.ts";
 import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { runBrowserLogin, type BrowserLoginResult } from "./browserLogin.ts";
-import { getCloudRuntime, readKiteportRuntimeConfig, summarizeRequestLog } from "./CloudRuntime.ts";
+import {
+  getCloudRuntime,
+  readKiteportRuntimeConfig,
+  savedEnvironmentId,
+  summarizeRequestLog,
+} from "./CloudRuntime.ts";
 
 const KITEPORT_DEFAULT_PORT = 3774;
 
@@ -638,6 +643,7 @@ export const kiteportUpCommand = Command.make("up", {
           };
         }
       });
+      const savedId = savedEnvironmentId(runtime.store);
       let environmentId: string | undefined;
       let environmentName: string | undefined;
       if (environmentResult.ok) {
@@ -658,24 +664,31 @@ export const kiteportUpCommand = Command.make("up", {
           return yield* fail(
             "No active Claude cloud environment found. Create one at https://claude.ai/code (or check that Claude Code cloud sessions are enabled for your account), then rerun `kiteport up`.",
           );
-        } else if (active.length === 1 || flags.yes || !interactiveTerminal()) {
-          environmentId = active[0]!.id;
-          environmentName = active[0]!.name;
         } else {
-          yield* Console.log("Step 2/4 · Choose the Claude cloud environment for new threads:");
-          active.forEach((environment, index) => {
-            process.stdout.write(`  ${index + 1}. ${environment.name} (${environment.id})\n`);
-          });
-          const answer = yield* Effect.promise(() => promptLine(`Select 1-${active.length} [1]: `));
-          const index = answer.length === 0 ? 0 : Number(answer) - 1;
-          const chosen =
-            active[Number.isInteger(index) && index >= 0 && index < active.length ? index : 0]!;
+          const savedIndex = active.findIndex((environment) => environment.id === savedId);
+          if (savedId !== undefined && savedIndex === -1) {
+            yield* Console.log(
+              `The saved cloud environment (${savedId}) is no longer active in this Claude account, so the first active one is the default now.`,
+            );
+          }
+          const defaultIndex = Math.max(savedIndex, 0);
+          let chosen = active[defaultIndex]!;
+          if (active.length > 1 && !flags.yes && interactiveTerminal()) {
+            yield* Console.log("Step 2/4 · Choose the Claude cloud environment for new threads:");
+            active.forEach((environment, index) => {
+              process.stdout.write(`  ${index + 1}. ${environment.name} (${environment.id})\n`);
+            });
+            const answer = yield* Effect.promise(() =>
+              promptLine(`Select 1-${active.length} [${defaultIndex + 1}]: `),
+            );
+            chosen = active[Number(answer) - 1] ?? chosen;
+          }
           environmentId = chosen.id;
           environmentName = chosen.name;
         }
       } else {
         yield* Console.log(
-          `Step 2/4 · Cloud environments unavailable (${environmentResult.error}). You can pick one later with \`kiteport up --environment <id>\`.`,
+          `Step 2/4 · Cloud environments unavailable (${environmentResult.error}). ${savedId === undefined ? "" : `The saved one (${savedId}) stays selected. `}You can pick one later with \`kiteport up --environment <id>\`.`,
         );
       }
       if (environmentId !== undefined) {

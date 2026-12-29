@@ -157,6 +157,10 @@ function latestUsageSessionId(store: CloudStore): string | undefined {
   return (withUsageInfo ?? active ?? sessions[0])?.sessionId;
 }
 
+/** The cloud environment picked before, in `kiteport up` or as the first active one. */
+export const savedEnvironmentId = (store: CloudStore): string | undefined =>
+  store.getKv("default-environment-id")?.trim() || undefined;
+
 function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.env): CloudRuntime {
   const config = readKiteportRuntimeConfig(baseDir, env);
   // stderr reaches both the terminal and the service log, and keeps `--json` output on stdout clean.
@@ -186,8 +190,8 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
 
   const resolveEnvironmentId = async (): Promise<string> => {
     if (config.environmentId !== undefined) return config.environmentId;
-    const stored = store.getKv("default-environment-id");
-    if (stored !== undefined && stored.trim().length > 0) return stored.trim();
+    const saved = savedEnvironmentId(store);
+    if (saved !== undefined) return saved;
     const environments = await client.listEnvironments();
     const active = environments.find((environment) => !environment.archived);
     if (active === undefined) {
@@ -195,8 +199,9 @@ function createCloudRuntime(baseDir: string, env: NodeJS.ProcessEnv = process.en
         "No Claude Code cloud environment found. Create one at https://claude.ai/code or run `kiteport up`.",
       );
     }
-    store.setKv("default-environment-id", active.id);
-    return active.id;
+    // `kiteport up` may have saved one while the list loaded.
+    store.setKvIfAbsent("default-environment-id", active.id);
+    return savedEnvironmentId(store) ?? active.id;
   };
 
   return {

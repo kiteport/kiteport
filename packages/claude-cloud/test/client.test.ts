@@ -100,6 +100,40 @@ function makeClient(
 }
 
 describe("ClaudeCloudClient", () => {
+  it("lists the environments of every page", async () => {
+    const page = (ids: ReadonlyArray<string>, hasMore: boolean) =>
+      json({
+        data: ids.map((id) => ({ id, name: id, archived_at: null })),
+        has_more: hasMore,
+        first_id: ids[0],
+        last_id: ids.at(-1),
+      });
+    const { client, requests } = makeClient((request) =>
+      request.url.includes("after_id=env_2")
+        ? page(["env_3"], false)
+        : page(["env_1", "env_2"], true),
+    );
+    const environments = await client.listEnvironments({ fresh: true });
+    expect(environments.map((environment) => environment.id)).toEqual(["env_1", "env_2", "env_3"]);
+    expect(requests).toHaveLength(2);
+  });
+
+  it.each([
+    { label: "is the same page again", lastId: "env_1", pages: 9, requested: 2 },
+    { label: "is the same page again, as the last one", lastId: "env_1", pages: 2, requested: 2 },
+    { label: "has no cursor", lastId: null, pages: 9, requested: 1 },
+  ])("does not list some environments as all when the next page $label", async (next) => {
+    const { client, requests } = makeClient(() =>
+      json({
+        data: [{ id: "env_1" }],
+        has_more: requests.length < next.pages,
+        last_id: next.lastId,
+      }),
+    );
+    await expect(client.listEnvironments()).rejects.toThrow("did not return its next page");
+    expect(requests).toHaveLength(next.requested);
+  });
+
   it("creates a cloud session through the POST /v1/sessions path", async () => {
     const { client, requests } = makeClient((request) => {
       if (request.method === "POST" && request.url.includes("/v1/sessions")) {
