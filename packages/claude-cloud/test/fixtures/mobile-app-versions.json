@@ -132,38 +132,25 @@
   },
   "android": {
     "packageId": "com.anthropic.claude",
-    "version": "1.261225.19",
-    "build": "26122519",
+    "version": "1.261228.19",
+    "build": "26122819",
     "minimumSdk": 32,
     "targetSdk": 37,
     "compileSdk": 37,
-    "emulatedClientVersion": "1.261225.19",
-    "emulatedClientBuild": "26122519",
+    "emulatedClientVersion": "1.261228.19",
+    "emulatedClientBuild": "26122819",
     "emulatedOsVersion": "36",
     "verifiedLive": true,
-    "binaryAnalyzedAt": "2026-12-27",
-    "binaryAnalyzedVersion": "1.261225.19",
+    "binaryAnalyzedAt": "2026-12-30",
+    "binaryAnalyzedVersion": "1.261228.19",
     "apk": {
       "base": {
-        "file": "Claude-1.261225.19-base.apk",
-        "bytes": 74580226,
-        "sha256": "93dc21c5c5c0d602cb066989fc3d101b722c794286a9c0a7a090f50bde80202e"
+        "file": "Claude-1.261228.19-base.apk",
+        "bytes": 74641678,
+        "sha256": "b64a2e36e3bdda1116f54ff5b7b0f30c9bbcbf4d8a88f4af76ee70caf5f29fcc"
       },
-      "splits": [
-        {
-          "name": "config.arm64_v8a",
-          "file": "Claude-1.261225.19-config.arm64_v8a.apk",
-          "bytes": 10118064,
-          "sha256": "d7723c9619e833e82999933bb680b46ea36b2fb2d5b092325bc3f4e1ab120b27"
-        },
-        {
-          "name": "config.xxhdpi",
-          "file": "Claude-1.261225.19-config.xxhdpi.apk",
-          "bytes": 57242,
-          "sha256": "ebbcf6f4d6bb416f8deb585326b1952004a0b5e73b0921d1183fe164450a1bc9"
-        }
-      ],
-      "source": "Google Play latest via goopdl (anonymous Aurora dispenser)",
+      "splits": [],
+      "source": "Google Play latest base APK via Aptoide aptoide-web mirror (goopdl's Aurora token dispenser returned HTTP 502 on 2026-12-30); config splits not downloaded",
       "storedOutsideRepo": true
     },
     "derivedClientHeaders": [
@@ -182,6 +169,6 @@
       "anthropic-client-request-reason",
       "Anthropic-Mcp-Client-Roster"
     ],
-    "note": "Latest Google Play APK (1.261225.19, versionCode 26122519: base + config.arm64_v8a + config.xxhdpi splits) was downloaded with goopdl 2.0.5 and statically analyzed (jadx + strings). Compared with 1.261224.19 the identity header builder moved to i54.v (constructor call in i54.bt) but keeps the same 6-header LinkedHashMap structure with version 1.261225.19 and build String.valueOf(versionCode)=26122519; the User-Agent helper is f95.v.X with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i09.bt and j99.bk with the same logic, and Anthropic-Client-Form-Factor remains absent. The v1 endpoint-path set and auth/trusted-device marker set are unchanged from 1.261224.19; no cloud-session protocol or header changes found. One new capability token string (linked_artifacts_v1) and one new default-off trusted-device flag (android_trusted_device_enroll_chain) appear. The base APK grew to 74,580,226 bytes and has 7 dex files (70,687,144 bytes; 69,967 jadx sources); the arm64 split grew to 10,118,064 bytes and still has 10 native libs, with librust_services.so at 5,777,568 bytes (+111,496) and the other nine libraries unchanged in size. Artifacts stay outside git: tmp/mobile-apps/android/1.261225.19/ and NAS data/kiteport/mobile-apps/android/1.261225.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
+    "note": "Latest Google Play base APK (1.261228.19, versionCode 26122819) was statically analyzed (jadx + strings); goopdl could not get an auth token because the anonymous Aurora dispenser returned HTTP 502 on 2026-12-30, so the base APK came from the Aptoide aptoide-web mirror (md5 aa8f060e132b168bdf1635cefb7a231a matches Aptoide metadata) and the two config splits were not downloaded or analyzed. Compared with 1.261225.19 the identity header builder moved to i54.t (constructor call still in i54.bt) but keeps the same 6-header LinkedHashMap structure with version 1.261228.19 and build String.valueOf(versionCode)=26122819; the User-Agent helper is f96.w.M with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i22.g (B4/BV) with the request interceptor in j89.c, with the same logic, and Anthropic-Client-Form-Factor remains absent. The v1 endpoint-path set and auth/trusted-device marker set are unchanged from 1.261225.19; no cloud-session protocol or header changes found. Seven capability tokens (alarm_delete_v0, alarm_search_v0, computer_key_statement_v1, folder_change_v0, folder_list_v0, folder_read_v0, folder_request_v0) appear; the 1.261225.19 android_trusted_device_enroll_chain flag and its three reattest-key error strings are gone. The base APK grew to 74,641,678 bytes and has 7 dex files (70,739,216 bytes; 70,195 jadx sources); native library sizes were not re-measured because the arm64 split was not downloaded. Artifacts stay outside git: tmp/mobile-apps/android/1.261228.19/ and NAS data/kiteport/mobile-apps/android/1.261228.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
   }
 }

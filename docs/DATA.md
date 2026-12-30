@@ -41,19 +41,22 @@ Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/
     `2c6406a17fc776d6cc61a47305d4aa864a02b7646512920d5fd4d1155a294131`, downloaded 2026-12-22)
     with its `strings-main.txt`, `strings-n2.txt`, `claude-arm64.dis`, `analysis.json`, `SHA256`
     (the `extracted/Payload/Claude.app/` bundle is kept in the local gitignored copy only)
-- Android APK set: `android/1.261225.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
-  `1.261225.19`, versionCode `26122519`, downloaded 2026-12-27 from Google Play via `goopdl` 2.0.5
-  and the anonymous Aurora dispenser):
-  - `Claude-1.261225.19-base.apk` — 74,580,226 bytes, SHA-256
-    `93dc21c5c5c0d602cb066989fc3d101b722c794286a9c0a7a090f50bde80202e`
-  - `Claude-1.261225.19-config.arm64_v8a.apk` — 10,118,064 bytes, SHA-256
-    `d7723c9619e833e82999933bb680b46ea36b2fb2d5b092325bc3f4e1ab120b27`
-  - `Claude-1.261225.19-config.xxhdpi.apk` — 57,242 bytes, SHA-256
-    `ebbcf6f4d6bb416f8deb585326b1952004a0b5e73b0921d1183fe164450a1bc9`
-- Android analysis artifacts kept beside the APKs: `extracted/` (base + both splits), `jadx/`
-  (sources + decoded resources), `AndroidManifest.xml`, `strings-dex.txt`, `strings-libs.txt`,
+- Android APK set: `android/1.261228.19/` (`Claude by Anthropic`, `com.anthropic.claude`, version
+  `1.261228.19`, versionCode `26122819`, checked 2026-12-30): only the base APK was downloaded,
+  from the Aptoide `aptoide-web` mirror because the anonymous Aurora token dispenser returned HTTP
+  502 to `goopdl` 2.0.5; the two config splits were not downloaded.
+  - `Claude-1.261228.19-base.apk` — 74,641,678 bytes, SHA-256
+    `b64a2e36e3bdda1116f54ff5b7b0f30c9bbcbf4d8a88f4af76ee70caf5f29fcc` (md5
+    `aa8f060e132b168bdf1635cefb7a231a`, matching Aptoide metadata)
+- Android analysis artifacts kept beside the APKs: `extracted/` (base; no splits), `jadx/`
+  (sources + decoded resources), `AndroidManifest.xml`, `strings-dex.txt`,
+  `strings-added.txt`/`strings-removed.txt`, `strings-libs.txt` (empty, no split),
   `analysis.json`, `SHA256`
-- previous Android APK sets for history: `android/1.261224.19/` (version `1.261224.19`,
+- previous Android APK set for history: `android/1.261225.19/` (version `1.261225.19`,
+  versionCode `26122519`, downloaded 2026-12-27 from Google Play via `goopdl` 2.0.5, base
+  74,580,226 bytes, splits 10,118,064 / 57,242 bytes; plus same analysis artifacts and
+  `strings-libs.txt`)
+- older Android APK sets for history: `android/1.261224.19/` (version `1.261224.19`,
   versionCode `26122419`, base 74,232,066 bytes, splits 10,003,376 / 57,242 bytes),
   `android/1.261223.19/` (version `1.261223.19`, versionCode `26122319`, base 73,531,650 bytes,
   splits 7,414,704 / 57,242 bytes), `android/1.261222.19/` (version `1.261222.19`, versionCode
@@ -65,10 +68,11 @@ Large artifacts live **outside** git on the NAS `thinkbox` under `data/kiteport/
 
 NAS copies (canonical archives): `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/ios/1.261223.19/`,
 `.../ios/1.261221.51/`, `.../ios/1.261221.19/` and `.../ios/1.261218.19/` (previous), and
-`.../android/1.261225.19/` plus `.../android/1.261224.19/`, `.../android/1.261223.19/`,
-`.../android/1.261222.19/` and `.../android/1.261221.19/` (previous); local gitignored copies at
-`~/kiteport/tmp/mobile-apps/ios/1.261223.19/`, `~/kiteport/tmp/mobile-apps/ios/1.261221.51/`,
-`~/kiteport/tmp/mobile-apps/ios/1.261221.19/`, `~/kiteport/tmp/mobile-apps/ios/1.261218.19/`,
+`.../android/1.261228.19/` plus `.../android/1.261225.19/`, `.../android/1.261224.19/`,
+`.../android/1.261223.19/`, `.../android/1.261222.19/` and `.../android/1.261221.19/` (previous);
+local gitignored copies at `~/kiteport/tmp/mobile-apps/ios/1.261223.19/`,
+`~/kiteport/tmp/mobile-apps/ios/1.261221.51/`, `~/kiteport/tmp/mobile-apps/ios/1.261221.19/`,
+`~/kiteport/tmp/mobile-apps/ios/1.261218.19/`, `~/kiteport/tmp/mobile-apps/android/1.261228.19/`,
 `~/kiteport/tmp/mobile-apps/android/1.261225.19/`, `~/kiteport/tmp/mobile-apps/android/1.261224.19/`,
 `~/kiteport/tmp/mobile-apps/android/1.261223.19/`, `~/kiteport/tmp/mobile-apps/android/1.261222.19/`
 and `~/kiteport/tmp/mobile-apps/android/1.261221.19/`.
