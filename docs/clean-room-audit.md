@@ -164,3 +164,20 @@ the new default-off `android_trusted_device_enroll_chain` flag, dex/source count
 in `android/1.261225.19/` (local and mirrored to
 `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261225.19/`); no binary content is
 in git.
+
+## Addendum (2026-12-30, Android 1.261228.19 refresh)
+
+Google Play Android updated to `1.261228.19` (versionCode `26122819`; base APK 74,641,678 bytes,
+SHA-256 `b64a2e36e3bdda1116f54ff5b7b0f30c9bbcbf4d8a88f4af76ee70caf5f29fcc`). The iOS app stayed at
+`1.261223.19`. Only the base APK was downloaded: the anonymous Aurora token dispenser returned HTTP
+502 to `goopdl` 2.0.5 on 2026-12-30, so the base APK came from the Aptoide `aptoide-web` mirror
+(md5 `aa8f060e132b168bdf1635cefb7a231a` matches Aptoide metadata) and the two config splits were
+not downloaded or analyzed. Unpacked and re-analyzed outside git: identity header builder moved to
+`i54.t` (constructor call still `i54.bt`) with the same 6-header map and version/build values, UA
+helper `f96.w.M`, timezone/hour-cycle helpers `i22.g`/request interceptor `j89.c`, unchanged v1
+endpoint-path and auth marker sets, seven new capability token strings, the `1.261225.19`
+`android_trusted_device_enroll_chain` flag/reattest-key error labels gone, 7 dex files (70,739,216
+bytes; 70,195 jadx sources), 31 changed asset files. Derived facts and refreshed fixtures/docs were
+committed. Artifacts and dumps live in `android/1.261228.19/` (local and mirrored to
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261228.19/`); no binary content is
+in git.
