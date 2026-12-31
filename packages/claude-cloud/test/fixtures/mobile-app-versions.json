@@ -1,20 +1,20 @@
 {
-  "checkedAt": "2026-12-27",
+  "checkedAt": "2026-12-31",
   "ios": {
     "appStoreId": "6473753684",
     "bundleId": "com.anthropic.claude",
-    "version": "1.261223.19",
-    "build": "51494958882",
+    "version": "1.261225.19",
+    "build": "51886256829",
     "minimumOSVersion": "18.0",
-    "releasedAt": "2026-12-24",
-    "emulatedClientVersion": "1.261223.19",
-    "emulatedClientBuild": "51494958882",
+    "releasedAt": "2026-12-29",
+    "emulatedClientVersion": "1.261225.19",
+    "emulatedClientBuild": "51886256829",
     "verifiedLive": true,
-    "binaryAnalyzedAt": "2026-12-25",
-    "binaryAnalyzedVersion": "1.261223.19",
+    "binaryAnalyzedAt": "2026-12-31",
+    "binaryAnalyzedVersion": "1.261225.19",
     "ipa": {
-      "bytes": 68465877,
-      "sha256": "c2e7ce33d69f93ebb00043f3382e62ce6f69e315ff7687886e686d891ce51607",
+      "bytes": 70752146,
+      "sha256": "c53e3ab4b8c5c48391b234e2c25c5032c61f3f36d93f0e4d7066e29b93f9b419",
       "source": "https://decrypt.stream/api/v1/download/com.anthropic.claude?region=us",
       "storedOutsideRepo": true
     },
@@ -34,7 +34,7 @@
       "anthropic-client-hour-cycle",
       "X-Client-Request-Id"
     ],
-    "note": "IPA (1.261223.19, build 51494958882) was decrypted from the App Store, unpacked and statically analyzed (strings + targeted disassembly). Compared with 1.261221.51 the version/build changed and the binary grew to 84,675,312 bytes (from 84,605,440); Info.plist additionally moved DTPlatformVersion/SDK to 27.3 and Xcode to 27.3 while MinimumOSVersion stayed 18.0. The client header builder and CFBundle version helper disassemble instruction-for-instruction the same structure as 1.261221.51 (same 141-instruction header builder), so identity header names and value derivations are unchanged. The 70 v1 endpoint paths and auth/trusted-device/control vocabulary sets are unchanged; app-side additions (e.g. account consent, linked files/running apps, calendar tools and substantial string churn) sit outside Kiteport's cloud-session surface. Artifacts stay outside git: tmp/mobile-apps/ios/1.261223.19/ and NAS data/kiteport/mobile-apps/ios/1.261223.19/. The ios profile sends the decoded identity headers; header names whose value formats were not decoded are documented in docs/mobile-transport.md and omitted from requests. Runtime Proxyman capture (2026-12-23) decoded the remaining header values (Capabilities, X-Client-Request-Id, X-Expected-Account, exact User-Agent/Accept-Language) and showed form factor absent on /v1/code/* traffic; see runtimeCapture.",
+    "note": "IPA (1.261225.19, build 51886256829) was decrypted from the App Store, unpacked and statically analyzed (strings + targeted disassembly). Compared with 1.261223.19 the version/build changed and the binary grew to 89,492,000 bytes (from 84,675,312); Info.plist differs only in CFBundleShortVersionString/CFBundleVersion (MinimumOSVersion stays 18.0, SDK stays 27.3) and entitlements are unchanged. The client header builder (141 instructions) and CFBundle version helper disassemble instruction-for-instruction the same structure as in 1.261223.19, so identity header names and value derivations are unchanged (same Anthropic header set and auth/trusted-device/control vocabulary). String churn is app-side (160 Swift source paths added, 20 removed: channels, memory, github, notifications, privacy-consents, device screens, remote-control consent and billing/plan work); it adds new endpoint paths outside Kiteport's current cloud-session loop. Artifacts stay outside git: tmp/mobile-apps/ios/1.261225.19/ and NAS data/kiteport/mobile-apps/ios/1.261225.19/. The ios profile sends the decoded identity headers; header names whose value formats were not decoded are documented in docs/mobile-transport.md and omitted from requests. Runtime Proxyman capture (2026-12-23) decoded the remaining header values (Capabilities, X-Client-Request-Id, X-Expected-Account, exact User-Agent/Accept-Language) and showed form factor absent on /v1/code/* traffic; see runtimeCapture.",
     "emulatedClientOsVersion": "27.2.1",
     "runtimeCapturedAt": "2026-12-23",
     "runtimeCapture": {
@@ -127,30 +127,41 @@
         "userMessageContent": "plain string in capture"
       },
       "watchEventTypes": ["added", "changed", "sync"],
-      "note": "Derived facts from a Proxyman capture of the real 1.261218.19 app (build 50433805564) on iOS 27.2.1; the 1.261221.19, 1.261221.51 and 1.261223.19 binaries keep the same header set and derivations with the build substituted in the User-Agent. No account ids, cookies, device ids or raw HARs are stored in git."
+      "note": "Derived facts from a Proxyman capture of the real 1.261218.19 app (build 50433805564) on iOS 27.2.1; the 1.261221.19, 1.261221.51, 1.261223.19 and 1.261225.19 binaries keep the same header set and derivations with the build substituted in the User-Agent. No account ids, cookies, device ids or raw HARs are stored in git."
     }
   },
   "android": {
     "packageId": "com.anthropic.claude",
-    "version": "1.261228.19",
-    "build": "26122819",
+    "version": "1.261229.19",
+    "build": "26122919",
     "minimumSdk": 32,
     "targetSdk": 37,
     "compileSdk": 37,
-    "emulatedClientVersion": "1.261228.19",
-    "emulatedClientBuild": "26122819",
+    "emulatedClientVersion": "1.261229.19",
+    "emulatedClientBuild": "26122919",
     "emulatedOsVersion": "36",
     "verifiedLive": true,
-    "binaryAnalyzedAt": "2026-12-30",
-    "binaryAnalyzedVersion": "1.261228.19",
+    "binaryAnalyzedAt": "2026-12-31",
+    "binaryAnalyzedVersion": "1.261229.19",
     "apk": {
       "base": {
-        "file": "Claude-1.261228.19-base.apk",
-        "bytes": 74641678,
-        "sha256": "b64a2e36e3bdda1116f54ff5b7b0f30c9bbcbf4d8a88f4af76ee70caf5f29fcc"
+        "file": "com.anthropic.claude-26122919.apk",
+        "bytes": 74436878,
+        "sha256": "0d0e3bfd38797b27b860bfc722b6ae6ffe28fa24c240c9b3d9510dee8dc86f2d"
       },
-      "splits": [],
-      "source": "Google Play latest base APK via Aptoide aptoide-web mirror (goopdl's Aurora token dispenser returned HTTP 502 on 2026-12-30); config splits not downloaded",
+      "splits": [
+        {
+          "file": "com.anthropic.claude-26122919-config.arm64_v8a.apk",
+          "bytes": 10150832,
+          "sha256": "12e90565a387bfbcfe009212cee706a74b72ba6587e101e9fcd3e881ce8d2046"
+        },
+        {
+          "file": "com.anthropic.claude-26122919-config.xxhdpi.apk",
+          "bytes": 57242,
+          "sha256": "6ad70c7b8abdd788d54b1dcc6372015a7ece818a1897ec35a685719e8c014433"
+        }
+      ],
+      "source": "Google Play latest (1.261229.19, versionCode 26122919) base + config splits via goopdl (anonymous Aurora dispenser)",
       "storedOutsideRepo": true
     },
     "derivedClientHeaders": [
@@ -169,6 +180,6 @@
       "anthropic-client-request-reason",
       "Anthropic-Mcp-Client-Roster"
     ],
-    "note": "Latest Google Play base APK (1.261228.19, versionCode 26122819) was statically analyzed (jadx + strings); goopdl could not get an auth token because the anonymous Aurora dispenser returned HTTP 502 on 2026-12-30, so the base APK came from the Aptoide aptoide-web mirror (md5 aa8f060e132b168bdf1635cefb7a231a matches Aptoide metadata) and the two config splits were not downloaded or analyzed. Compared with 1.261225.19 the identity header builder moved to i54.t (constructor call still in i54.bt) but keeps the same 6-header LinkedHashMap structure with version 1.261228.19 and build String.valueOf(versionCode)=26122819; the User-Agent helper is f96.w.M with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i22.g (B4/BV) with the request interceptor in j89.c, with the same logic, and Anthropic-Client-Form-Factor remains absent. The v1 endpoint-path set and auth/trusted-device marker set are unchanged from 1.261225.19; no cloud-session protocol or header changes found. Seven capability tokens (alarm_delete_v0, alarm_search_v0, computer_key_statement_v1, folder_change_v0, folder_list_v0, folder_read_v0, folder_request_v0) appear; the 1.261225.19 android_trusted_device_enroll_chain flag and its three reattest-key error strings are gone. The base APK grew to 74,641,678 bytes and has 7 dex files (70,739,216 bytes; 70,195 jadx sources); native library sizes were not re-measured because the arm64 split was not downloaded. Artifacts stay outside git: tmp/mobile-apps/android/1.261228.19/ and NAS data/kiteport/mobile-apps/android/1.261228.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
+    "note": "Latest Google Play APK set (1.261229.19, versionCode 26122919) was statically analyzed (jadx + strings); the probe downloaded the base APK plus both config splits (arm64_v8a, xxhdpi) via goopdl on 2026-12-31. Compared with 1.261228.19 the identity header builder moved to i55.t (constructed in i55.bt case 19) but keeps the same 6-header LinkedHashMap structure with version 1.261229.19 and build String.valueOf(versionCode)=26122919; the User-Agent helper is f97.w.M with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i26.f8 (B2/BT) with the request interceptor in j88.s, with the same logic, and Anthropic-Client-Form-Factor remains absent. Manifest changes are only versionName/versionCode and obfuscated resource ids; SDK levels (minSdk 32, targetSdk 37, compileSdk 37), deep-link hosts/schemes, launcher activities and split types are unchanged. The v1 endpoint literal set loses only v1/code/sessions/{session_id}/login-requests/{request_id}/open-failed; Anthropic-Client-* header literals, the 135 capability tokens and the auth/trusted-device/Play Integrity marker set are unchanged. The base APK shrank to 74,436,878 bytes (-204,800) and its 7 dex files total 70,534,232 bytes (-204,984; 69,945 jadx sources, down from 70,195); assets are the same 103 files with 12 changed contents, and the 10 arm64-v8a native libs total 10,025,424 bytes with only librust_services.so changed (+28,480 vs 1.261225.19). Artifacts stay outside git: tmp/mobile-apps/android/1.261229.19/ and NAS data/kiteport/mobile-apps/android/1.261229.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
   }
 }

@@ -181,3 +181,23 @@ bytes; 70,195 jadx sources), 31 changed asset files. Derived facts and refreshed
 committed. Artifacts and dumps live in `android/1.261228.19/` (local and mirrored to
 `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261228.19/`); no binary content is
 in git.
+
+## Addendum (2026-12-31, iOS 1.261225.19 and Android 1.261229.19 refresh)
+
+The App Store iOS app updated to `1.261225.19` (build `51886256829`; IPA 70,752,146 bytes, SHA-256
+`c53e3ab4b8c5c48391b234e2c25c5032c61f3f36d93f0e4d7066e29b93f9b419`) and Google Play Android to
+`1.261229.19` (versionCode `26122919`; full base APK 74,436,878 bytes, SHA-256
+`0d0e3bfd38797b27b860bfc722b6ae6ffe28fa24c240c9b3d9510dee8dc86f2d`, plus `config.arm64_v8a`
+10,150,832 bytes SHA-256 `12e90565a387bfbcfe009212cee706a74b72ba6587e101e9fcd3e881ce8d2046` and
+`config.xxhdpi` 57,242 bytes SHA-256
+`6ad70c7b8abdd788d54b1dcc6372015a7ece818a1897ec35a685719e8c014433`). Both were downloaded by the
+sentinel probe into `~/kiteport/tmp/mobile-apps/` on 2026-12-31, unpacked and re-analyzed outside
+git. Derived facts (version/build, unchanged 141-instruction iOS header builder and version helper,
+iOS Info.plist only version/build, entitlements unchanged, 160 Swift source paths added / 20
+removed and new channel/memory/github/notification/privacy-consent endpoint surface; Android
+identity builder moved to `i55.t` / `i55.bt`, UA helper `f97.w.M`, timezone helpers `i26.f8` and
+interceptor `j88.s`, one login-request endpoint removed, manifest unchanged beyond version/resource
+ids, 7 dex files 70,534,232 bytes, 69,945 jadx sources, 10 arm64-v8a native libs totaling
+10,025,424 bytes with `librust_services.so` +28,480 bytes) and refreshed fixtures/docs were
+committed. Artifacts and dumps live in `ios/1.261225.19/` and `android/1.261229.19/` (local and
+mirrored to `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/`); no binary content is in git.
