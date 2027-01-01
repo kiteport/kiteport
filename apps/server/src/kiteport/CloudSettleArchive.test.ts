@@ -132,20 +132,6 @@ describe("CloudSessionArchiver", () => {
     expect(store.getSession("cse_1")?.archived).toBe(false);
   });
 
-  it("unarchives a moved session even when a slow read hid that it was archived", async () => {
-    const { archiver, calls, store } = makeCloud();
-    archiver.setThreadStateReader(async (id) => (id === "thread-1" ? "closed" : "open"));
-    archiver.threadClosed("thread-1");
-    await archiver.flush();
-    // The import read the session before the archive, and its answer arrived after it.
-    store.setArchived("cse_1", false);
-    await archiver.linkThread("cse_1", "thread-3", () =>
-      store.linkSession("native-1", "cse_1", "thread-3"),
-    );
-    await archiver.flush();
-    expect(calls).toEqual(["archive cse_1", "unarchive cse_1"]);
-  });
-
   it("keeps a session to sync while its thread's state cannot be read", async () => {
     const { archiver, calls, store } = makeCloud();
     let broken = true;
@@ -226,7 +212,6 @@ const orchestration = (
       streamDomainEvents: events,
     } as unknown as OrchestratorV2["Service"]),
     Layer.succeed(ProjectionStoreV2, {
-      getThread: (id: string) => Effect.sync(() => thread(id)),
       findThread: (id: string) => Effect.sync(() => thread(id)),
     } as unknown as ProjectionStoreV2["Service"]),
   );
@@ -260,7 +245,8 @@ describe("CloudSettleArchive", () => {
       let settledOverride: "settled" | "active" | null = null;
       const emit = (type: string, next: typeof settledOverride) => {
         settledOverride = next;
-        Queue.offerUnsafe(events, { type, threadId: "thread-1" } as never);
+        const payload = { id: "thread-1", ...openThread, settledOverride };
+        Queue.offerUnsafe(events, { type, payload } as never);
       };
       const until = (expected: ReadonlyArray<string>) =>
         Effect.promise(() => expect.poll(() => calls).toEqual(expected));
@@ -320,7 +306,7 @@ describe("CloudSettleArchive", () => {
         for (const [type, change, decision] of steps) {
           thread = Object.assign({}, thread, change);
           expected.push(decision);
-          Queue.offerUnsafe(events, { type, threadId: "thread-1" } as never);
+          Queue.offerUnsafe(events, { type, payload: { id: "thread-1", ...thread } } as never);
           yield* Effect.promise(() => expect.poll(() => decisions).toEqual(expected));
         }
       }).pipe(Effect.scoped),

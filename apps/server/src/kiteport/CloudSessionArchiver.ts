@@ -77,8 +77,7 @@ export class CloudSessionArchiver {
    * then undone. Makes no request of its own.
    */
   async linkThread(sessionId: string, threadId: string, link: () => void): Promise<void> {
-    const previous = this.store.getSession(sessionId)?.threadId;
-    if (previous === threadId) {
+    if (this.store.getSession(sessionId)?.threadId === threadId) {
       link();
       return;
     }
@@ -87,8 +86,6 @@ export class CloudSessionArchiver {
       try {
         await this.withThreadState(sessionId, (state) => {
           if (state === "settled" || state === "closed") this.wantArchived(sessionId);
-          // A slow session read can hide that the previous thread's archive went through.
-          else if (previous !== undefined) this.request(sessionId, "unarchive");
           else this.wantActive(sessionId);
         });
       } catch {

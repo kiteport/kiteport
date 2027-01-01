@@ -1,8 +1,5 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -14,15 +11,6 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { getCloudRuntime, type CloudRuntime } from "./CloudRuntime.ts";
 import type { ThreadOpenState } from "./CloudSessionArchiver.ts";
-
-/** Pinning a settled thread reopens it without a `thread.unsettled` event. */
-const changesOpenState = (event: OrchestrationV2DomainEvent): boolean =>
-  event.type === "thread.settled" ||
-  event.type === "thread.unsettled" ||
-  event.type === "thread.pinned" ||
-  event.type === "thread.archived" ||
-  event.type === "thread.unarchived" ||
-  event.type === "thread.deleted";
 
 const openStateOf = (
   thread: Pick<OrchestrationV2AppThread, "settledOverride" | "archivedAt" | "deletedAt">,
@@ -65,25 +53,37 @@ export const make = Effect.fn("kiteport.CloudSettleArchive.make")(function* (
   });
 
   const recordThread = Effect.fn("kiteport.CloudSettleArchive.recordThread")(
-    function* (threadId: ThreadId) {
-      // Read the live state: the thread may have changed again since the event.
-      const thread = yield* projections.getThread(threadId);
-      if (openStateOf(thread) === "open") archiver.threadReopened(threadId);
-      else archiver.threadClosed(threadId);
+    function* (thread: OrchestrationV2AppThread) {
+      if (openStateOf(thread) === "open") archiver.threadReopened(thread.id);
+      else archiver.threadClosed(thread.id);
       yield* Effect.forkScoped(flush);
     },
-    (effect, threadId) =>
+    (effect, thread) =>
       effect.pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("Could not record a thread's archive state", { threadId, cause }),
+          Effect.logWarning("Could not record a thread's archive state", {
+            threadId: thread.id,
+            cause,
+          }),
         ),
       ),
   );
 
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      changesOpenState(event) ? recordThread(event.threadId) : Effect.void,
-    ).pipe(
+    Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+      switch (event.type) {
+        case "thread.settled":
+        case "thread.unsettled":
+        // Pinning a settled thread reopens it without a `thread.unsettled` event.
+        case "thread.pinned":
+        case "thread.archived":
+        case "thread.unarchived":
+        case "thread.deleted":
+          return recordThread(event.payload);
+        default:
+          return Effect.void;
+      }
+    }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Settle archive event stream failed", { cause }),
       ),

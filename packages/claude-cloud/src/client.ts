@@ -493,6 +493,11 @@ export class ClaudeCloudClient {
   private readonly oauthOptions: Omit<OAuthSessionOptions, "homeDir">;
   private readonly fetchImpl: typeof fetch;
   private refreshInFlight: Promise<BrowserOAuthRecord> | undefined;
+  /** The last archive change Claude confirmed per session, newer than any read begun before it. */
+  private readonly archiveChanges = new Map<
+    string,
+    { readonly count: number; readonly archived: boolean }
+  >();
 
   constructor(options: ClaudeCloudClientOptions = {}) {
     this.homeDir = options.homeDir ?? defaultKiteportHome();
@@ -749,17 +754,28 @@ export class ClaudeCloudClient {
     sessionId: string,
     options: { fresh?: boolean; signal?: AbortSignal } = {},
   ): Promise<CloudSession> {
+    const changesKey = normalizeCloudSessionId(sessionId);
+    const change = this.archiveChanges.get(changesKey);
+    const path = `/v1/code/sessions/${encodeURIComponent(sessionId)}`;
     const response = await this.gateway.request<Record<string, unknown>>({
       method: "GET",
-      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}`,
+      path,
       label: "sessions.get",
       cacheTtlMs: 3_000,
+      // A cached or shared read from before an archive change must not answer a call made after it.
+      cacheKey: `GET ${path}#${change?.count ?? 0}`,
       ...(options.fresh === true ? { fresh: true } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     const normalized = normalizeSession(response.body);
     const session = { ...normalized, id: normalizeCloudSessionId(normalized.id) };
-    if (this.store !== undefined) this.store.upsertSession(session);
+    if (this.store !== undefined) {
+      this.store.upsertSession(session);
+      const latest = this.archiveChanges.get(changesKey);
+      if (latest !== undefined && latest !== change) {
+        this.store.setArchived(session.id, latest.archived);
+      }
+    }
     return session;
   }
 
@@ -1099,7 +1115,7 @@ export class ClaudeCloudClient {
       label: "sessions.archive",
       body: {},
     });
-    this.store?.setArchived(sessionId, true);
+    this.confirmArchived(sessionId, true);
   }
 
   /** Make a session active again. Claude answers 409 when it already is, which counts as done. */
@@ -1114,7 +1130,14 @@ export class ClaudeCloudClient {
     } catch (error) {
       if (!(error instanceof ClaudeCloudError && error.kind === "conflict")) throw error;
     }
-    this.store?.setArchived(sessionId, false);
+    this.confirmArchived(sessionId, false);
+  }
+
+  private confirmArchived(sessionId: string, archived: boolean): void {
+    const key = normalizeCloudSessionId(sessionId);
+    const count = (this.archiveChanges.get(key)?.count ?? 0) + 1;
+    this.archiveChanges.set(key, { count, archived });
+    this.store?.setArchived(sessionId, archived);
   }
 
   async renameSession(sessionId: string, title: string): Promise<void> {
