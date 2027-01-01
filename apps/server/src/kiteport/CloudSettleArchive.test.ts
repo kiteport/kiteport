@@ -102,6 +102,72 @@ describe("CloudSessionArchiver", () => {
     expect(store.listArchiveRequests()).toEqual([]);
   });
 
+  it("archives a session whose thread was deleted while Claude created it", async () => {
+    const { archiver, calls, store } = makeCloud();
+    archiver.setThreadStateReader(async () => "closed");
+    archiver.threadClosed("thread-3");
+    await archiver.linkThread("cse_3", "thread-3", () =>
+      store.linkSession("native-3", "cse_3", "thread-3"),
+    );
+    await archiver.flush();
+    expect(calls).toEqual(["archive cse_3"]);
+  });
+
+  it("undoes an archive that is in flight when its session moves to a new thread", async () => {
+    let finishArchive = () => {};
+    const { archiver, calls, store } = makeCloud({
+      archive: () => new Promise<void>((resolve) => (finishArchive = resolve)),
+    });
+    archiver.setThreadStateReader(async (id) => (id === "thread-1" ? "closed" : "open"));
+    archiver.threadClosed("thread-1");
+    const deleting = archiver.flush();
+    await expect.poll(() => calls).toEqual(["archive cse_1"]);
+    const linking = archiver.linkThread("cse_1", "thread-3", () =>
+      store.linkSession("native-1", "cse_1", "thread-3"),
+    );
+    finishArchive();
+    await Promise.all([deleting, linking]);
+    await archiver.flush();
+    expect(calls).toEqual(["archive cse_1", "unarchive cse_1"]);
+    expect(store.getSession("cse_1")?.archived).toBe(false);
+  });
+
+  it("does not let a turn that was waiting reopen a thread deleted since", async () => {
+    let finishArchive = () => {};
+    const { archiver, calls, store } = makeCloud({
+      archive: () => new Promise<void>((resolve) => (finishArchive = resolve)),
+    });
+    let state: "open" | "closed" = "closed";
+    archiver.setThreadStateReader(async () => state);
+    archiver.threadClosed("thread-1");
+    const archiving = archiver.flush();
+    await expect.poll(() => calls).toEqual(["archive cse_1"]);
+    state = "open";
+    archiver.threadReopened("thread-1");
+    const turn = archiver.ensureActive("cse_1");
+    state = "closed";
+    archiver.threadClosed("thread-1");
+    finishArchive();
+    await Promise.all([archiving, turn]);
+    await archiver.flush();
+    expect(calls).toEqual(["archive cse_1"]);
+    expect(store.getSession("cse_1")?.archived).toBe(true);
+  });
+
+  it("reads the thread again when it changes during the read", async () => {
+    const { archiver, calls, store } = makeCloud();
+    store.setArchiveRequest("cse_1", "archive");
+    let reads = 0;
+    archiver.setThreadStateReader(async () => {
+      reads += 1;
+      if (reads > 1) return "closed";
+      archiver.threadClosed("thread-1");
+      return "open";
+    });
+    await archiver.flush();
+    expect(calls).toEqual(["archive cse_1"]);
+  });
+
   it("makes no request for a session that is already active", async () => {
     const { archiver, calls } = makeCloud();
     await archiver.ensureActive("cse_1");
@@ -118,28 +184,36 @@ const openThread: ThreadState = { settledOverride: null, archivedAt: null, delet
 
 const orchestration = (
   events: Stream.Stream<OrchestrationV2DomainEvent>,
-  thread: () => ThreadState,
+  thread: (threadId: string) => ThreadState,
 ) =>
   Layer.mergeAll(
     Layer.succeed(OrchestratorV2, {
       streamDomainEvents: events,
     } as unknown as OrchestratorV2["Service"]),
     Layer.succeed(ProjectionStoreV2, {
-      getThread: () => Effect.sync(thread),
+      getThread: (id: string) => Effect.sync(() => thread(id)),
+      findThread: (id: string) => Effect.sync(() => thread(id)),
     } as unknown as ProjectionStoreV2["Service"]),
   );
 
 describe("CloudSettleArchive", () => {
-  it.live("sends a request that was recorded before a restart", () =>
+  it.live("sends what a thread needs now for a request recorded before a restart", () =>
     Effect.gen(function* () {
       const { archiver, calls, store } = makeCloud();
       store.setArchiveRequest("cse_1", "archive");
+      store.setArchiveRequest("cse_2", "archive");
       const coordinator = new ClientConnectionCoordinator();
       coordinator.clientConnected();
       yield* CloudSettleArchive.make({ archiver, coordinator }).pipe(
-        Effect.provide(orchestration(Stream.never, () => openThread)),
+        Effect.provide(
+          orchestration(Stream.never, (threadId) =>
+            threadId === "thread-1" ? { ...openThread, settledOverride: "settled" } : openThread,
+          ),
+        ),
       );
-      yield* Effect.promise(() => expect.poll(() => calls).toEqual(["archive cse_1"]));
+      yield* Effect.promise(() =>
+        expect.poll(() => calls).toEqual(["archive cse_1", "unarchive cse_2"]),
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -188,6 +262,7 @@ describe("CloudSettleArchive", () => {
         const archiver = {
           threadClosed: () => void decisions.push("closed"),
           threadReopened: () => void decisions.push("reopened"),
+          setThreadStateReader: () => undefined,
           flush: async () => [],
         } as unknown as CloudSessionArchiver;
         const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
@@ -203,9 +278,7 @@ describe("CloudSettleArchive", () => {
           ["thread.settled", { settledOverride: "settled" }, "closed"],
           ["thread.archived", { archivedAt: "now" }, "closed"],
           ["thread.unarchived", { archivedAt: null }, "closed"],
-          ["thread.archived", { archivedAt: "now" }, "closed"],
-          ["thread.unsettled", { settledOverride: "active" }, "closed"],
-          ["thread.unarchived", { archivedAt: null }, "reopened"],
+          ["thread.unsettled", { settledOverride: "active" }, "reopened"],
           ["thread.deleted", { deletedAt: "now" }, "closed"],
         ];
         const expected: Array<string> = [];

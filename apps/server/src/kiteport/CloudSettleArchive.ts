@@ -1,5 +1,8 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -10,6 +13,7 @@ import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { getCloudRuntime, type CloudRuntime } from "./CloudRuntime.ts";
+import type { ThreadOpenState } from "./CloudSessionArchiver.ts";
 
 /** Pinning a settled thread reopens it without a `thread.unsettled` event. */
 const changesOpenState = (event: OrchestrationV2DomainEvent): boolean =>
@@ -19,6 +23,13 @@ const changesOpenState = (event: OrchestrationV2DomainEvent): boolean =>
   event.type === "thread.archived" ||
   event.type === "thread.unarchived" ||
   event.type === "thread.deleted";
+
+const openStateOf = (
+  thread: Pick<OrchestrationV2AppThread, "settledOverride" | "archivedAt" | "deletedAt">,
+): ThreadOpenState => {
+  if (thread.archivedAt !== null || thread.deletedAt !== null) return "closed";
+  return thread.settledOverride === "settled" ? "settled" : "open";
+};
 
 /**
  * Settling, archiving or deleting a thread in T3 archives its Claude cloud session; once none of
@@ -30,6 +41,26 @@ export const make = Effect.fn("kiteport.CloudSettleArchive.make")(function* (
   const orchestrator = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
   const { archiver, coordinator } = runtime;
+
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      archiver.setThreadStateReader((threadId) =>
+        runPromise(
+          projections.findThread(ThreadId.make(threadId)).pipe(
+            Effect.map((thread) => (thread === null ? null : openStateOf(thread))),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not read a thread's archive state", {
+                threadId,
+                cause,
+              }).pipe(Effect.as(null)),
+            ),
+          ),
+        ),
+      ),
+    ),
+    () => Effect.sync(() => archiver.setThreadStateReader(undefined)),
+  );
 
   const flush = Effect.gen(function* () {
     // The gateway holds requests while no T3 client is connected; leave them recorded instead.
@@ -43,12 +74,8 @@ export const make = Effect.fn("kiteport.CloudSettleArchive.make")(function* (
     function* (threadId: ThreadId) {
       // Read the live state: the thread may have changed again since the event.
       const thread = yield* projections.getThread(threadId);
-      const closed =
-        thread.settledOverride === "settled" ||
-        thread.archivedAt !== null ||
-        thread.deletedAt !== null;
-      if (closed) archiver.threadClosed(threadId);
-      else archiver.threadReopened(threadId);
+      if (openStateOf(thread) === "open") archiver.threadReopened(threadId);
+      else archiver.threadClosed(threadId);
       yield* Effect.forkScoped(flush);
     },
     (effect, threadId) =>

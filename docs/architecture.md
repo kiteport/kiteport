@@ -128,8 +128,10 @@ scripts.
   deleting, so it can be undone in Claude. The wanted state is stored in `archive_requests` until
   Claude confirms it, so it survives restarts and time with no T3 client connected. `CloudQueryRunner.open()` unarchives first
   because Claude answers `409` to a message for an archived session. A session still running in
-  Claude is archived once it is idle; deleting its thread does not interrupt it. Importing the
-  session of a deleted thread again drops an archive that is still waiting.
+  Claude is archived once it is idle; deleting its thread does not interrupt it. A recorded request
+  can be stale, so the thread's live state decides what is sent, also when a new or imported session
+  is linked: the thread may have closed while Claude created the session, and an archive for the
+  previous thread of an imported session may be on its way.
 - **`CloudThreadTitles.ts`** and **`CloudSessionTitles.ts`**: a thread's title comes from its own cloud
   session, not from T3's text generation model. Upstream's `ThreadTitleRegenerationService` uses
   `CloudThreadTitles` when it is provided. `CloudQueryRunner` registers each open session once its
