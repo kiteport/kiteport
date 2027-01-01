@@ -858,6 +858,63 @@ describe("ClaudeCloudClient", () => {
     expect(requests[1]!.url).toContain("/v1/code/sessions/cse_abc/archive");
   });
 
+  it("keeps a confirmed archive state when a session read from before it answers late", async () => {
+    let status = "active";
+    let release: (() => void) | undefined;
+    let held = false;
+    const store = new CloudStore({ path: ":memory:" });
+    const { client } = makeClient(
+      async (request) => {
+        if (request.method === "POST") {
+          status = request.url.endsWith("/unarchive") ? "active" : "archived";
+          return json({});
+        }
+        const response = json({ response_shape: { id: "session_abc", status } });
+        if (held) await new Promise<void>((resolve) => (release = resolve));
+        return response;
+      },
+      { store, now: () => 0 },
+    );
+    const change = {
+      archive: () => client.archiveSession("session_abc"),
+      unarchive: () => client.unarchiveSession("session_abc"),
+    };
+    for (const [action, archived] of [
+      ["archive", true],
+      ["unarchive", false],
+    ] as const) {
+      held = true;
+      release = undefined;
+      const late = client.getSession("session_abc", { fresh: true });
+      await expect.poll(() => release).toBeDefined();
+      held = false;
+      await change[action]();
+      release!();
+      await late;
+      expect(store.getSession("session_abc")?.archived).toBe(archived);
+      // The late answer must not be served from the cache either.
+      expect((await client.getSession("session_abc")).status).toBe(
+        archived ? "archived" : "active",
+      );
+      expect(store.getSession("session_abc")?.archived).toBe(archived);
+      expect(client.gateway.stats().cacheEntries).toBe(1);
+    }
+
+    // Someone reopens the session in Claude, and a newer read sees that before the late one answers.
+    held = true;
+    release = undefined;
+    const late = client.getSession("session_abc", { fresh: true });
+    await expect.poll(() => release).toBeDefined();
+    held = false;
+    await client.archiveSession("session_abc");
+    status = "active";
+    await client.getSession("session_abc", { fresh: true });
+    release!();
+    await late;
+    expect(store.getSession("session_abc")?.archived).toBe(false);
+    store.close();
+  });
+
   it("treats unarchiving an active session as done but reports other failures", async () => {
     const { client } = makeClient((request) =>
       json({ error: { message: "nope" } }, request.url.includes("cse_active") ? 409 : 404),

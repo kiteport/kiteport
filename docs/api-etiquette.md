@@ -85,9 +85,9 @@ event stream open, rejected and left without an answer.
   gap, is recorded, and triggers one `reconcileEvents` walk from the start of the session.
 - **Send path**: optimistic local echo is handled by T3's orchestration; the user event `uuid` makes
   retries idempotent (`duplicate: true` acks).
-- **Settle and archive**: settling a thread costs 2 requests (a status read, then the archive) and
-  reopening it costs 1. Failed or postponed requests retry after 1 min, doubling to 1 h. Nothing is
-  sent while no T3 client is connected or when nothing is pending.
+- **Settle, archive and delete**: each costs 2 requests (a status read, then the archive) and
+  reopening the thread costs 1. Failed or postponed requests retry after 1 min, doubling to 1 h.
+  Nothing is sent while no T3 client is connected or when nothing is pending.
 - **Worktree sync**: the fetch at the end of a turn goes to GitHub, not to Claude. A session that an
   older version stored without its branch costs 1 status read, once.
 - **Thread titles**: a new thread costs 1 request (`generate_session_title`), sent once its session's

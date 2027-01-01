@@ -435,7 +435,10 @@ export function makeCloudQueryRunner(
       ...(sources !== undefined ? { sources } : {}),
       tags: ["kiteport"],
     });
-    store.linkSession(nativeSessionId, session.id, input.threadId);
+    const link = () => store.linkSession(nativeSessionId, session.id, input.threadId);
+    // The thread may have been archived or deleted while Claude created the session.
+    if (input.threadId === undefined) link();
+    else await runtime.archiver.linkThread(session.id, input.threadId, link);
     ensureCloudTranscript(config.homeDir, nativeSessionId);
     return {
       cloudSessionId: session.id,
