@@ -481,6 +481,8 @@ export interface SessionEventStreamOptions {
   readonly onOpen?: () => void;
 }
 
+const sessionCachePrefix = (sessionId: string) => `session ${sessionId}#`;
+
 export class ClaudeCloudClient {
   readonly gateway: ClaudeCloudGateway;
   readonly profile: TransportProfile;
@@ -756,26 +758,29 @@ export class ClaudeCloudClient {
   ): Promise<CloudSession> {
     const changesKey = normalizeCloudSessionId(sessionId);
     const change = this.archiveChanges.get(changesKey);
-    const path = `/v1/code/sessions/${encodeURIComponent(sessionId)}`;
+    // A cached or shared read from before an archive change must not answer a call made after it.
+    const cacheKey = `${sessionCachePrefix(changesKey)}${change?.count ?? 0}`;
     const response = await this.gateway.request<Record<string, unknown>>({
       method: "GET",
-      path,
+      path: `/v1/code/sessions/${encodeURIComponent(sessionId)}`,
       label: "sessions.get",
       cacheTtlMs: 3_000,
-      // A cached or shared read from before an archive change must not answer a call made after it.
-      cacheKey: `GET ${path}#${change?.count ?? 0}`,
+      cacheKey,
       ...(options.fresh === true ? { fresh: true } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     const normalized = normalizeSession(response.body);
     const session = { ...normalized, id: normalizeCloudSessionId(normalized.id) };
-    if (this.store !== undefined) {
-      this.store.upsertSession(session);
-      const latest = this.archiveChanges.get(changesKey);
-      if (latest !== undefined && latest !== change) {
-        this.store.setArchived(session.id, latest.archived);
-      }
+    const latest = this.archiveChanges.get(changesKey);
+    if (latest === undefined || latest === change) {
+      this.store?.upsertSession(session);
+      return session;
     }
+    this.gateway.invalidateCache(cacheKey);
+    // What is stored now is newer than this answer: the change itself, or a read made after it.
+    const archived = this.store?.getSession(session.id)?.archived ?? latest.archived;
+    this.store?.upsertSession(session);
+    this.store?.setArchived(session.id, archived);
     return session;
   }
 
@@ -1137,6 +1142,7 @@ export class ClaudeCloudClient {
     const key = normalizeCloudSessionId(sessionId);
     const count = (this.archiveChanges.get(key)?.count ?? 0) + 1;
     this.archiveChanges.set(key, { count, archived });
+    this.gateway.invalidateCache(sessionCachePrefix(key));
     this.store?.setArchived(sessionId, archived);
   }
 

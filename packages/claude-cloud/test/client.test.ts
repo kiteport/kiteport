@@ -897,7 +897,21 @@ describe("ClaudeCloudClient", () => {
         archived ? "archived" : "active",
       );
       expect(store.getSession("session_abc")?.archived).toBe(archived);
+      expect(client.gateway.stats().cacheEntries).toBe(1);
     }
+
+    // Someone reopens the session in Claude, and a newer read sees that before the late one answers.
+    held = true;
+    release = undefined;
+    const late = client.getSession("session_abc", { fresh: true });
+    await expect.poll(() => release).toBeDefined();
+    held = false;
+    await client.archiveSession("session_abc");
+    status = "active";
+    await client.getSession("session_abc", { fresh: true });
+    release!();
+    await late;
+    expect(store.getSession("session_abc")?.archived).toBe(false);
     store.close();
   });
 
