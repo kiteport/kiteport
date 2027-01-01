@@ -49,7 +49,7 @@ it.effect("falls back to the hostname when hostnamectl never answers", () =>
       Effect.forkChild,
     );
     yield* TestClock.adjust("5 seconds");
-    assert.equal(yield* Fiber.join(label), "Kiteport");
+    assert.equal(yield* Fiber.join(label), "Kiteport · a VM per thread");
   }),
 );
 

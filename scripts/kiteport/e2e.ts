@@ -915,7 +915,8 @@ async function main() {
       [serverEntry, "serve", "--port", String(port), "--base-dir", home, "--no-browser"],
       {
         cwd: root,
-        env: { ...process.env, KITEPORT_POLL_PROFILE: "polite" },
+        // The flow checks the default label.
+        env: { ...process.env, KITEPORT_POLL_PROFILE: "polite", KITEPORT_LABEL: undefined },
         stdio: ["ignore", logFd, logFd],
       },
     );
@@ -943,8 +944,10 @@ async function main() {
       }
     }
     if (descriptor === undefined) throw new StepError("server did not become ready");
-    if (descriptor.label !== "Kiteport") {
-      throw new StepError(`environment label is ${String(descriptor.label)}, expected Kiteport`);
+    if (descriptor.label !== "Kiteport · a VM per thread") {
+      throw new StepError(
+        `environment label is ${String(descriptor.label)}, expected Kiteport · a VM per thread`,
+      );
     }
 
     summary = await runFlow({ origin, port, home, projectDir, deadline });

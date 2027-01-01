@@ -260,7 +260,7 @@ it.layer(
           if (new URL(url).port === "6000") return realFetch(url);
           const reachable = new URL(url).hostname === (options.host ?? "127.0.0.1");
           if (!options.answers || !installed() || !reachable) throw new Error("connection refused");
-          return Response.json({ label: "Kiteport" });
+          return Response.json({ label: "Kiteport · a VM per thread" });
         });
         vi.stubEnv("KITEPORT_PORT", options.shellPort);
         const argv = process.argv;
