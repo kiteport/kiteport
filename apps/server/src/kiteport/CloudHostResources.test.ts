@@ -17,8 +17,8 @@ describe("CloudHostResources", () => {
         cpuCount: 4,
         availableMemoryBytes: 16 * 1024 ** 3,
         totalMemoryBytes: 16 * 1024 ** 3,
-        diskFreeBytes: 30 * 1024 ** 3,
-        diskTotalBytes: 30 * 1024 ** 3,
+        diskFreeBytes: 60 * 1024 ** 3,
+        diskTotalBytes: 60 * 1024 ** 3,
       });
     }).pipe(Effect.provide(CloudHostResources.layer)),
   );

@@ -11,8 +11,11 @@ import { HostResources } from "../resourceTelemetry/HostResources.ts";
 
 const GIB = 1024 ** 3;
 
-/** https://code.claude.com/docs/en/cloud-environments#resource-limits (approximate ceilings). */
-const CLOUD_VM = { cpuCount: 4, memoryBytes: 16 * GIB, diskBytes: 30 * GIB };
+/**
+ * CPU and memory: https://code.claude.com/docs/en/cloud-environments#resource-limits (approximate).
+ * Disk: that page says 30 GB, but a VM checked on 2027-01-01 had about 60 GB free.
+ */
+const CLOUD_VM = { cpuCount: 4, memoryBytes: 16 * GIB, diskBytes: 60 * GIB };
 
 /**
  * Threads run in cloud VMs, so the load of the machine Kiteport runs on says nothing about them.

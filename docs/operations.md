@@ -101,7 +101,7 @@ Logs: `~/.kiteport/userdata/logs/boot-service.log` (service stdout/stderr), prov
 | `KITEPORT_HOST`                | `127.0.0.1` (0.0.0.0 with `--lan`)    | Bind host                                                 |
 | `KITEPORT_HOME`                | `~/.kiteport`                         | Data home                                                 |
 | `KITEPORT_LAN`                 | default `false`; set by `kiteport up` | LAN/tailnet listeners                                     |
-| `KITEPORT_LABEL`               | `Kiteport`                            | Environment label (`hostname` restores the machine label) |
+| `KITEPORT_LABEL`               | `Kiteport · a VM per thread`          | Environment label (`hostname` restores the machine label) |
 | `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active            | Claude cloud environment for new sessions                 |
 | `KITEPORT_MODEL`               | `claude-sonnet-5-5`                   | Default cloud model when T3 does not supply one           |
 | `KITEPORT_TRANSPORT`           | `auto` (→ `cli-oauth`)                | `auto`, `ios`, `android`, `cli-oauth`                     |

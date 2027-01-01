@@ -40,6 +40,12 @@ can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
 > Pairing, threads and the background service work and have been checked with the real T3 Code
 > desktop app. Use `kiteport update` to update.
 
+> **Tip: let T3 Code pick Kiteport.** If you turn on **Settings → Environments → Load balancing**, set
+> Kiteport to **Prefer** and your own machine to **Less often**. Kiteport then wins against an idle
+> machine with up to 15 cores, and your computer stays free. The CPU, memory and disk that T3 Code
+> shows for Kiteport are the size of the fresh cloud VM each new thread gets (4 vCPU, 16 GB, 60 GB),
+> not live usage.
+
 ## How it works
 
 Kiteport is an independent **T3 Code environment**: it speaks the native T3 environment protocol
@@ -94,7 +100,7 @@ Honest status for each T3 Code capability. This table is updated as features lan
 | Capability                                 | Status        | Notes                                                                                                                                                                                         |
 | ------------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Add environment / pairing / QR             | works         | Pairing URL + code, `t3code://pair` deep link, QR; localhost + LAN; T3 Connect (needs a release after 1.1.2)                                                                                  |
-| Environment descriptor / coexistence       | works         | Label `Kiteport`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                                                                       |
+| Environment descriptor / coexistence       | works         | Label `Kiteport · a VM per thread`, protocol v2, stable environment ID, port 3774 next to real T3 on 3773                                                                                     |
 | Provider snapshot: Claude Code ready       | works         | `claudeAgent` driver is the only provider; shows login e-mail and plan; no local Claude Code install needed                                                                                   |
 | New thread                                 | works         | Creates a fresh Claude Code cloud session (new VM) per thread                                                                                                                                 |
 | Settle                                     | works         | Settling a thread archives its cloud session in Claude; un-settling, pinning or messaging it unarchives the same session                                                                      |
@@ -126,31 +132,31 @@ Honest status for each T3 Code capability. This table is updated as features lan
 | Home              | `~/.t3`        | **`~/.kiteport`**                                       |
 | Service           | `t3` service   | `dev.kiteport.server` / `kiteport.service` / `Kiteport` |
 | Env vars          | `T3CODE_*`     | **`KITEPORT_*`**                                        |
-| Environment label | machine name   | **Kiteport**                                            |
+| Environment label | machine name   | **Kiteport · a VM per thread**                          |
 
 Kiteport keeps its state in `~/.kiteport`, never shells out to `t3`, and ignores inherited `T3CODE_*`
 variables for its own defaults. Both servers appear in the T3 Code app as separate environments.
 
 ## Configuration
 
-| Variable                       | Default                    | Meaning                                                  |
-| ------------------------------ | -------------------------- | -------------------------------------------------------- |
-| `KITEPORT_PORT`                | `3774`                     | HTTP/WS port (also `--port`)                             |
-| `KITEPORT_HOME`                | `~/.kiteport`              | State, browser profile, logs, caches (also `--base-dir`) |
-| `KITEPORT_HOST`                | `127.0.0.1`                | Bind address                                             |
-| `KITEPORT_LAN`                 | `0`                        | `1` listens on the LAN (`--lan`)                         |
-| `KITEPORT_LABEL`               | `Kiteport`                 | Environment label shown in the app                       |
-| `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active | Cloud environment (`env_…`) used for new sessions        |
-| `KITEPORT_MODEL`               | `claude-sonnet-5-5`        | Default cloud model when T3 does not supply one          |
-| `KITEPORT_TRANSPORT`           | `auto`                     | `auto` (`cli-oauth`), `ios`, `android`, `cli-oauth`      |
-| `KITEPORT_POLL_PROFILE`        | `polite`                   | `polite`, `balanced`, `fast` — latency vs. quietness     |
-| `KITEPORT_SESSION_SCOPE`       | `shared`                   | `owned`: no requests for idle threads, refresh on use    |
-| `KITEPORT_BROWSER_CHANNEL`     | auto                       | `chrome`, `chromium`, … for the login profile            |
-| `KITEPORT_CHROMIUM_PATH`       | —                          | Explicit Chromium executable for the login profile       |
-| `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases            | Override the release download base (tests)               |
-| `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                          | Optional override for the Claude bearer (never logged)   |
-| `KITEPORT_CLAUDE_ORG_UUID`     | —                          | Org UUID paired with the token override                  |
-| `KITEPORT_LOG_LEVEL`           | `info`                     | Server log level                                         |
+| Variable                       | Default                      | Meaning                                                  |
+| ------------------------------ | ---------------------------- | -------------------------------------------------------- |
+| `KITEPORT_PORT`                | `3774`                       | HTTP/WS port (also `--port`)                             |
+| `KITEPORT_HOME`                | `~/.kiteport`                | State, browser profile, logs, caches (also `--base-dir`) |
+| `KITEPORT_HOST`                | `127.0.0.1`                  | Bind address                                             |
+| `KITEPORT_LAN`                 | `0`                          | `1` listens on the LAN (`--lan`)                         |
+| `KITEPORT_LABEL`               | `Kiteport · a VM per thread` | Environment label shown in the app                       |
+| `KITEPORT_ENVIRONMENT_ID`      | stored pick / first active   | Cloud environment (`env_…`) used for new sessions        |
+| `KITEPORT_MODEL`               | `claude-sonnet-5-5`          | Default cloud model when T3 does not supply one          |
+| `KITEPORT_TRANSPORT`           | `auto`                       | `auto` (`cli-oauth`), `ios`, `android`, `cli-oauth`      |
+| `KITEPORT_POLL_PROFILE`        | `polite`                     | `polite`, `balanced`, `fast` — latency vs. quietness     |
+| `KITEPORT_SESSION_SCOPE`       | `shared`                     | `owned`: no requests for idle threads, refresh on use    |
+| `KITEPORT_BROWSER_CHANNEL`     | auto                         | `chrome`, `chromium`, … for the login profile            |
+| `KITEPORT_CHROMIUM_PATH`       | —                            | Explicit Chromium executable for the login profile       |
+| `KITEPORT_RELEASE_BASE_URL`    | GitHub Releases              | Override the release download base (tests)               |
+| `KITEPORT_CLAUDE_ACCESS_TOKEN` | —                            | Optional override for the Claude bearer (never logged)   |
+| `KITEPORT_CLAUDE_ORG_UUID`     | —                            | Org UUID paired with the token override                  |
+| `KITEPORT_LOG_LEVEL`           | `info`                       | Server log level                                         |
 
 - **Browser profile:** `~/.kiteport/browser` (persistent; holds the claude.ai login and Cloudflare
   clearance). Never committed, never logged. `kiteport login` completes Claude Code's OAuth

@@ -116,10 +116,13 @@ scripts.
 - **`CloudHostResources.ts`**: replaces upstream's `HostResources` sampling, so the CPU, memory and
   disk that T3 Code shows, its pressure warnings, its load balancing and the `machine` field of
   `t3_environment_read` do not depend on the machine Kiteport runs on. It reports a fresh, idle cloud
-  VM at Anthropic's documented limits (4 vCPU, 16 GB, 30 GB), which is what the next thread gets. They
-  are constants: no known Claude API reports the load of a running VM. T3 Code therefore no longer
+  VM (4 vCPU, 16 GB, 60 GB), which is what the next thread gets. Anthropic documents 30 GB of disk, but
+  a VM checked on 2027-01-01 had about 60 GB free (and 15 GiB of RAM in total). The values are
+  constants: no known Claude API reports the load of a running VM. T3 Code therefore no longer
   warns when this machine, which still holds `~/.kiteport` and the local worktrees, runs out of disk.
   The Diagnostics page still shows the Kiteport server's own processes.
+  Do not inflate the numbers to win load balancing: T3 Code shows them as the thread's own machine and
+  agents compare them, and its score ignores disk and the absolute amount of memory anyway.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
   claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
   saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.
@@ -184,13 +187,13 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 
 ## Coexistence and data
 
-|                   | T3 Code (`t3`)                                  | Kiteport                                                        |
-| ----------------- | ----------------------------------------------- | --------------------------------------------------------------- |
-| Port              | 3773                                            | 3774 (`KITEPORT_PORT`)                                          |
-| Home              | `~/.t3`                                         | `~/.kiteport` (`KITEPORT_HOME`)                                 |
-| Service           | `com.t3tools.t3code.service` / `t3code.service` | `dev.kiteport.server` / `kiteport.service`                      |
-| Env vars          | `T3CODE_*`                                      | `KITEPORT_*`                                                    |
-| Environment label | machine name                                    | `Kiteport` (`KITEPORT_LABEL=hostname` opts into the host label) |
+|                   | T3 Code (`t3`)                                  | Kiteport                                                                          |
+| ----------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| Port              | 3773                                            | 3774 (`KITEPORT_PORT`)                                                            |
+| Home              | `~/.t3`                                         | `~/.kiteport` (`KITEPORT_HOME`)                                                   |
+| Service           | `com.t3tools.t3code.service` / `t3code.service` | `dev.kiteport.server` / `kiteport.service`                                        |
+| Env vars          | `T3CODE_*`                                      | `KITEPORT_*`                                                                      |
+| Environment label | machine name                                    | `Kiteport · a VM per thread` (`KITEPORT_LABEL=hostname` opts into the host label) |
 
 Kiteport never reads or writes `~/.t3` and ignores `T3CODE_*` for its own defaults. T3 Connect
 works through the upstream cloud code and T3's relay, with the public identifiers from

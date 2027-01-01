@@ -204,13 +204,13 @@ export const resolveServerEnvironmentLabel = Effect.fn("resolveServerEnvironment
   input: ResolveServerEnvironmentLabelInput,
 ) {
   const override = yield* labelOverride.pipe(Effect.orElseSucceed(() => Option.none<string>()));
-  // Kiteport's default environment label is its own product name; KITEPORT_LABEL=hostname opts
+  // Kiteport's default label names the product, not this machine; KITEPORT_LABEL=hostname opts
   // back into the machine-derived label.
   if (Option.isSome(override) && override.value !== "hostname") {
     return override.value;
   }
   if (Option.isNone(override)) {
-    return "Kiteport";
+    return "Kiteport · a VM per thread";
   }
 
   const friendlyHostLabel = yield* resolveFriendlyHostLabel();
