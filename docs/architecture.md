@@ -113,6 +113,13 @@ scripts.
   (`usage-source-id` in its `kv` table), not the machine, so clients cannot merge it with a local
   `~/.claude`. Two Kiteport homes that both imported one cloud session each count it. Upstream's
   `UsageService` stays in the tree, unused.
+- **`CloudHostResources.ts`**: replaces upstream's `HostResources` sampling, so the CPU, memory and
+  disk that T3 Code shows, its pressure warnings, its load balancing and the `machine` field of
+  `t3_environment_read` do not depend on the machine Kiteport runs on. It reports a fresh, idle cloud
+  VM at Anthropic's documented limits (4 vCPU, 16 GB, 30 GB), which is what the next thread gets. They
+  are constants: no known Claude API reports the load of a running VM. T3 Code therefore no longer
+  warns when this machine, which still holds `~/.kiteport` and the local worktrees, runs out of disk.
+  The Diagnostics page still shows the Kiteport server's own processes.
 - **`browserLogin.ts`**: Playwright persistent-profile login window (`<home>/browser`) for
   claude.ai/code, followed by the Claude Code OAuth PKCE authorization in the same browser session;
   saves the browser-derived grant to `<home>/oauth.json` (0600) for `kiteport login`/`up`.
