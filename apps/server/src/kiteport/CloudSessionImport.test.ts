@@ -358,12 +358,10 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
           commandId: CommandId.make(`delete:${threadIds.at(-1)}`),
           threadId: threadIds.at(-1)!,
         });
-        const again = yield* importCloudSession({
-          runtime,
-          projectId,
-          cloudSessionId: "session_abc",
-        });
+        const reimport = importCloudSession({ runtime, projectId, cloudSessionId: "session_abc" });
+        const [again, concurrent] = yield* Effect.all([reimport, reimport], { concurrency: 2 });
         expect(again).toMatchObject({ created: true, transcriptEntries: 3 });
+        expect(concurrent).toEqual({ ...again, created: false, transcriptEntries: 0 });
         expect(threadIds).not.toContain(again.threadId);
         threadIds.push(again.threadId);
         expect(store.getSession("session_abc")?.threadId).toBe(again.threadId);

@@ -31,6 +31,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
@@ -183,6 +184,9 @@ interface LoadedThreadRecords {
   readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly deleted: boolean;
 }
+
+/** Two imports of one session at once would both try to create its thread. */
+const importPermit = Semaphore.makeUnsafe(1);
 
 /**
  * Import a Claude Code cloud session as a T3 thread with its transcript. The cloud session id
@@ -374,4 +378,5 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       transcriptEntries: entries,
     } satisfies ImportCloudSessionResult;
   },
+  importPermit.withPermit,
 );
