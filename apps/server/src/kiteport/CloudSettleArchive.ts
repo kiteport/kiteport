@@ -47,15 +47,9 @@ export const make = Effect.fn("kiteport.CloudSettleArchive.make")(function* (
     Effect.sync(() =>
       archiver.setThreadStateReader((threadId) =>
         runPromise(
-          projections.findThread(ThreadId.make(threadId)).pipe(
-            Effect.map((thread) => (thread === null ? null : openStateOf(thread))),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not read a thread's archive state", {
-                threadId,
-                cause,
-              }).pipe(Effect.as(null)),
-            ),
-          ),
+          projections
+            .findThread(ThreadId.make(threadId))
+            .pipe(Effect.map((thread) => (thread === null ? null : openStateOf(thread)))),
         ),
       ),
     ),

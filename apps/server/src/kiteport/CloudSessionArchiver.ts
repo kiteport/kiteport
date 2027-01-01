@@ -19,7 +19,7 @@ export interface CloudSessionArchiverOptions {
 /** `closed` is archived or deleted in T3. A settled thread reopens by itself when it is messaged. */
 export type ThreadOpenState = "open" | "settled" | "closed";
 
-/** A thread's state in T3 right now, or null when T3 does not know the thread. */
+/** A thread's state in T3 right now, or null when T3 does not know the thread. Rejects when unread. */
 export type ReadThreadState = (threadId: string) => Promise<ThreadOpenState | null>;
 
 const isRetryable = (cause: unknown): boolean =>
@@ -41,8 +41,8 @@ export class CloudSessionArchiver {
   private readonly tails = new Map<string, Promise<void>>();
   private readonly retries = new Map<string, { readonly failures: number; readonly at: number }>();
   private readThreadState: ReadThreadState | undefined;
-  /** Counts thread changes, to notice one that arrives while a thread's state is being read. */
-  private threadChanges = 0;
+  /** Thread states being read now; a change to the thread makes its read stale. */
+  private readonly reads = new Set<{ readonly threadId: string; stale: boolean }>();
 
   constructor(options: CloudSessionArchiverOptions) {
     this.client = options.client;
@@ -57,7 +57,7 @@ export class CloudSessionArchiver {
 
   /** Record that a closed thread's cloud sessions should be archived. Makes no request. */
   threadClosed(threadId: string): void {
-    this.threadChanges += 1;
+    this.markReadsStale(threadId);
     for (const session of this.store.listSessionsByThreadId(threadId)) {
       this.wantArchived(session.sessionId);
     }
@@ -65,7 +65,7 @@ export class CloudSessionArchiver {
 
   /** Record that a reopened thread's cloud sessions should be active. Makes no request. */
   threadReopened(threadId: string): void {
-    this.threadChanges += 1;
+    this.markReadsStale(threadId);
     for (const session of this.store.listSessionsByThreadId(threadId)) {
       this.wantActive(session.sessionId);
     }
@@ -77,16 +77,24 @@ export class CloudSessionArchiver {
    * then undone. Makes no request of its own.
    */
   async linkThread(sessionId: string, threadId: string, link: () => void): Promise<void> {
-    if (this.store.getSession(sessionId)?.threadId === threadId) {
+    const previous = this.store.getSession(sessionId)?.threadId;
+    if (previous === threadId) {
       link();
       return;
     }
     await this.inOrder(sessionId, async () => {
       link();
-      await this.withThreadState(sessionId, (state) => {
-        if (state === "settled" || state === "closed") this.wantArchived(sessionId);
-        else this.wantActive(sessionId);
-      });
+      try {
+        await this.withThreadState(sessionId, (state) => {
+          if (state === "settled" || state === "closed") this.wantArchived(sessionId);
+          // A slow session read can hide that the previous thread's archive went through.
+          else if (previous !== undefined) this.request(sessionId, "unarchive");
+          else this.wantActive(sessionId);
+        });
+      } catch {
+        // Unarchiving an active session changes nothing, and `flush` reads the state again first.
+        this.request(sessionId, "unarchive");
+      }
     });
   }
 
@@ -158,15 +166,27 @@ export class CloudSessionArchiver {
     sessionId: string,
     decide: (state: ThreadOpenState | null) => void,
   ): Promise<void> {
-    for (;;) {
-      const changes = this.threadChanges;
-      const threadId = this.store.getSession(sessionId)?.threadId;
-      const state =
-        threadId === undefined ? null : ((await this.readThreadState?.(threadId)) ?? null);
-      if (changes !== this.threadChanges) continue;
-      decide(state);
+    const threadId = this.store.getSession(sessionId)?.threadId;
+    if (threadId === undefined || this.readThreadState === undefined) {
+      decide(null);
       return;
     }
+    for (;;) {
+      const read = { threadId, stale: false };
+      this.reads.add(read);
+      try {
+        const state = await this.readThreadState(threadId);
+        if (read.stale) continue;
+        decide(state);
+        return;
+      } finally {
+        this.reads.delete(read);
+      }
+    }
+  }
+
+  private markReadsStale(threadId: string): void {
+    for (const read of this.reads) if (read.threadId === threadId) read.stale = true;
   }
 
   private request(sessionId: string, action: "archive" | "unarchive"): void {

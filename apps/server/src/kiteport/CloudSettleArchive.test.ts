@@ -132,6 +132,41 @@ describe("CloudSessionArchiver", () => {
     expect(store.getSession("cse_1")?.archived).toBe(false);
   });
 
+  it("unarchives a moved session even when a slow read hid that it was archived", async () => {
+    const { archiver, calls, store } = makeCloud();
+    archiver.setThreadStateReader(async (id) => (id === "thread-1" ? "closed" : "open"));
+    archiver.threadClosed("thread-1");
+    await archiver.flush();
+    // The import read the session before the archive, and its answer arrived after it.
+    store.setArchived("cse_1", false);
+    await archiver.linkThread("cse_1", "thread-3", () =>
+      store.linkSession("native-1", "cse_1", "thread-3"),
+    );
+    await archiver.flush();
+    expect(calls).toEqual(["archive cse_1", "unarchive cse_1"]);
+  });
+
+  it("keeps a session to sync while its thread's state cannot be read", async () => {
+    const { archiver, calls, store } = makeCloud();
+    let broken = true;
+    archiver.setThreadStateReader(async () => {
+      if (broken) throw new Error("database is locked");
+      return "closed";
+    });
+    store.setArchiveRequest("cse_1", "unarchive");
+    await archiver.linkThread("cse_3", "thread-3", () =>
+      store.linkSession("native-3", "cse_3", "thread-3"),
+    );
+    expect(await archiver.flush()).toMatchObject([
+      { sessionId: "cse_1", willRetry: true },
+      { sessionId: "cse_3", willRetry: true },
+    ]);
+    expect(calls).toEqual([]);
+    broken = false;
+    await archiver.flush();
+    expect(calls).toEqual(["archive cse_1", "archive cse_3"]);
+  });
+
   it("does not let a turn that was waiting reopen a thread deleted since", async () => {
     let finishArchive = () => {};
     const { archiver, calls, store } = makeCloud({
@@ -154,17 +189,17 @@ describe("CloudSessionArchiver", () => {
     expect(store.getSession("cse_1")?.archived).toBe(true);
   });
 
-  it("reads the thread again when it changes during the read", async () => {
+  it("reads the thread again only when that thread changes during the read", async () => {
     const { archiver, calls, store } = makeCloud();
     store.setArchiveRequest("cse_1", "archive");
     let reads = 0;
     archiver.setThreadStateReader(async () => {
       reads += 1;
-      if (reads > 1) return "closed";
-      archiver.threadClosed("thread-1");
-      return "open";
+      archiver.threadClosed(reads === 1 ? "thread-1" : "thread-2");
+      return reads === 1 ? "open" : "closed";
     });
     await archiver.flush();
+    expect(reads).toBe(2);
     expect(calls).toEqual(["archive cse_1"]);
   });
 
