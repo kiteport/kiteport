@@ -122,13 +122,17 @@ scripts.
   transcript marker is written, and re-import returns the existing thread. T3 never frees a deleted
   thread's id, so an import after a delete takes the next fixed id (`import:claudeAgent:<session>`,
   then `:2`, `:3`). Exposed through the `t3_cloud_session_import` MCP tool.
-- **`CloudSettleArchive.ts`** and **`CloudSessionArchiver.ts`**: settling a T3 thread (by hand or
-  automatically) archives its Claude cloud session; un-settling, pinning or messaging the thread
-  unarchives it. The wanted state is stored in `archive_requests` until Claude confirms it, so it
-  survives restarts and time with no T3 client connected. `CloudQueryRunner.open()` unarchives first
-  because Claude answers `409` to a message for an archived session. A session still running in
-  Claude is archived once it is idle. T3's own thread archive and delete do not change the cloud
-  session.
+- **`CloudSettleArchive.ts`** and **`CloudSessionArchiver.ts`**: settling (by hand or
+  automatically), archiving or deleting a T3 thread archives its Claude cloud session. The session is
+  unarchived once the thread is none of the three: un-settling, pinning, unarchiving or messaging it
+  does that, but unarchiving a thread that is still settled does not. Delete archives instead of
+  deleting, so it can be undone in Claude. The wanted state is stored in `archive_requests` until
+  Claude confirms it, so it survives restarts and time with no T3 client connected.
+  `CloudQueryRunner.open()` unarchives first because Claude answers `409` to a message for an archived session. A session still running in
+  Claude is archived once it is idle; deleting its thread does not interrupt it. A recorded request
+  can be stale, so the thread's live state decides what is sent, also when a new or imported session
+  is linked: the thread may have closed while Claude created the session, and an archive for the
+  previous thread of an imported session may be on its way.
 - **`CloudThreadTitles.ts`** and **`CloudSessionTitles.ts`**: a thread's title comes from its own cloud
   session, not from T3's text generation model. Upstream's `ThreadTitleRegenerationService` uses
   `CloudThreadTitles` when it is provided. `CloudQueryRunner` registers each open session once its
@@ -173,8 +177,8 @@ listed in [upstream-sync.md](./upstream-sync.md) and enforced by
 7. Stop → `control_request {subtype:"interrupt"}`; the worker acknowledges and emits a `result`.
 8. On session close the stream/poller stops; the cloud session remains on Anthropic's side and is
    reattached by native id on the next turn or after a server restart.
-9. Settling the thread archives the cloud session in Claude; the next turn unarchives it and continues
-   the same conversation.
+9. Settling, archiving or deleting the thread archives the cloud session in Claude. Reopening a settled
+   or archived thread unarchives it, and the next turn continues the same conversation.
 
 ## Coexistence and data
 

@@ -32,6 +32,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import { withCloudCapabilities } from "./ClaudeCloudDriver.ts";
 import { cloudClaudeConfigDir, makeCloudQueryRunner } from "./CloudQueryRunner.ts";
 import type { CloudRuntime } from "./CloudRuntime.ts";
+import { CloudSessionArchiver } from "./CloudSessionArchiver.ts";
 
 const CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 export const cloudTestNodeLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -202,7 +203,7 @@ export const layerCloudRegistry = (
           },
         },
         coordinator: { paused: false, subscribe: () => () => undefined },
-        archiver: { ensureActive: async () => undefined },
+        archiver: new CloudSessionArchiver({ client, store }),
         titles: {
           sessionOpened: () => undefined,
           sessionClosed: () => undefined,

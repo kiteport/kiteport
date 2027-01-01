@@ -274,10 +274,13 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       newThreadId = ThreadId.make(`${importThreadId}:${attempt}`);
     }
 
-    const linkSession = (threadId: ThreadId, nativeSessionId: string) => {
-      runtime.store.linkSession(nativeSessionId, cloudSessionId, threadId);
-      ensureCloudTranscript(runtime.config.homeDir, nativeSessionId);
-    };
+    const linkSession = (threadId: ThreadId, nativeSessionId: string) =>
+      Effect.promise(async () => {
+        await runtime.archiver.linkThread(cloudSessionId, threadId, () =>
+          runtime.store.linkSession(nativeSessionId, cloudSessionId, threadId),
+        );
+        ensureCloudTranscript(runtime.config.homeDir, nativeSessionId);
+      });
 
     const writeHistory = Effect.fn("kiteport.CloudSessionImport.writeHistory")(function* (
       threadId: ThreadId,
@@ -300,7 +303,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       for (const reply of runtime.store.listUnshownReplies()) {
         if (reply.sessionId === cloudSessionId) runtime.store.markReplyShown(reply);
       }
-      linkSession(threadId, nativeSessionId);
+      yield* linkSession(threadId, nativeSessionId);
       return written ? transcript.length : 0;
     });
 
@@ -311,7 +314,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
         )?.nativeThreadRef?.nativeId ?? undefined;
       const hasHistory = existing.thread.historyOrigin === "v1_import" || existing.runs.length > 0;
       if (hasHistory) {
-        linkSession(
+        yield* linkSession(
           existingThreadId,
           nativeThreadId ?? stored?.nativeSessionId ?? (yield* random.uuidV4()),
         );
