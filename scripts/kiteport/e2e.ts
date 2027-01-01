@@ -915,7 +915,8 @@ async function main() {
       [serverEntry, "serve", "--port", String(port), "--base-dir", home, "--no-browser"],
       {
         cwd: root,
-        env: { ...process.env, KITEPORT_POLL_PROFILE: "polite" },
+        // The flow checks the default label.
+        env: { ...process.env, KITEPORT_POLL_PROFILE: "polite", KITEPORT_LABEL: undefined },
         stdio: ["ignore", logFd, logFd],
       },
     );

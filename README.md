@@ -40,11 +40,12 @@ can run next to a real T3 Code server (`t3`). `t3` is _not_ required.
 > Pairing, threads and the background service work and have been checked with the real T3 Code
 > desktop app. Use `kiteport update` to update.
 
-> **Tip: let T3 Code pick Kiteport.** If you turn on **Settings → Environments → Load balancing**, set
-> Kiteport to **Prefer** and your own machine to **Less often**. Kiteport then wins against an idle
-> machine with up to 15 cores, and your computer stays free. The CPU, memory and disk that T3 Code
-> shows for Kiteport are the size of the fresh cloud VM each new thread gets (4 vCPU, 16 GB, 60 GB),
-> not live usage.
+> **Tip: let T3 Code pick Kiteport.** If you turn on **Settings → Environments → Load balancing**,
+> set Kiteport to **Prefer** and your own machine to **Less often**. Kiteport then wins against an
+> idle machine with up to 15 cores, and your computer stays free. T3 Code picks a machine that is
+> often offline only when no other can take the thread, so run Kiteport on one that stays on. The
+> CPU, memory and disk that T3 Code shows for Kiteport are the size of the fresh cloud VM each new
+> thread gets (4 vCPU, 16 GB, 60 GB), not live usage.
 
 ## How it works
 
