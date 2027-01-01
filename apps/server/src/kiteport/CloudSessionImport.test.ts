@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ClaudeCloudClient, CloudStore } from "@kiteport/claude-cloud";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -349,6 +349,35 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
             request.startsWith("POST ") && request.includes("/v1/code/sessions/session_abc/events"),
         ),
       ).toBe(true);
+
+      // A deleted thread keeps its id, so every import after a delete needs another one.
+      const threadIds = [first.threadId];
+      for (const _ of [1, 2]) {
+        yield* threads.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`delete:${threadIds.at(-1)}`),
+          threadId: threadIds.at(-1)!,
+        });
+        const again = yield* importCloudSession({
+          runtime,
+          projectId,
+          cloudSessionId: "session_abc",
+        });
+        expect(again).toMatchObject({ created: true, transcriptEntries: 3 });
+        expect(threadIds).not.toContain(again.threadId);
+        threadIds.push(again.threadId);
+        expect(store.getSession("session_abc")?.threadId).toBe(again.threadId);
+        const reimported = yield* threads.getThreadRecords(again.threadId, ["messages"]);
+        expect(reimported.messages.map((message) => message.text)).toEqual([
+          "Run echo hello",
+          "Done.",
+        ]);
+      }
+      // A retry finds the live thread even when the store was never linked to it.
+      store.setThreadId("session_abc", first.threadId);
+      expect(
+        yield* importCloudSession({ runtime, projectId, cloudSessionId: "session_abc" }),
+      ).toMatchObject({ threadId: threadIds.at(-1), created: false });
       store.close();
     }).pipe(Effect.provide(layer));
   }),
