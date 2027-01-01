@@ -201,3 +201,20 @@ ids, 7 dex files 70,534,232 bytes, 69,945 jadx sources, 10 arm64-v8a native libs
 10,025,424 bytes with `librust_services.so` +28,480 bytes) and refreshed fixtures/docs were
 committed. Artifacts and dumps live in `ios/1.261225.19/` and `android/1.261229.19/` (local and
 mirrored to `thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/`); no binary content is in git.
+
+## Addendum (2027-01-01, Android 1.261230.19 refresh)
+
+Google Play Android updated to `1.261230.19` (versionCode `26123019`; base APK 74,350,941 bytes,
+SHA-256 `6d9ee4e90fa10675055c9bfcea9b2362cfd4a2a97deee17697e180f6f11a987f`, plus
+`config.arm64_v8a` 10,150,832 bytes SHA-256
+`48ff6dce3d5e55d2fd7c52346d2ce42c1a2569b9ebb80e77af6d2b919d042f5d` and `config.xxhdpi` 24,979
+bytes SHA-256 `eed9a4c2d4f7cbe199e29c4e50e2e769e979668d27d9e938137ec222daa154c7`). The iOS app
+stayed at `1.261225.19`. Downloaded by the sentinel probe with `goopdl` into
+`~/kiteport/tmp/mobile-apps/`, unpacked and re-analyzed outside git. Derived facts (version/build,
+unchanged identity header names and value derivations, moved builder/UA/timezone helper classes,
+one login-request endpoint re-added, manifest unchanged beyond version/resource ids, 7 dex files
+70,586,436 bytes, 69,732 jadx sources, 10 arm64-v8a native libs totaling 10,025,864 bytes with
+`librust_services.so` +440 bytes) and refreshed fixtures/docs were committed. Artifacts and dumps
+live in `android/1.261230.19/` (local and mirrored to
+`thinkbox:/pool0/main/agents/data/kiteport/mobile-apps/android/1.261230.19/`); no binary content is
+in git.

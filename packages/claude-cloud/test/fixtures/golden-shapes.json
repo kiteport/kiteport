@@ -37,6 +37,6 @@
   "essentialEventTypes": ["user", "system", "assistant", "result"],
   "mobile": {
     "iosVersion": "1.261225.19",
-    "androidVersion": "1.261229.19"
+    "androidVersion": "1.261230.19"
   }
 }
