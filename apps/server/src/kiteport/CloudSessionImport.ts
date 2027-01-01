@@ -31,6 +31,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
@@ -184,6 +185,9 @@ interface LoadedThreadRecords {
   readonly deleted: boolean;
 }
 
+/** Two imports of one session at once would both try to create its thread. */
+const importPermit = Semaphore.makeUnsafe(1);
+
 /**
  * Import a Claude Code cloud session as a T3 thread with its transcript. The cloud session id
  * is linked to the thread in the CloudStore so the next turn continues the same cloud session.
@@ -254,24 +258,20 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       } satisfies LoadedThreadRecords;
     });
 
-    const deterministicThreadId = ThreadId.make(`import:${CLOUD_INSTANCE_ID}:${cloudSessionId}`);
-    let existingThreadId: ThreadId | undefined =
+    let existingThreadId =
       stored?.threadId === undefined || stored.threadId.length === 0
         ? undefined
         : ThreadId.make(stored.threadId);
     let existing = existingThreadId === undefined ? null : yield* readThread(existingThreadId);
-    if (existing?.deleted === true) {
-      existing = null;
-      existingThreadId = undefined;
-    }
-    if (existing === null && existingThreadId === undefined) {
-      const deterministic = yield* readThread(deterministicThreadId).pipe(
-        Effect.orElseSucceed(() => null),
-      );
-      if (deterministic !== null && !deterministic.deleted) {
-        existing = deterministic;
-        existingThreadId = deterministicThreadId;
-      }
+    // Deleted threads keep their ids, so each import after a delete takes the next fixed id. Fixed
+    // ids let a retry find a thread whose import stopped before the store linked it.
+    const importThreadId = `import:${CLOUD_INSTANCE_ID}:${cloudSessionId}`;
+    let newThreadId = ThreadId.make(importThreadId);
+    for (let attempt = 2; existing === null || existing.deleted; attempt += 1) {
+      existingThreadId = newThreadId;
+      existing = yield* readThread(newThreadId);
+      if (existing === null) break;
+      newThreadId = ThreadId.make(`${importThreadId}:${attempt}`);
     }
 
     const linkSession = (threadId: ThreadId, nativeSessionId: string) => {
@@ -354,7 +354,7 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
     const launched = yield* launches
       .launch({
         commandId,
-        threadId: deterministicThreadId,
+        threadId: newThreadId,
         projectId: input.projectId,
         title,
         modelSelection: { instanceId: CLOUD_INSTANCE_ID, model },
@@ -378,4 +378,5 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
       transcriptEntries: entries,
     } satisfies ImportCloudSessionResult;
   },
+  importPermit.withPermit,
 );
