@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-12-31",
+  "checkedAt": "2027-01-01",
   "ios": {
     "appStoreId": "6473753684",
     "bundleId": "com.anthropic.claude",
@@ -132,36 +132,36 @@
   },
   "android": {
     "packageId": "com.anthropic.claude",
-    "version": "1.261229.19",
-    "build": "26122919",
+    "version": "1.261230.19",
+    "build": "26123019",
     "minimumSdk": 32,
     "targetSdk": 37,
     "compileSdk": 37,
-    "emulatedClientVersion": "1.261229.19",
-    "emulatedClientBuild": "26122919",
+    "emulatedClientVersion": "1.261230.19",
+    "emulatedClientBuild": "26123019",
     "emulatedOsVersion": "36",
     "verifiedLive": true,
-    "binaryAnalyzedAt": "2026-12-31",
-    "binaryAnalyzedVersion": "1.261229.19",
+    "binaryAnalyzedAt": "2027-01-01",
+    "binaryAnalyzedVersion": "1.261230.19",
     "apk": {
       "base": {
-        "file": "com.anthropic.claude-26122919.apk",
-        "bytes": 74436878,
-        "sha256": "0d0e3bfd38797b27b860bfc722b6ae6ffe28fa24c240c9b3d9510dee8dc86f2d"
+        "file": "com.anthropic.claude-26123019.apk",
+        "bytes": 74350941,
+        "sha256": "6d9ee4e90fa10675055c9bfcea9b2362cfd4a2a97deee17697e180f6f11a987f"
       },
       "splits": [
         {
-          "file": "com.anthropic.claude-26122919-config.arm64_v8a.apk",
+          "file": "com.anthropic.claude-26123019-config.arm64_v8a.apk",
           "bytes": 10150832,
-          "sha256": "12e90565a387bfbcfe009212cee706a74b72ba6587e101e9fcd3e881ce8d2046"
+          "sha256": "48ff6dce3d5e55d2fd7c52346d2ce42c1a2569b9ebb80e77af6d2b919d042f5d"
         },
         {
-          "file": "com.anthropic.claude-26122919-config.xxhdpi.apk",
-          "bytes": 57242,
-          "sha256": "6ad70c7b8abdd788d54b1dcc6372015a7ece818a1897ec35a685719e8c014433"
+          "file": "com.anthropic.claude-26123019-config.xxhdpi.apk",
+          "bytes": 24979,
+          "sha256": "eed9a4c2d4f7cbe199e29c4e50e2e769e979668d27d9e938137ec222daa154c7"
         }
       ],
-      "source": "Google Play latest (1.261229.19, versionCode 26122919) base + config splits via goopdl (anonymous Aurora dispenser)",
+      "source": "Google Play latest (1.261230.19, versionCode 26123019) base + config splits via goopdl (anonymous Aurora dispenser)",
       "storedOutsideRepo": true
     },
     "derivedClientHeaders": [
@@ -180,6 +180,6 @@
       "anthropic-client-request-reason",
       "Anthropic-Mcp-Client-Roster"
     ],
-    "note": "Latest Google Play APK set (1.261229.19, versionCode 26122919) was statically analyzed (jadx + strings); the probe downloaded the base APK plus both config splits (arm64_v8a, xxhdpi) via goopdl on 2026-12-31. Compared with 1.261228.19 the identity header builder moved to i55.t (constructed in i55.bt case 19) but keeps the same 6-header LinkedHashMap structure with version 1.261229.19 and build String.valueOf(versionCode)=26122919; the User-Agent helper is f97.w.M with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i26.f8 (B2/BT) with the request interceptor in j88.s, with the same logic, and Anthropic-Client-Form-Factor remains absent. Manifest changes are only versionName/versionCode and obfuscated resource ids; SDK levels (minSdk 32, targetSdk 37, compileSdk 37), deep-link hosts/schemes, launcher activities and split types are unchanged. The v1 endpoint literal set loses only v1/code/sessions/{session_id}/login-requests/{request_id}/open-failed; Anthropic-Client-* header literals, the 135 capability tokens and the auth/trusted-device/Play Integrity marker set are unchanged. The base APK shrank to 74,436,878 bytes (-204,800) and its 7 dex files total 70,534,232 bytes (-204,984; 69,945 jadx sources, down from 70,195); assets are the same 103 files with 12 changed contents, and the 10 arm64-v8a native libs total 10,025,424 bytes with only librust_services.so changed (+28,480 vs 1.261225.19). Artifacts stay outside git: tmp/mobile-apps/android/1.261229.19/ and NAS data/kiteport/mobile-apps/android/1.261229.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
+    "note": "Latest Google Play APK set (1.261230.19, versionCode 26123019) was statically analyzed (jadx + strings); the probe downloaded the base APK plus both config splits (arm64_v8a, xxhdpi) via goopdl on 2027-01-01. Compared with 1.261229.19 the identity header builder moved to i47.v (constructed in i47.cb case 3) but keeps the same 6-header LinkedHashMap structure with version 1.261230.19 and build String.valueOf(versionCode)=26123019; the User-Agent helper is g03.bl.C3 with the same Claude <app>/<version> (Android <SDK>) [large-device ]Claude/<version> template. anthropic-client-timezone and anthropic-client-hour-cycle (h24/h12) moved to i18.gg (C2/R) with the request interceptor in j71.d7 (cases 17/18), with the same logic, and Anthropic-Client-Form-Factor remains absent. Manifest changes are only versionName/versionCode and obfuscated resource ids; SDK levels (minSdk 32, targetSdk 37, compileSdk 37), deep-link hosts/schemes, launcher activities and split types are unchanged. The v1 endpoint literal set adds back only v1/code/sessions/{session_id}/login-requests/{request_id}/open-failed (removed in 1.261229.19); Anthropic-Client-* header literals, the *_vN capability tokens and the auth/trusted-device/Play Integrity marker set are unchanged. The base APK shrank to 74,350,941 bytes (-85,937) and its 7 dex files total 70,586,436 bytes (+52,204; 69,732 jadx sources, down from 69,945); assets are the same 103 files with 6 changed contents, and the 10 arm64-v8a native libs total 10,025,864 bytes with only librust_services.so changed (+440 vs 1.261229.19). Artifacts stay outside git: tmp/mobile-apps/android/1.261230.19/ and NAS data/kiteport/mobile-apps/android/1.261230.19/. The android profile sends the decoded identity headers; dynamic headers and Play Integrity/trusted-device flows are documented in docs/mobile-transport.md and omitted from requests."
   }
 }
