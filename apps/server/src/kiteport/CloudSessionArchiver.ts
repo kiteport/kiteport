@@ -23,9 +23,10 @@ const isRetryable = (cause: unknown): boolean =>
   cause.kind === "aborted";
 
 /**
- * Keeps a thread's cloud sessions archived in Claude while the thread is settled in T3. Requests
- * live in the store until Claude confirms them, so a settle made offline or right before a restart
- * still lands. Work on one session runs in order, so a quick settle and un-settle cannot cross.
+ * Keeps a thread's cloud sessions archived in Claude while the thread is closed (settled, archived
+ * or deleted) in T3. Requests live in the store until Claude confirms them, so a change made offline
+ * or right before a restart still lands. Work on one session runs in order, so a quick close and
+ * reopen cannot cross.
  */
 export class CloudSessionArchiver {
   private readonly client: CloudSessionArchiverOptions["client"];
@@ -40,8 +41,8 @@ export class CloudSessionArchiver {
     this.now = options.now ?? Date.now;
   }
 
-  /** Record that a settled thread's cloud sessions should be archived. Makes no request. */
-  threadSettled(threadId: string): void {
+  /** Record that a closed thread's cloud sessions should be archived. Makes no request. */
+  threadClosed(threadId: string): void {
     for (const session of this.store.listSessionsByThreadId(threadId)) {
       const request = this.store.getArchiveRequest(session.sessionId);
       // T3 repeats the settled event for an already settled thread.
@@ -51,7 +52,7 @@ export class CloudSessionArchiver {
   }
 
   /** Record that a reopened thread's cloud sessions should be active. Makes no request. */
-  threadUnsettled(threadId: string): void {
+  threadReopened(threadId: string): void {
     for (const session of this.store.listSessionsByThreadId(threadId)) {
       const request = this.store.getArchiveRequest(session.sessionId);
       if (request === "archive" || session.archived) this.request(session.sessionId, "unarchive");

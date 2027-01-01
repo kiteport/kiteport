@@ -267,6 +267,8 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
         close: () => store.close(),
       };
 
+      // Left by deleting the session's previous thread while it was still running.
+      store.setArchiveRequest("session_abc", "archive");
       const first = yield* importCloudSession({
         runtime,
         projectId,
@@ -278,6 +280,7 @@ it.effect("imports a cloud session once, links it in the store and reuses it on 
         created: true,
         transcriptEntries: 3,
       });
+      expect(store.getArchiveRequest("session_abc")).toBeUndefined();
       const linked = store.getSession("session_abc");
       expect(linked).toMatchObject({
         sessionId: "session_abc",

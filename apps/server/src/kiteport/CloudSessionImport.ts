@@ -368,6 +368,8 @@ export const importCloudSession = Effect.fn("kiteport.CloudSessionImport.importC
         creationSource: "web",
       })
       .pipe(Effect.mapError((cause) => failure("orchestration_error", messageFor(cause))));
+    // Deleting the session's previous thread may still be waiting to archive it.
+    runtime.store.clearArchiveRequest(cloudSessionId);
     const entries = yield* writeHistory(launched.threadId, history, nativeSessionId);
     return {
       threadId: launched.threadId,
