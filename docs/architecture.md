@@ -119,15 +119,16 @@ scripts.
 - **`CloudSessionImport.ts`**: imports an existing Claude Code cloud session (by id or from
   `GET /v1/code/sessions`) as a T3 thread with its user/assistant/thinking/tool transcript. The
   cloud id is linked in SQLite, history is ingested so reopening does not refetch it, the resume
-  transcript marker is written, and re-import returns the existing thread. Exposed through the
-  `t3_cloud_session_import` MCP tool.
+  transcript marker is written, and re-import returns the existing thread. T3 never frees a deleted
+  thread's id, so an import after a delete takes the next fixed id (`import:claudeAgent:<session>`,
+  then `:2`, `:3`). Exposed through the `t3_cloud_session_import` MCP tool.
 - **`CloudSettleArchive.ts`** and **`CloudSessionArchiver.ts`**: settling (by hand or
   automatically), archiving or deleting a T3 thread archives its Claude cloud session. The session is
   unarchived once the thread is none of the three: un-settling, pinning, unarchiving or messaging it
   does that, but unarchiving a thread that is still settled does not. Delete archives instead of
   deleting, so it can be undone in Claude. The wanted state is stored in `archive_requests` until
-  Claude confirms it, so it survives restarts and time with no T3 client connected. `CloudQueryRunner.open()` unarchives first
-  because Claude answers `409` to a message for an archived session. A session still running in
+  Claude confirms it, so it survives restarts and time with no T3 client connected.
+  `CloudQueryRunner.open()` unarchives first because Claude answers `409` to a message for an archived session. A session still running in
   Claude is archived once it is idle; deleting its thread does not interrupt it. A recorded request
   can be stale, so the thread's live state decides what is sent, also when a new or imported session
   is linked: the thread may have closed while Claude created the session, and an archive for the
